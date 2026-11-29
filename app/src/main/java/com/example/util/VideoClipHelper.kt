@@ -19,9 +19,19 @@ data class PreparedVideoUpload(
     val mimeType: String,
     val durationSec: Long,
     val sizeBytes: Long,
-    val localCachedFile: File
+    val localCachedFile: File,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0
 ) {
     val chunkCount: Int get() = chunkBase64List.size
+
+    // Instagram-style feed limits: portrait 4:5 through landscape 1.91:1.
+    val feedAspectRatio: Float
+        get() = if (videoWidth > 0 && videoHeight > 0) {
+            (videoWidth.toFloat() / videoHeight.toFloat()).coerceIn(0.8f, 1.91f)
+        } else {
+            4f / 5f
+        }
 }
 
 object VideoClipHelper {
@@ -71,6 +81,8 @@ object VideoClipHelper {
 
             // Step 2: Safely extract duration and JPEG thumbnail from local cached file.
             var durationMs = 0L
+            var videoWidth = 0
+            var videoHeight = 0
             var thumbnailDataUrl: String? = null
             val retriever = MediaMetadataRetriever()
             try {
@@ -82,6 +94,23 @@ object VideoClipHelper {
                     retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                         ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                 }.getOrDefault(0L)
+                videoWidth = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                        ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                }.getOrDefault(0)
+                videoHeight = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                        ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                }.getOrDefault(0)
+                val rotation = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                        ?.toIntOrNull() ?: 0
+                }.getOrDefault(0)
+                if (rotation == 90 || rotation == 270) {
+                    val originalWidth = videoWidth
+                    videoWidth = videoHeight
+                    videoHeight = originalWidth
+                }
                 val frame = runCatching {
                     retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                         ?: retriever.frameAtTime
@@ -109,7 +138,9 @@ object VideoClipHelper {
                 mimeType = mimeType,
                 durationSec = durationSec,
                 sizeBytes = totalBytes,
-                localCachedFile = cachedFile
+                localCachedFile = cachedFile,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight
             )
         }.onFailure {
             com.example.data.CloudMediaStorageService.cleanupTempFileBestEffort(cachedFile)
