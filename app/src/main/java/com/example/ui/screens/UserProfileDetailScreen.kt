@@ -192,12 +192,17 @@ fun UserProfileDetailScreen(
     val canSeeVideos = ProfileCompletionUtils.canViewerSeeSection(profile.videosVisibility, isOwner, isFollowing)
     val canSeeInfo = ProfileCompletionUtils.canViewerSeeSection(profile.infoVisibility, isOwner, isFollowing)
 
-    val cleanHandle = remember(profile.displayName) {
-        val sanitized = profile.displayName.lowercase()
-            .replace(" ", "_")
-            .filter { it.isLetterOrDigit() || it == '_' }
-            .take(24)
-        sanitized.ifBlank { "member" }
+    val cleanHandle = remember(profile.username, profile.displayName) {
+        val explicit = profile.username.trim()
+        if (explicit.isNotBlank()) {
+            explicit
+        } else {
+            val sanitized = profile.displayName.lowercase()
+                .replace(" ", "_")
+                .filter { it.isLetterOrDigit() || it == '_' }
+                .take(24)
+            sanitized.ifBlank { "member" }
+        }
     }
 
     val photos = remember(profile.userId, profile.photoDataUrl, profile.profilePhotos, canSeePhotos) {

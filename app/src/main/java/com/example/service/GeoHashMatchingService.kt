@@ -15,6 +15,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -250,6 +251,40 @@ class GeoHashMatchingService(
                 batch.set(db.collection("geoCells").document(cell3).collection("profiles").document(userId), payload3)
                 batch.set(db.collection("geoCells").document(cell4).collection("profiles").document(userId), payload4)
             }
+        }
+    }
+
+    fun stageGeoCellIndexMutations(
+        transaction: Transaction,
+        userId: String,
+        geohash: String,
+        discoverable: Boolean,
+        previousGeoHash3: String?,
+        previousGeoHash4: String?,
+        baseProfileFields: Map<String, Any>,
+        createMissingCells: Boolean = true
+    ) {
+        val cell3 = geohash.take(3)
+        val cell4 = geohash.take(4)
+
+        if (!previousGeoHash3.isNullOrBlank() && (previousGeoHash3 != cell3 || !discoverable)) {
+            transaction.delete(db.collection("geoCells").document(previousGeoHash3).collection("profiles").document(userId))
+        }
+        if (!previousGeoHash4.isNullOrBlank() && (previousGeoHash4 != cell4 || !discoverable)) {
+            transaction.delete(db.collection("geoCells").document(previousGeoHash4).collection("profiles").document(userId))
+        }
+
+        if (discoverable && cell3.length == 3 && cell4.length == 4 && createMissingCells) {
+            val payload3 = baseProfileFields.toMutableMap().apply {
+                put("geohash", geohash)
+                put("cellPrecision", 3L)
+            }
+            val payload4 = baseProfileFields.toMutableMap().apply {
+                put("geohash", geohash)
+                put("cellPrecision", 4L)
+            }
+            transaction.set(db.collection("geoCells").document(cell3).collection("profiles").document(userId), payload3)
+            transaction.set(db.collection("geoCells").document(cell4).collection("profiles").document(userId), payload4)
         }
     }
 

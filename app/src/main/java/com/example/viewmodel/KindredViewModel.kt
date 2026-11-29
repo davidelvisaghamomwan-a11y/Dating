@@ -1950,6 +1950,10 @@ class KindredViewModel(
         }
     }
 
+    suspend fun checkUsernameAvailable(username: String): Result<Boolean> {
+        return repository.isUsernameAvailable(username)
+    }
+
     fun updateProfileContent(
         bio: String,
         interests: List<String>,
@@ -1996,11 +2000,16 @@ class KindredViewModel(
                         onProgress = { _uploadProgress.value = it }
                     )
                     result.onSuccess {
-                        _actionStatusMessage.value = "Profile updated in Firestore"
+                        _actionStatusMessage.value = "Profile updated"
                         onComplete()
                         onCompleteResult?.invoke(true, null)
                     }.onFailure { err ->
-                        val msg = CloudMediaStorageService.formatUploadError(err)
+                        val msg = if (err is IllegalArgumentException || err is IllegalStateException) {
+                            err.localizedMessage?.takeIf { it.isNotBlank() }
+                                ?: CloudMediaStorageService.formatUploadError(err)
+                        } else {
+                            CloudMediaStorageService.formatUploadError(err)
+                        }
                         Log.e(CloudMediaStorageService.TAG, "updateProfileContent failed: $msg", err)
                         _actionStatusMessage.value = msg
                         onCompleteResult?.invoke(false, msg)

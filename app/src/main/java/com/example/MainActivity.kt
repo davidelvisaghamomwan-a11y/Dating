@@ -1440,7 +1440,10 @@ private fun MainKindredApp(
                                                 onCompleteResult = onDone
                                             )
                                         },
-                                        onSaveInstagramProfile = { name, username, pronouns, bio, link, gender, page, category, photos, onDone ->
+                                        onCheckUsernameAvailable = { username ->
+                                            viewModel.checkUsernameAvailable(username)
+                                        },
+                                        onSaveProfileChanges = { name, username, pronouns, bio, link, gender, photos, onDone ->
                                             viewModel.updateProfileContent(
                                                 displayName = name,
                                                 username = username,
@@ -1448,8 +1451,6 @@ private fun MainKindredApp(
                                                 bio = bio,
                                                 profileLink = link,
                                                 gender = gender,
-                                                pageInfo = page,
-                                                category = category,
                                                 profilePhotos = photos,
                                                 interests = data.myProfile?.interests ?: emptyList(),
                                                 cityLabel = data.myProfile?.cityLabel,

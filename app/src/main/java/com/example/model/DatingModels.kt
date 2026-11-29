@@ -55,10 +55,12 @@ data class PublicProfile(
     val videosVisibility: String = VisibilityLevel.EVERYONE,
     val infoVisibility: String = VisibilityLevel.EVERYONE,
     val username: String = "",
+    val usernameChangeMonth: String = "",
+    val usernameChangesInMonth: Long = 0L,
     val pronouns: String = "",
     val profileLink: String = "",
     val pageInfo: String = "",
-    val category: String = "Personal blog",
+    val category: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

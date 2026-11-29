@@ -19,15 +19,29 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.matches('^[a-zA-Z0-9_\\-]{1,128}$');
+    }
+
+    function isValidUsernameKey(uname) {
+      return uname is string &&
+             uname.size() >= 3 &&
+             uname.size() <= 30 &&
+             uname.matches('^[a-z0-9_]([a-z0-9_]|\\.[a-z0-9_])*$');
+    }
+
+    function isCurrentUtcMonth(monthStr) {
+      let y = string(request.time.year());
+      let mInt = request.time.month();
+      let m = mInt < 10 ? ('0' + string(mInt)) : string(mInt);
+      return monthStr is string && monthStr == (y + '-' + m);
     }
 
     function isValidGeoCellId(cellId) {
-      return cellId is string && cellId.size() >= 3 && cellId.size() <= 6 && cellId.matches('^[0-9b-hjkmnp-z]+$');
+      return cellId is string && cellId.matches('^[0-9b-hjkmnp-z]{3,6}$');
     }
 
     function isValidGeoHashString(gh) {
-      return gh is string && gh.size() >= 4 && gh.size() <= 12 && gh.matches('^[0-9b-hjkmnp-z]+$');
+      return gh is string && gh.matches('^[0-9b-hjkmnp-z]{4,12}$');
     }
 
     function incoming() {
@@ -101,19 +115,81 @@ service cloud.firestore {
              (!('videosVisibility' in data) || isValidVisibility(data.videosVisibility)) &&
              (!('infoVisibility' in data) || isValidVisibility(data.infoVisibility)) &&
              (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 16)) &&
-             (!('profileCompleted' in data) || data.profileCompleted is bool) &&
-             (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
+             (!('profileCompleted' in data) || data.profileCompleted is bool);
+    }
+
+    function isValidPublicProfileUsernameUpdate(inc, ext, uid, changed) {
+      let nextU = inc.get('username', '');
+      let prevU = ext.get('username', '');
+      let nextM = inc.get('usernameChangeMonth', '');
+      let prevM = ext.get('usernameChangeMonth', '');
+      let nextC = inc.get('usernameChangesInMonth', 0);
+      let prevC = ext.get('usernameChangesInMonth', 0);
+      return !changed.hasAny(['username', 'usernameChangeMonth', 'usernameChangesInMonth']) ||
+             (
+               isValidUsernameKey(nextU) &&
+               existsAfter(/databases/$(database)/documents/usernames/$(nextU)) &&
+               getAfter(/databases/$(database)/documents/usernames/$(nextU)).data.userId == uid &&
+               (
+                 (prevU == '' && nextM == prevM && nextC == prevC) ||
+                 (prevU != '' &&
+                  nextU != prevU &&
+                  isCurrentUtcMonth(nextM) &&
+                  nextC is int &&
+                  nextC >= 1 &&
+                  nextC <= 3 &&
+                  ((nextM == prevM && nextC == prevC + 1) || (nextM != prevM && nextC == 1)))
+               )
+             );
+    }
+
+    function isValidPublicProfile(data) {
+      return isValidSharedProfileFields(data) &&
+             (!('geohash' in data) || isValidGeoHashString(data.geohash)) &&
+             (!('geohash3' in data) || (data.geohash3 is string && data.geohash3.matches('^[0-9b-hjkmnp-z]{3}$'))) &&
+             (!('geohash4' in data) || (data.geohash4 is string && data.geohash4.matches('^[0-9b-hjkmnp-z]{4}$'))) &&
+             (!('username' in data) || (data.username is string && (data.username == '' || isValidUsernameKey(data.username)))) &&
+             (!('usernameChangeMonth' in data) || (data.usernameChangeMonth is string && (data.usernameChangeMonth == '' || data.usernameChangeMonth.matches('^[0-9]{4}-[0-9]{2}$')))) &&
+             (!('usernameChangesInMonth' in data) || (data.usernameChangesInMonth is int && data.usernameChangesInMonth >= 0 && data.usernameChangesInMonth <= 3)) &&
              (!('pronouns' in data) || (data.pronouns is string && data.pronouns.size() <= 30)) &&
              (!('profileLink' in data) || (data.profileLink is string && data.profileLink.size() <= 200)) &&
              (!('pageInfo' in data) || (data.pageInfo is string && data.pageInfo.size() <= 100)) &&
              (!('category' in data) || (data.category is string && data.category.size() <= 60));
     }
 
-    function isValidPublicProfile(data) {
-      return isValidSharedProfileFields(data) &&
-             (!('geohash' in data) || isValidGeoHashString(data.geohash)) &&
-             (!('geohash3' in data) || (data.geohash3 is string && data.geohash3.size() == 3 && data.geohash3.matches('^[0-9b-hjkmnp-z]{3}$'))) &&
-             (!('geohash4' in data) || (data.geohash4 is string && data.geohash4.size() == 4 && data.geohash4.matches('^[0-9b-hjkmnp-z]{4}$')));
+    function isValidPublicProfileUpdateContent(inc, changed) {
+      return (!changed.hasAny(['displayName', 'age', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'dateOfBirth', 'profileCompleted', 'hideOnlineStatus']) ||
+              (inc.displayName is string && inc.displayName.size() >= 2 && inc.displayName.size() <= 40 &&
+               inc.age is int && inc.age >= 18 && inc.age <= 99 &&
+               inc.gender in ['Woman', 'Man', 'Non-binary'] &&
+               inc.bio is string && inc.bio.size() <= 400 &&
+               inc.cityLabel is string && inc.cityLabel.size() >= 1 && inc.cityLabel.size() <= 80 &&
+               (!('country' in inc) || (inc.country is string && inc.country.size() <= 80)) &&
+               inc.coarseLatitude is number && inc.coarseLatitude >= -90.0 && inc.coarseLatitude <= 90.0 &&
+               inc.coarseLongitude is number && inc.coarseLongitude >= -180.0 && inc.coarseLongitude <= 180.0 &&
+               inc.interests is list && inc.interests.size() <= 8 &&
+               (inc.interests.size() == 0 || (inc.interests[0] is string && inc.interests[0].size() <= 40)) &&
+               inc.avatarSeed is string && inc.avatarSeed.size() >= 1 && inc.avatarSeed.size() <= 40 &&
+               inc.discoverable is bool &&
+               (!('dateOfBirth' in inc) || (inc.dateOfBirth is string && inc.dateOfBirth.size() <= 16)) &&
+               (!('profileCompleted' in inc) || inc.profileCompleted is bool) &&
+               (!('hideOnlineStatus' in inc) || inc.hideOnlineStatus is bool))) &&
+             (!changed.hasAny(['photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths']) ||
+              ((!('photoDataUrl' in inc) || (inc.photoDataUrl is string && inc.photoDataUrl.size() <= 180000)) &&
+               (!('photoStoragePath' in inc) || isValidStoragePath(inc.photoStoragePath)) &&
+               (!('profilePhotos' in inc) || (inc.profilePhotos is list && inc.profilePhotos.size() <= 12 && (inc.profilePhotos.size() == 0 || (inc.profilePhotos[0] is string && inc.profilePhotos[0].size() <= 180000)))) &&
+               (!('photoStoragePaths' in inc) || isValidStoragePathList(inc.photoStoragePaths, 12)))) &&
+             (!changed.hasAny(['photosVisibility', 'videosVisibility', 'infoVisibility', 'geohash', 'geohash3', 'geohash4', 'pronouns', 'profileLink', 'pageInfo', 'category']) ||
+              ((!('photosVisibility' in inc) || isValidVisibility(inc.photosVisibility)) &&
+               (!('videosVisibility' in inc) || isValidVisibility(inc.videosVisibility)) &&
+               (!('infoVisibility' in inc) || isValidVisibility(inc.infoVisibility)) &&
+               (!('geohash' in inc) || isValidGeoHashString(inc.geohash)) &&
+               (!('geohash3' in inc) || (inc.geohash3 is string && inc.geohash3.matches('^[0-9b-hjkmnp-z]{3}$'))) &&
+               (!('geohash4' in inc) || (inc.geohash4 is string && inc.geohash4.matches('^[0-9b-hjkmnp-z]{4}$'))) &&
+               (!('pronouns' in inc) || (inc.pronouns is string && inc.pronouns.size() <= 30)) &&
+               (!('profileLink' in inc) || (inc.profileLink is string && inc.profileLink.size() <= 200)) &&
+               (!('pageInfo' in inc) || (inc.pageInfo is string && inc.pageInfo.size() <= 100)) &&
+               (!('category' in inc) || (inc.category is string && inc.category.size() <= 60))));
     }
 
     function isValidGeoCellProfile(data, cellId) {
@@ -342,6 +418,19 @@ service cloud.firestore {
       }
     }
 
+    function isValidOwnerPublicProfileUpdate(userId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isOwner(userId) &&
+             isValidId(userId) &&
+             request.resource.data.userId == resource.data.userId &&
+             request.resource.data.createdAt == resource.data.createdAt &&
+             request.resource.data.get('suspended', false) == resource.data.get('suspended', false) &&
+             isValidTimestamp(request.resource.data.updatedAt) &&
+             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'updatedAt']) &&
+             isValidPublicProfileUsernameUpdate(request.resource.data, resource.data, request.auth.uid, changed) &&
+             isValidPublicProfileUpdateContent(request.resource.data, changed);
+    }
+
     // 3. Public Discovery Profiles (Coarse coordinates, GeoHash index, up to 12 photos)
     match /publicProfiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
@@ -351,28 +440,27 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'age', 'gender', 'bio', 'cityLabel', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'pronouns', 'profileLink', 'pageInfo', 'category', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming()) &&
+                       (
+                         incoming().get('username', '') == '' ||
+                         (
+                           existsAfter(/databases/$(database)/documents/usernames/$(incoming().username)) &&
+                           getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.userId == request.auth.uid
+                         )
+                       ) &&
                        !incoming().get('suspended', false) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
-      allow update: if (
-                       isOwner(userId) &&
-                       isValidId(userId) &&
-                       isValidPublicProfile(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().get('suspended', false) == existing().get('suspended', false) &&
-                       isValidTimestamp(incoming().updatedAt) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'pronouns', 'profileLink', 'pageInfo', 'category', 'updatedAt'])
-                     ) || (
-                       isAdmin() &&
-                       isValidId(userId) &&
-                       isValidPublicProfile(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['suspended', 'discoverable', 'updatedAt']) &&
-                       isValidTimestamp(incoming().updatedAt)
-                     );
+      allow update: if isValidOwnerPublicProfileUpdate(userId) ||
+                       (
+                         !isOwner(userId) &&
+                         isAdmin() &&
+                         isValidId(userId) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['suspended', 'discoverable', 'updatedAt']) &&
+                         isValidTimestamp(request.resource.data.updatedAt)
+                       );
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -414,6 +502,33 @@ service cloud.firestore {
           allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(videoId);
         }
       }
+    }
+
+    // 3c. Unique Username Registry (/usernames/{usernameKey})
+    match /usernames/{usernameKey} {
+      allow get: if isSignedIn() && isValidUsernameKey(usernameKey);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidUsernameKey(usernameKey) &&
+                       incoming().keys().hasAll(['userId', 'username', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'updatedAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().username == usernameKey &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() &&
+                       isValidUsernameKey(usernameKey) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().username == usernameKey &&
+                       incoming().keys().hasAll(['userId', 'username', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'updatedAt']) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isSignedIn() &&
+                       isValidUsernameKey(usernameKey) &&
+                       existing().userId == request.auth.uid;
     }
 
     // 4. GeoHash Spatial Buckets (/geoCells/{cellId}/profiles/{userId})

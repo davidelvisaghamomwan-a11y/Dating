@@ -172,6 +172,14 @@
         "username": {
           "type": "string"
         },
+        "usernameChangeMonth": {
+          "type": "string",
+          "description": "UTC YYYY-MM month tracking monthly username change count."
+        },
+        "usernameChangesInMonth": {
+          "type": "integer",
+          "description": "Number of username changes performed in usernameChangeMonth (max 3)."
+        },
         "pronouns": {
           "type": "string"
         },
@@ -1424,6 +1432,30 @@
         "read",
         "createdAt"
       ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique username reservation document keyed by normalized lowercase username.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID holding this username."
+        },
+        "username": {
+          "type": "string",
+          "description": "Normalized lowercase username matching the document ID."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1450,6 +1482,11 @@
     "/publicProfiles/{userId}": {
       "schema": {
         "$ref": "#/entities/PublicProfile"
+      }
+    },
+    "/usernames/{usernameKey}": {
+      "schema": {
+        "$ref": "#/entities/UsernameClaim"
       }
     },
     "/publicProfiles/{userId}/videos/{videoId}": {

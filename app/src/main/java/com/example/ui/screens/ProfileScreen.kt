@@ -190,21 +190,28 @@ fun ProfileScreen(
             ?: defaultDisplayName?.takeIf { it.isNotBlank() }
             ?: "Kindred Member"
     }
-    val handle = remember(myProfile, userEmail, displayName) {
-        val emailPrefix = userEmail
-            ?.substringBefore("@")
-            ?.trim()
-            ?.lowercase()
-            ?.replace(Regex("[^a-z0-9._]"), "")
-            ?.takeIf { it.length >= 2 }
-        emailPrefix ?: displayName
-            .lowercase()
-            .replace(Regex("[^a-z0-9._]"), "")
-            .ifBlank { "kindred.member" }
+    val explicitUsername = myProfile?.username?.trim().orEmpty()
+    val handle = remember(explicitUsername, userEmail, displayName) {
+        if (explicitUsername.isNotBlank()) {
+            explicitUsername
+        } else {
+            val emailPrefix = userEmail
+                ?.substringBefore("@")
+                ?.trim()
+                ?.lowercase()
+                ?.replace(Regex("[^a-z0-9._]"), "")
+                ?.takeIf { it.length >= 2 }
+            emailPrefix ?: displayName
+                .lowercase()
+                .replace(Regex("[^a-z0-9._]"), "")
+                .ifBlank { "kindred.member" }
+        }
     }
     val primaryPhoto = remember(myProfile) { myProfile?.allProfilePhotos()?.firstOrNull() }
     val avatarSeed = myProfile?.avatarSeed ?: currentUserId
     val bio = myProfile?.bio.orEmpty().trim()
+    val pronouns = myProfile?.pronouns.orEmpty().trim()
+    val profileLink = myProfile?.profileLink.orEmpty().trim()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Posts, 1 = Reels, 2 = Saved
     var showAccountQuickMenu by remember { mutableStateOf(false) }
@@ -449,7 +456,7 @@ fun ProfileScreen(
                 }
             }
 
-            // 3. Display Name + Verified Badge + Bio
+            // 3. Display Name + Pronouns + Bio + Link
             item(key = "ig_profile_bio") {
                 Column(
                     modifier = Modifier
@@ -457,14 +464,27 @@ fun ProfileScreen(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.5.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.5.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (pronouns.isNotBlank()) {
+                            Text(
+                                text = pronouns,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("profile_pronouns_text")
+                            )
+                        }
+                    }
 
                     if (bio.isNotBlank()) {
                         Text(
@@ -484,6 +504,19 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .clickable(onClick = onEditProfile)
                                 .testTag("profile_bio_placeholder")
+                        )
+                    }
+
+                    if (profileLink.isNotBlank()) {
+                        Text(
+                            text = profileLink,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = KindredActionBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("profile_link_text")
                         )
                     }
                 }

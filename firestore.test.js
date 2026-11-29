@@ -1251,5 +1251,153 @@ test("Moderator can delete violating user posts and send moderation notices to t
   );
 });
 
+test("Unique username registry prevents duplicate claims and enforces valid format", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
+  // Alice claims "alice.kindred"
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice.kindred").set({
+      userId: ALICE_UID,
+      username: "alice.kindred",
+      updatedAt: pastDate(5000),
+    })
+  );
 
+  // Bob can get to check availability, but listing /usernames is denied
+  await assertSucceeds(bobDb.collection("usernames").doc("alice.kindred").get());
+  await assertFails(bobDb.collection("usernames").get());
+
+  // Bob cannot claim or overwrite "alice.kindred"
+  await assertFails(
+    bobDb.collection("usernames").doc("alice.kindred").set({
+      userId: BOB_UID,
+      username: "alice.kindred",
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("alice.kindred").delete());
+
+  // Invalid username formats fail (too short, uppercase, leading dot, consecutive dots)
+  for (const invalid of ["ab", "Alice1", ".alice", "alice..1"]) {
+    await assertFails(
+      bobDb.collection("usernames").doc(invalid).set({
+        userId: BOB_UID,
+        username: invalid,
+        updatedAt: pastDate(3000),
+      })
+    );
+  }
+
+  // Bob cannot set Alice's username on his public profile even if updating bio
+  const created = pastDate(10000);
+  await assertSucceeds(
+    bobDb.collection("publicProfiles").doc(BOB_UID).set(makePublicProfile(BOB_UID, created))
+  );
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(BOB_UID).update({
+      username: "alice.kindred",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Public profile enforces max 3 username changes per month and blocks clearing username", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(20000);
+  const currentUtcMonth = new Date().toISOString().slice(0, 7);
+
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).set(makePublicProfile(ALICE_UID, created))
+  );
+
+  // Initial username set from empty (0 monthly changes used)
+  {
+    const batch = aliceDb.batch();
+    batch.set(aliceDb.collection("usernames").doc("alice_start"), {
+      userId: ALICE_UID,
+      username: "alice_start",
+      updatedAt: pastDate(9000),
+    });
+    batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+      username: "alice_start",
+      updatedAt: pastDate(9000),
+    });
+    await assertSucceeds(batch.commit());
+  }
+
+  // Clearing username back to empty must FAIL
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      username: "",
+      updatedAt: pastDate(8500),
+    })
+  );
+
+  // Changes 1, 2, and 3 in the same UTC month must SUCCEED
+  const steps = [
+    ["alice_start", "alice_one", 1],
+    ["alice_one", "alice_two", 2],
+    ["alice_two", "alice_three", 3],
+  ];
+  for (let i = 0; i < steps.length; i++) {
+    const [prevU, nextU, nextCount] = steps[i];
+    const ts = pastDate(7000 - i * 1000);
+    const batch = aliceDb.batch();
+    batch.set(aliceDb.collection("usernames").doc(nextU), {
+      userId: ALICE_UID,
+      username: nextU,
+      updatedAt: ts,
+    });
+    batch.delete(aliceDb.collection("usernames").doc(prevU));
+    batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+      username: nextU,
+      usernameChangeMonth: currentUtcMonth,
+      usernameChangesInMonth: nextCount,
+      updatedAt: ts,
+    });
+    await assertSucceeds(batch.commit());
+  }
+
+  // 4th username change in the same month must FAIL (with 4, 3, or tampered month)
+  {
+    const batch = aliceDb.batch();
+    batch.set(aliceDb.collection("usernames").doc("alice_four"), {
+      userId: ALICE_UID,
+      username: "alice_four",
+      updatedAt: pastDate(500),
+    });
+    batch.delete(aliceDb.collection("usernames").doc("alice_three"));
+    batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+      username: "alice_four",
+      usernameChangeMonth: currentUtcMonth,
+      usernameChangesInMonth: 4,
+      updatedAt: pastDate(500),
+    });
+    await assertFails(batch.commit());
+  }
+
+  {
+    const batch = aliceDb.batch();
+    batch.set(aliceDb.collection("usernames").doc("alice_cheat"), {
+      userId: ALICE_UID,
+      username: "alice_cheat",
+      updatedAt: pastDate(400),
+    });
+    batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+      username: "alice_cheat",
+      usernameChangeMonth: "2099-01",
+      usernameChangesInMonth: 1,
+      updatedAt: pastDate(400),
+    });
+    await assertFails(batch.commit());
+  }
+
+  // Updating bio without changing username still SUCCEEDS even after 3 changes used
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      bio: "Fresh bio after reaching monthly username cap.",
+      updatedAt: pastDate(300),
+    })
+  );
+});

@@ -22,6 +22,8 @@ import com.example.util.GeoHashUtils
 import com.example.util.LocationAndGeoHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
+import com.example.util.UsernameUtils
+import com.example.util.UsernameValidationResult
 import com.example.util.VideoClipHelper
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -641,6 +643,61 @@ class KindredRepository(
         )
     }
 
+    suspend fun isUsernameAvailable(rawUsername: String): Result<Boolean> {
+        return try {
+            val uid = requireUserId()
+            when (val validation = UsernameUtils.validateFormat(rawUsername)) {
+                UsernameValidationResult.Empty ->
+                    return Result.failure(IllegalArgumentException("Enter a username."))
+                is UsernameValidationResult.Invalid ->
+                    return Result.failure(IllegalArgumentException(validation.message))
+                is UsernameValidationResult.Valid -> {
+                    val key = validation.normalized
+                    val claimSnap = db.collection("usernames").document(key).get().await()
+                    if (claimSnap.exists()) {
+                        val ownerUid = claimSnap.getString("userId")
+                        if (!ownerUid.isNullOrBlank() && ownerUid != uid) {
+                            return Result.success(false)
+                        }
+                        if (ownerUid == uid) {
+                            return Result.success(true)
+                        }
+                    }
+                    val legacyMatches = db.collection("publicProfiles")
+                        .whereEqualTo("discoverable", true)
+                        .whereEqualTo("username", key)
+                        .limit(2)
+                        .get()
+                        .await()
+                    val takenByAnother = legacyMatches.documents.any { doc ->
+                        val docUid = doc.getString("userId") ?: doc.id
+                        docUid != uid
+                    }
+                    Result.success(!takenByAnother)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "usernames")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun isUsernameTakenInPublicProfiles(usernameKey: String, currentUid: String): Boolean {
+        if (usernameKey.isBlank()) return false
+        val legacyMatches = db.collection("publicProfiles")
+            .whereEqualTo("discoverable", true)
+            .whereEqualTo("username", usernameKey)
+            .limit(2)
+            .get()
+            .await()
+        return legacyMatches.documents.any { doc ->
+            val docUid = doc.getString("userId") ?: doc.id
+            docUid != currentUid
+        }
+    }
+
     suspend fun saveProfileAndPreferences(
         email: String?,
         displayName: String,
@@ -661,12 +718,16 @@ class KindredRepository(
         maxDistanceKm: Int,
         dateOfBirth: String = "",
         profileCompleted: Boolean = true,
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        username: String? = null,
+        pronouns: String? = null,
+        profileLink: String? = null
     ): Result<Unit> {
         val cleanName = displayName.trim().take(40)
         if (cleanName.length < 2) {
             return Result.failure(IllegalArgumentException("Display name must be at least 2 characters."))
         }
+        val normalizedGender = UsernameUtils.normalizeGender(gender)
         val safeAge = age.coerceIn(18, 99)
         val safeMinAge = minAgePref.coerceIn(18, 99)
         val safeMaxAge = maxAgePref.coerceIn(safeMinAge, 99)
@@ -693,10 +754,24 @@ class KindredRepository(
                 val privateRef = db.collection("users").document(uid)
                 val publicRef = db.collection("publicProfiles").document(uid)
 
-                val privateExists = privateRef.get().await().exists()
                 val publicSnap = publicRef.get().await()
-                val publicExists = publicSnap.exists()
                 val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
+
+                val preEval = UsernameUtils.evaluateChange(
+                    rawUsername = username ?: existingPublic?.username.orEmpty(),
+                    existingUsername = existingPublic?.username.orEmpty(),
+                    existingMonth = existingPublic?.usernameChangeMonth.orEmpty(),
+                    existingCount = existingPublic?.usernameChangesInMonth ?: 0L
+                ).getOrElse { return@withTimeout Result.failure(it) }
+
+                if (preEval.normalizedUsername.isNotBlank() &&
+                    preEval.normalizedUsername != UsernameUtils.normalize(existingPublic?.username.orEmpty()) &&
+                    isUsernameTakenInPublicProfiles(preEval.normalizedUsername, uid)
+                ) {
+                    return@withTimeout Result.failure(
+                        IllegalStateException("That username is already taken. Please choose another.")
+                    )
+                }
 
                 val uploadedPhotos = uploadProfilePhotosToCloud(
                     uid = uid,
@@ -709,148 +784,214 @@ class KindredRepository(
                 val primaryPhoto = cleanPhotos.firstOrNull()
                 val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf { it.startsWith("users/") }
 
-                val batch = db.batch()
-                currentPath = privateRef.path
-
-                if (privateExists) {
-                    val updatePrivate = mutableMapOf<String, Any>(
-                        "interestedIn" to interestedIn,
-                        "minAgePref" to safeMinAge.toLong(),
-                        "maxAgePref" to safeMaxAge.toLong(),
-                        "maxDistanceKm" to safeDistance.toLong(),
-                        "exactLatitude" to latitude.coerceIn(-90.0, 90.0),
-                        "exactLongitude" to longitude.coerceIn(-180.0, 180.0),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    if (!email.isNullOrBlank()) {
-                        updatePrivate["email"] = email.take(200)
-                    }
-                    batch.update(privateRef, updatePrivate)
-                } else {
-                    val createPrivate = mutableMapOf<String, Any>(
-                        "userId" to uid,
-                        "interestedIn" to interestedIn,
-                        "minAgePref" to safeMinAge.toLong(),
-                        "maxAgePref" to safeMaxAge.toLong(),
-                        "maxDistanceKm" to safeDistance.toLong(),
-                        "exactLatitude" to latitude.coerceIn(-90.0, 90.0),
-                        "exactLongitude" to longitude.coerceIn(-180.0, 180.0),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    if (!email.isNullOrBlank()) {
-                        createPrivate["email"] = email.take(200)
-                    }
-                    batch.set(privateRef, createPrivate)
-                }
-
-                val cleanDob = dateOfBirth.trim().take(16)
-                val resolvedDob = if (cleanDob.isNotBlank()) cleanDob else existingPublic?.dateOfBirth.orEmpty()
-
                 currentPath = publicRef.path
-                if (publicExists) {
-                    val updatePublic = mutableMapOf<String, Any>(
-                        "displayName" to cleanName,
-                        "age" to safeAge.toLong(),
-                        "gender" to gender,
-                        "bio" to cleanBio,
-                        "cityLabel" to cleanCity,
-                        "country" to cleanCountry,
-                        "coarseLatitude" to coarseLat,
-                        "coarseLongitude" to coarseLng,
-                        "geohash" to geohash,
-                        "geohash3" to geohash3,
-                        "geohash4" to geohash4,
-                        "interests" to cleanInterests,
-                        "profilePhotos" to cleanPhotos,
-                        "photoStoragePaths" to cleanPhotoPaths,
-                        "avatarSeed" to uid.take(40),
-                        "discoverable" to discoverable,
-                        "profileCompleted" to profileCompleted,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    if (resolvedDob.isNotBlank()) {
-                        updatePublic["dateOfBirth"] = resolvedDob
-                    }
-                    if (primaryPhoto != null) {
-                        updatePublic["photoDataUrl"] = primaryPhoto
-                    } else if (existingPublic?.photoDataUrl != null) {
-                        updatePublic["photoDataUrl"] = FieldValue.delete()
-                    }
-                    if (primaryPhotoPath != null) {
-                        updatePublic["photoStoragePath"] = primaryPhotoPath
-                    } else if (existingPublic?.photoStoragePath != null) {
-                        updatePublic["photoStoragePath"] = FieldValue.delete()
-                    }
-                    batch.update(publicRef, updatePublic)
-                } else {
-                    val createPublic = mutableMapOf<String, Any>(
-                        "userId" to uid,
-                        "displayName" to cleanName,
-                        "age" to safeAge.toLong(),
-                        "gender" to gender,
-                        "bio" to cleanBio,
-                        "cityLabel" to cleanCity,
-                        "country" to cleanCountry,
-                        "coarseLatitude" to coarseLat,
-                        "coarseLongitude" to coarseLng,
-                        "geohash" to geohash,
-                        "geohash3" to geohash3,
-                        "geohash4" to geohash4,
-                        "interests" to cleanInterests,
-                        "profilePhotos" to cleanPhotos,
-                        "photoStoragePaths" to cleanPhotoPaths,
-                        "avatarSeed" to uid.take(40),
-                        "discoverable" to discoverable,
-                        "profileCompleted" to profileCompleted,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    if (resolvedDob.isNotBlank()) {
-                        createPublic["dateOfBirth"] = resolvedDob
-                    }
-                    if (primaryPhoto != null) {
-                        createPublic["photoDataUrl"] = primaryPhoto
-                    }
-                    if (primaryPhotoPath != null) {
-                        createPublic["photoStoragePath"] = primaryPhotoPath
-                    }
-                    batch.set(publicRef, createPublic)
-                }
+                db.runTransaction { tx ->
+                    val txPrivateSnap = tx.get(privateRef)
+                    val txPublicSnap = tx.get(publicRef)
+                    val txExistingPublic = txPublicSnap.toObjectSafe<PublicProfile>()
+                    val txOldKey = UsernameUtils.normalize(txExistingPublic?.username.orEmpty())
 
-                // Sync /geoCells/{cellId}/profiles/{uid} spatial partition atomically
-                val geoProfilePayload = buildGeoCellPayload(
-                    uid = uid,
-                    displayName = cleanName,
-                    age = safeAge.toLong(),
-                    gender = gender,
-                    bio = cleanBio,
-                    cityLabel = cleanCity,
-                    country = cleanCountry,
-                    coarseLat = coarseLat,
-                    coarseLng = coarseLng,
-                    interests = cleanInterests,
-                    photoDataUrl = primaryPhoto,
-                    photoStoragePath = primaryPhotoPath,
-                    profilePhotos = cleanPhotos,
-                    photoStoragePaths = cleanPhotoPaths,
-                    discoverable = discoverable,
-                    dateOfBirth = resolvedDob,
-                    profileCompleted = profileCompleted,
-                    existingPublic = existingPublic
-                )
-                geoService.stageGeoCellIndexMutations(
-                    batch = batch,
-                    userId = uid,
-                    geohash = geohash,
-                    discoverable = discoverable,
-                    previousGeoHash3 = existingPublic?.geohash3,
-                    previousGeoHash4 = existingPublic?.geohash4,
-                    baseProfileFields = geoProfilePayload,
-                    createMissingCells = true
-                )
+                    val eval = UsernameUtils.evaluateChange(
+                        rawUsername = username ?: txExistingPublic?.username.orEmpty(),
+                        existingUsername = txExistingPublic?.username.orEmpty(),
+                        existingMonth = txExistingPublic?.usernameChangeMonth.orEmpty(),
+                        existingCount = txExistingPublic?.usernameChangesInMonth ?: 0L
+                    ).getOrThrow()
 
-                batch.commit().await()
+                    val nextKey = eval.normalizedUsername
+                    val newClaimRef = if (nextKey.isNotBlank()) {
+                        db.collection("usernames").document(nextKey)
+                    } else null
+                    val newClaimSnap = newClaimRef?.let { tx.get(it) }
+                    if (newClaimSnap != null && newClaimSnap.exists()) {
+                        val ownerUid = newClaimSnap.getString("userId")
+                        if (!ownerUid.isNullOrBlank() && ownerUid != uid) {
+                            throw IllegalStateException("That username is already taken. Please choose another.")
+                        }
+                    }
+
+                    val oldClaimRef = if (txOldKey.isNotBlank() && txOldKey != nextKey) {
+                        db.collection("usernames").document(txOldKey)
+                    } else null
+                    val oldClaimSnap = oldClaimRef?.let { tx.get(it) }
+
+                    // All reads completed above; perform writes below
+                    if (txPrivateSnap.exists()) {
+                        val updatePrivate = mutableMapOf<String, Any>(
+                            "interestedIn" to interestedIn,
+                            "minAgePref" to safeMinAge.toLong(),
+                            "maxAgePref" to safeMaxAge.toLong(),
+                            "maxDistanceKm" to safeDistance.toLong(),
+                            "exactLatitude" to latitude.coerceIn(-90.0, 90.0),
+                            "exactLongitude" to longitude.coerceIn(-180.0, 180.0),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (!email.isNullOrBlank()) {
+                            updatePrivate["email"] = email.take(200)
+                        }
+                        tx.update(privateRef, updatePrivate)
+                    } else {
+                        val createPrivate = mutableMapOf<String, Any>(
+                            "userId" to uid,
+                            "interestedIn" to interestedIn,
+                            "minAgePref" to safeMinAge.toLong(),
+                            "maxAgePref" to safeMaxAge.toLong(),
+                            "maxDistanceKm" to safeDistance.toLong(),
+                            "exactLatitude" to latitude.coerceIn(-90.0, 90.0),
+                            "exactLongitude" to longitude.coerceIn(-180.0, 180.0),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (!email.isNullOrBlank()) {
+                            createPrivate["email"] = email.take(200)
+                        }
+                        tx.set(privateRef, createPrivate)
+                    }
+
+                    val cleanDob = dateOfBirth.trim().take(16)
+                    val resolvedDob = if (cleanDob.isNotBlank()) cleanDob else txExistingPublic?.dateOfBirth.orEmpty()
+
+                    val nextPronouns = pronouns?.trim()?.take(30)
+                    val nextProfileLink = profileLink?.trim()?.take(200)
+
+                    if (txPublicSnap.exists()) {
+                        val updatePublic = mutableMapOf<String, Any>(
+                            "displayName" to cleanName,
+                            "age" to safeAge.toLong(),
+                            "gender" to normalizedGender,
+                            "bio" to cleanBio,
+                            "cityLabel" to cleanCity,
+                            "country" to cleanCountry,
+                            "coarseLatitude" to coarseLat,
+                            "coarseLongitude" to coarseLng,
+                            "geohash" to geohash,
+                            "geohash3" to geohash3,
+                            "geohash4" to geohash4,
+                            "interests" to cleanInterests,
+                            "profilePhotos" to cleanPhotos,
+                            "photoStoragePaths" to cleanPhotoPaths,
+                            "avatarSeed" to uid.take(40),
+                            "discoverable" to discoverable,
+                            "profileCompleted" to profileCompleted,
+                            "username" to nextKey,
+                            "usernameChangeMonth" to eval.nextMonthKey,
+                            "usernameChangesInMonth" to eval.nextChangesInMonth,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (nextPronouns != null) {
+                            updatePublic["pronouns"] = nextPronouns
+                        }
+                        if (nextProfileLink != null) {
+                            updatePublic["profileLink"] = nextProfileLink
+                        }
+                        if (resolvedDob.isNotBlank()) {
+                            updatePublic["dateOfBirth"] = resolvedDob
+                        }
+                        if (primaryPhoto != null) {
+                            updatePublic["photoDataUrl"] = primaryPhoto
+                        } else if (txExistingPublic?.photoDataUrl != null) {
+                            updatePublic["photoDataUrl"] = FieldValue.delete()
+                        }
+                        if (primaryPhotoPath != null) {
+                            updatePublic["photoStoragePath"] = primaryPhotoPath
+                        } else if (txExistingPublic?.photoStoragePath != null) {
+                            updatePublic["photoStoragePath"] = FieldValue.delete()
+                        }
+                        tx.update(publicRef, updatePublic)
+                    } else {
+                        val createPublic = mutableMapOf<String, Any>(
+                            "userId" to uid,
+                            "displayName" to cleanName,
+                            "age" to safeAge.toLong(),
+                            "gender" to normalizedGender,
+                            "bio" to cleanBio,
+                            "cityLabel" to cleanCity,
+                            "country" to cleanCountry,
+                            "coarseLatitude" to coarseLat,
+                            "coarseLongitude" to coarseLng,
+                            "geohash" to geohash,
+                            "geohash3" to geohash3,
+                            "geohash4" to geohash4,
+                            "interests" to cleanInterests,
+                            "profilePhotos" to cleanPhotos,
+                            "photoStoragePaths" to cleanPhotoPaths,
+                            "avatarSeed" to uid.take(40),
+                            "discoverable" to discoverable,
+                            "profileCompleted" to profileCompleted,
+                            "username" to nextKey,
+                            "usernameChangeMonth" to eval.nextMonthKey,
+                            "usernameChangesInMonth" to eval.nextChangesInMonth,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (nextPronouns != null) {
+                            createPublic["pronouns"] = nextPronouns
+                        }
+                        if (nextProfileLink != null) {
+                            createPublic["profileLink"] = nextProfileLink
+                        }
+                        if (resolvedDob.isNotBlank()) {
+                            createPublic["dateOfBirth"] = resolvedDob
+                        }
+                        if (primaryPhoto != null) {
+                            createPublic["photoDataUrl"] = primaryPhoto
+                        }
+                        if (primaryPhotoPath != null) {
+                            createPublic["photoStoragePath"] = primaryPhotoPath
+                        }
+                        tx.set(publicRef, createPublic)
+                    }
+
+                    if (newClaimRef != null) {
+                        val claimPayload = mapOf(
+                            "userId" to uid,
+                            "username" to nextKey,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (newClaimSnap != null && newClaimSnap.exists()) {
+                            tx.update(newClaimRef, claimPayload)
+                        } else {
+                            tx.set(newClaimRef, claimPayload)
+                        }
+                    }
+
+                    if (oldClaimRef != null && oldClaimSnap != null && oldClaimSnap.exists() &&
+                        oldClaimSnap.getString("userId") == uid
+                    ) {
+                        tx.delete(oldClaimRef)
+                    }
+
+                    val geoProfilePayload = buildGeoCellPayload(
+                        uid = uid,
+                        displayName = cleanName,
+                        age = safeAge.toLong(),
+                        gender = normalizedGender,
+                        bio = cleanBio,
+                        cityLabel = cleanCity,
+                        country = cleanCountry,
+                        coarseLat = coarseLat,
+                        coarseLng = coarseLng,
+                        interests = cleanInterests,
+                        photoDataUrl = primaryPhoto,
+                        photoStoragePath = primaryPhotoPath,
+                        profilePhotos = cleanPhotos,
+                        photoStoragePaths = cleanPhotoPaths,
+                        discoverable = discoverable,
+                        dateOfBirth = resolvedDob,
+                        profileCompleted = profileCompleted,
+                        existingPublic = txExistingPublic
+                    )
+                    geoService.stageGeoCellIndexMutations(
+                        transaction = tx,
+                        userId = uid,
+                        geohash = geohash,
+                        discoverable = discoverable,
+                        previousGeoHash3 = txExistingPublic?.geohash3,
+                        previousGeoHash4 = txExistingPublic?.geohash4,
+                        baseProfileFields = geoProfilePayload,
+                        createMissingCells = true
+                    )
+                }.await()
                 Result.success(Unit)
             }
         } catch (e: TimeoutCancellationException) {
@@ -859,6 +1000,10 @@ class KindredRepository(
             Result.failure(IOException(msg, e))
         } catch (e: CancellationException) {
             throw e
+        } catch (e: IllegalArgumentException) {
+            Result.failure(e)
+        } catch (e: IllegalStateException) {
+            Result.failure(e)
         } catch (e: Exception) {
             val msg = CloudMediaStorageService.formatUploadError(e)
             Log.e(CloudMediaStorageService.TAG, "saveProfileAndPreferences failed for $currentPath: $msg", e)
@@ -868,8 +1013,8 @@ class KindredRepository(
     }
 
     /**
-     * Focused update for the Edit Profile flow (bio, interests, and profile photos).
-     * Atomically updates /publicProfiles/{uid} and /geoCells/{cellId}/profiles/{uid}.
+     * Focused update for the Edit Profile flow (name, username, pronouns, bio, link, gender, interests, and photos).
+     * Atomically enforces unique usernames, max 3 username changes/month, /publicProfiles/{uid}, and /geoCells/{cellId}/profiles/{uid}.
      * Falls back to creating a baseline profile if the user has not saved a profile yet.
      */
     suspend fun updateProfileContent(
@@ -920,7 +1065,7 @@ class KindredRepository(
                     email = email,
                     displayName = safeFallbackName,
                     age = computedAge?.coerceIn(18, 99) ?: 18,
-                    gender = gender?.takeIf { it in KindredConstants.GENDER_OPTIONS } ?: "Woman",
+                    gender = UsernameUtils.normalizeGender(gender, "Woman"),
                     bio = cleanBio,
                     cityLabel = cityLabel?.trim()?.take(80).orEmpty().ifBlank { "San Francisco" },
                     country = country?.trim()?.take(80).orEmpty().ifBlank { "United States" },
@@ -936,7 +1081,26 @@ class KindredRepository(
                     maxDistanceKm = 100,
                     dateOfBirth = dateOfBirth.orEmpty(),
                     profileCompleted = hasExplicitAge && !dateOfBirth.isNullOrBlank(),
-                    onProgress = onProgress
+                    onProgress = onProgress,
+                    username = username,
+                    pronouns = pronouns,
+                    profileLink = profileLink
+                )
+            }
+
+            val preEval = UsernameUtils.evaluateChange(
+                rawUsername = username ?: existingPublic.username,
+                existingUsername = existingPublic.username,
+                existingMonth = existingPublic.usernameChangeMonth,
+                existingCount = existingPublic.usernameChangesInMonth
+            ).getOrElse { return Result.failure(it) }
+
+            if (preEval.normalizedUsername.isNotBlank() &&
+                preEval.normalizedUsername != UsernameUtils.normalize(existingPublic.username) &&
+                isUsernameTakenInPublicProfiles(preEval.normalizedUsername, uid)
+            ) {
+                return Result.failure(
+                    IllegalStateException("That username is already taken. Please choose another.")
                 )
             }
 
@@ -952,94 +1116,147 @@ class KindredRepository(
                 val primaryPhoto = cleanPhotos.firstOrNull()
                 val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf { it.startsWith("users/") }
 
-                val nextName = displayName?.trim()?.take(40)?.takeIf { it.length >= 2 } ?: existingPublic.displayName
-                val nextGender = gender?.takeIf { it in KindredConstants.GENDER_OPTIONS } ?: existingPublic.gender
-                val nextAge = computedAge?.coerceIn(18, 99)?.toLong() ?: existingPublic.age
-                val nextDob = dateOfBirth?.trim()?.take(16)?.takeIf { it.isNotBlank() } ?: existingPublic.dateOfBirth
-                val nextCity = cityLabel?.trim()?.take(80)?.ifBlank { existingPublic.cityLabel } ?: existingPublic.cityLabel
-                val nextCountry = country?.trim()?.take(80) ?: existingPublic.country
+                db.runTransaction { tx ->
+                    val txSnap = tx.get(publicRef)
+                    val latestPublic = txSnap.toObjectSafe<PublicProfile>() ?: existingPublic
 
-                val nextUsername = username?.trim()?.take(40) ?: existingPublic.username
-                val nextPronouns = pronouns?.trim()?.take(30) ?: existingPublic.pronouns
-                val nextProfileLink = profileLink?.trim()?.take(200) ?: existingPublic.profileLink
-                val nextPageInfo = pageInfo?.trim()?.take(100) ?: existingPublic.pageInfo
-                val nextCategory = category?.trim()?.take(60) ?: existingPublic.category
+                    val eval = UsernameUtils.evaluateChange(
+                        rawUsername = username ?: latestPublic.username,
+                        existingUsername = latestPublic.username,
+                        existingMonth = latestPublic.usernameChangeMonth,
+                        existingCount = latestPublic.usernameChangesInMonth
+                    ).getOrThrow()
 
-                val updatePublic = mutableMapOf<String, Any>(
-                    "displayName" to nextName,
-                    "username" to nextUsername,
-                    "pronouns" to nextPronouns,
-                    "profileLink" to nextProfileLink,
-                    "pageInfo" to nextPageInfo,
-                    "category" to nextCategory,
-                    "age" to nextAge,
-                    "gender" to nextGender,
-                    "bio" to cleanBio,
-                    "cityLabel" to nextCity,
-                    "country" to nextCountry,
-                    "interests" to cleanInterests,
-                    "profilePhotos" to cleanPhotos,
-                    "photoStoragePaths" to cleanPhotoPaths,
-                    "profileCompleted" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (nextDob.isNotBlank()) {
-                    updatePublic["dateOfBirth"] = nextDob
-                }
-                if (primaryPhoto != null) {
-                    updatePublic["photoDataUrl"] = primaryPhoto
-                } else if (existingPublic.photoDataUrl != null) {
-                    updatePublic["photoDataUrl"] = FieldValue.delete()
-                }
-                if (primaryPhotoPath != null) {
-                    updatePublic["photoStoragePath"] = primaryPhotoPath
-                } else if (existingPublic.photoStoragePath != null) {
-                    updatePublic["photoStoragePath"] = FieldValue.delete()
-                }
+                    val nextUsername = eval.normalizedUsername
+                    val oldUsernameKey = UsernameUtils.normalize(latestPublic.username)
 
-                val geohash = existingPublic.geohash.ifBlank {
-                    GeoHashUtils.encode(
-                        existingPublic.coarseLatitude,
-                        existingPublic.coarseLongitude,
-                        precision = 7
+                    val newClaimRef = if (nextUsername.isNotBlank()) {
+                        db.collection("usernames").document(nextUsername)
+                    } else null
+                    val newClaimSnap = newClaimRef?.let { tx.get(it) }
+                    if (newClaimSnap != null && newClaimSnap.exists()) {
+                        val ownerUid = newClaimSnap.getString("userId")
+                        if (!ownerUid.isNullOrBlank() && ownerUid != uid) {
+                            throw IllegalStateException("That username is already taken. Please choose another.")
+                        }
+                    }
+
+                    val oldClaimRef = if (oldUsernameKey.isNotBlank() && oldUsernameKey != nextUsername) {
+                        db.collection("usernames").document(oldUsernameKey)
+                    } else null
+                    val oldClaimSnap = oldClaimRef?.let { tx.get(it) }
+
+                    val nextName = displayName?.trim()?.take(40)?.takeIf { it.length >= 2 } ?: latestPublic.displayName
+                    val nextGender = if (gender != null) {
+                        UsernameUtils.normalizeGender(gender, latestPublic.gender)
+                    } else {
+                        UsernameUtils.normalizeGender(latestPublic.gender, "Woman")
+                    }
+                    val nextAge = computedAge?.coerceIn(18, 99)?.toLong() ?: latestPublic.age
+                    val nextDob = dateOfBirth?.trim()?.take(16)?.takeIf { it.isNotBlank() } ?: latestPublic.dateOfBirth
+                    val nextCity = cityLabel?.trim()?.take(80)?.ifBlank { latestPublic.cityLabel } ?: latestPublic.cityLabel
+                    val nextCountry = country?.trim()?.take(80) ?: latestPublic.country
+                    val nextPronouns = pronouns?.trim()?.take(30) ?: latestPublic.pronouns
+                    val nextProfileLink = profileLink?.trim()?.take(200) ?: latestPublic.profileLink
+
+                    val updatePublic = mutableMapOf<String, Any>(
+                        "displayName" to nextName,
+                        "username" to nextUsername,
+                        "usernameChangeMonth" to eval.nextMonthKey,
+                        "usernameChangesInMonth" to eval.nextChangesInMonth,
+                        "pronouns" to nextPronouns,
+                        "profileLink" to nextProfileLink,
+                        "age" to nextAge,
+                        "gender" to nextGender,
+                        "bio" to cleanBio,
+                        "cityLabel" to nextCity,
+                        "country" to nextCountry,
+                        "interests" to cleanInterests,
+                        "profilePhotos" to cleanPhotos,
+                        "photoStoragePaths" to cleanPhotoPaths,
+                        "profileCompleted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                }
+                    if (pageInfo != null) {
+                        updatePublic["pageInfo"] = pageInfo.trim().take(100)
+                    }
+                    if (category != null) {
+                        updatePublic["category"] = category.trim().take(60)
+                    }
+                    if (nextDob.isNotBlank()) {
+                        updatePublic["dateOfBirth"] = nextDob
+                    }
+                    if (primaryPhoto != null) {
+                        updatePublic["photoDataUrl"] = primaryPhoto
+                    } else if (latestPublic.photoDataUrl != null) {
+                        updatePublic["photoDataUrl"] = FieldValue.delete()
+                    }
+                    if (primaryPhotoPath != null) {
+                        updatePublic["photoStoragePath"] = primaryPhotoPath
+                    } else if (latestPublic.photoStoragePath != null) {
+                        updatePublic["photoStoragePath"] = FieldValue.delete()
+                    }
 
-                val batch = db.batch()
-                batch.update(publicRef, updatePublic)
+                    val geohash = latestPublic.geohash.ifBlank {
+                        GeoHashUtils.encode(
+                            latestPublic.coarseLatitude,
+                            latestPublic.coarseLongitude,
+                            precision = 7
+                        )
+                    }
 
-                val geoProfilePayload = buildGeoCellPayload(
-                    uid = uid,
-                    displayName = nextName,
-                    age = nextAge,
-                    gender = nextGender,
-                    bio = cleanBio,
-                    cityLabel = nextCity,
-                    country = nextCountry,
-                    coarseLat = existingPublic.coarseLatitude,
-                    coarseLng = existingPublic.coarseLongitude,
-                    interests = cleanInterests,
-                    photoDataUrl = primaryPhoto,
-                    photoStoragePath = primaryPhotoPath,
-                    profilePhotos = cleanPhotos,
-                    photoStoragePaths = cleanPhotoPaths,
-                    discoverable = existingPublic.discoverable,
-                    dateOfBirth = nextDob,
-                    profileCompleted = true,
-                    existingPublic = existingPublic
-                )
-                geoService.stageGeoCellIndexMutations(
-                    batch = batch,
-                    userId = uid,
-                    geohash = geohash,
-                    discoverable = existingPublic.discoverable,
-                    previousGeoHash3 = existingPublic.geohash3,
-                    previousGeoHash4 = existingPublic.geohash4,
-                    baseProfileFields = geoProfilePayload,
-                    createMissingCells = true
-                )
+                    tx.update(publicRef, updatePublic)
 
-                batch.commit().await()
+                    if (newClaimRef != null) {
+                        val claimPayload = mapOf(
+                            "userId" to uid,
+                            "username" to nextUsername,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (newClaimSnap != null && newClaimSnap.exists()) {
+                            tx.update(newClaimRef, claimPayload)
+                        } else {
+                            tx.set(newClaimRef, claimPayload)
+                        }
+                    }
+
+                    if (oldClaimRef != null && oldClaimSnap != null && oldClaimSnap.exists() &&
+                        oldClaimSnap.getString("userId") == uid
+                    ) {
+                        tx.delete(oldClaimRef)
+                    }
+
+                    val geoProfilePayload = buildGeoCellPayload(
+                        uid = uid,
+                        displayName = nextName,
+                        age = nextAge,
+                        gender = nextGender,
+                        bio = cleanBio,
+                        cityLabel = nextCity,
+                        country = nextCountry,
+                        coarseLat = latestPublic.coarseLatitude,
+                        coarseLng = latestPublic.coarseLongitude,
+                        interests = cleanInterests,
+                        photoDataUrl = primaryPhoto,
+                        photoStoragePath = primaryPhotoPath,
+                        profilePhotos = cleanPhotos,
+                        photoStoragePaths = cleanPhotoPaths,
+                        discoverable = latestPublic.discoverable,
+                        dateOfBirth = nextDob,
+                        profileCompleted = true,
+                        existingPublic = latestPublic
+                    )
+                    geoService.stageGeoCellIndexMutations(
+                        transaction = tx,
+                        userId = uid,
+                        geohash = geohash,
+                        discoverable = latestPublic.discoverable,
+                        previousGeoHash3 = latestPublic.geohash3,
+                        previousGeoHash4 = latestPublic.geohash4,
+                        baseProfileFields = geoProfilePayload,
+                        createMissingCells = true
+                    )
+                }.await()
                 Result.success(Unit)
             }
         } catch (e: TimeoutCancellationException) {
@@ -1048,6 +1265,10 @@ class KindredRepository(
             Result.failure(IOException(msg, e))
         } catch (e: CancellationException) {
             throw e
+        } catch (e: IllegalArgumentException) {
+            Result.failure(e)
+        } catch (e: IllegalStateException) {
+            Result.failure(e)
         } catch (e: Exception) {
             val msg = CloudMediaStorageService.formatUploadError(e)
             Log.e(CloudMediaStorageService.TAG, "updateProfileContent failed for $docPath: $msg", e)
