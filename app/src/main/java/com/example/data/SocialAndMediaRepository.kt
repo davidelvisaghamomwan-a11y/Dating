@@ -1894,13 +1894,17 @@ class SocialAndMediaRepository(
         var docPath = "videoPosts/$postId/comments"
         return try {
             val uid = requireUserId()
-            val commentRef = db.collection("videoPosts").document(postId).collection("comments").document()
+            val postRef = db.collection("videoPosts").document(postId)
+            val commentRef = postRef.collection("comments").document()
+            val commentId = commentRef.id
             docPath = commentRef.path
+
             val payload = mutableMapOf<String, Any>(
                 "postId" to postId,
                 "userId" to uid,
                 "authorName" to (authorProfile?.displayName ?: fallbackName ?: "Kindred Member").take(40),
                 "text" to cleanText,
+                "likedByUids" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp()
             )
             val authorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull()
@@ -1916,8 +1920,11 @@ class SocialAndMediaRepository(
                     payload["replyToText"] = snippet
                 }
             }
-            commentRef.set(payload).await()
-            Result.success(commentRef.id)
+            val batch = db.batch()
+            batch.set(commentRef, payload)
+            batch.update(postRef, "commentCount", FieldValue.increment(1L))
+            batch.commit().await()
+            Result.success(commentId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1930,9 +1937,17 @@ class SocialAndMediaRepository(
         var docPath = "videoPosts/$postId/comments/$commentId"
         return try {
             requireUserId()
-            val commentRef = db.collection("videoPosts").document(postId).collection("comments").document(commentId)
+            val postRef = db.collection("videoPosts").document(postId)
+            val commentRef = postRef.collection("comments").document(commentId)
             docPath = commentRef.path
-            commentRef.delete().await()
+            val postSnap = runCatching { postRef.get().await() }.getOrNull()
+            val currentCount = postSnap?.getLong("commentCount") ?: 0L
+            val batch = db.batch()
+            batch.delete(commentRef)
+            if (currentCount > 0L) {
+                batch.update(postRef, "commentCount", FieldValue.increment(-1L))
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

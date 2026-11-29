@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,17 +62,16 @@ import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-data class CommentThreadRow(
-    val comment: FeedComment,
-    val isReply: Boolean
+data class RootCommentThread(
+    val rootComment: FeedComment,
+    val replies: List<FeedComment>
 )
 
 /**
  * Organizes comments into top-level threads with direct replies nested chronologically
- * beneath their root parent comment. Orphaned replies (whose parent was deleted) remain visible
- * at the top level with their "Replying to @Author" context intact.
+ * beneath their root parent comment.
  */
-fun buildCommentThreadRows(comments: List<FeedComment>): List<CommentThreadRow> {
+fun buildCommentThreads(comments: List<FeedComment>): List<RootCommentThread> {
     if (comments.isEmpty()) return emptyList()
     val byId = comments.associateBy { it.id }
 
@@ -106,14 +104,171 @@ fun buildCommentThreadRows(comments: List<FeedComment>): List<CommentThreadRow> 
         }
     }
 
-    val result = ArrayList<CommentThreadRow>(comments.size)
-    for (root in topLevel) {
-        result += CommentThreadRow(comment = root, isReply = false)
-        repliesByRoot[root.id]?.forEach { reply ->
-            result += CommentThreadRow(comment = reply, isReply = true)
+    return topLevel.map { root ->
+        RootCommentThread(
+            rootComment = root,
+            replies = repliesByRoot[root.id] ?: emptyList()
+        )
+    }
+}
+
+@Composable
+fun SingleCommentItem(
+    comment: FeedComment,
+    isReply: Boolean,
+    postId: String,
+    currentUserId: String,
+    postUserId: String,
+    profilesByUid: Map<String, PublicProfile>,
+    onOpenProfile: (String) -> Unit,
+    onToggleLike: (String, String, Boolean) -> Unit,
+    onDelete: (String, String) -> Unit,
+    onReplyClick: (FeedComment, String) -> Unit
+) {
+    val resolvedProfile = profilesByUid[comment.userId]
+    val displayPhoto = comment.authorPhoto ?: resolvedProfile?.allProfilePhotos()?.firstOrNull()
+    val displayAuthorName = comment.authorName.ifBlank {
+        resolvedProfile?.displayName?.ifBlank { "Member" } ?: "Member"
+    }
+    val timeStr = remember(comment.createdAt) {
+        comment.createdAt?.toDate()?.let {
+            SimpleDateFormat("h:mm a", Locale.getDefault()).format(it)
+        } ?: "Now"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isReply) {
+                    Modifier
+                        .padding(start = 28.dp)
+                        .height(IntrinsicSize.Min)
+                } else {
+                    Modifier
+                }
+            )
+            .testTag("comment_item_${comment.id}"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        if (isReply) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+        }
+
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier.clickable { onOpenProfile(comment.userId) }
+            ) {
+                ProfileAvatarImage(
+                    photoDataUrl = displayPhoto,
+                    displayName = displayAuthorName,
+                    seed = comment.userId,
+                    modifier = Modifier.size(if (isReply) 26.dp else 32.dp),
+                    shape = CircleShape,
+                    initialsFontSizeSp = if (isReply) 10 else 12
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = displayAuthorName,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onOpenProfile(comment.userId) }
+                    )
+                    Text(
+                        text = timeStr,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Reply",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clickable { onReplyClick(comment, displayAuthorName) }
+                            .padding(2.dp)
+                            .testTag("comment_reply_btn_${comment.id}")
+                    )
+                }
+
+                if (!comment.replyToAuthorName.isNullOrBlank()) {
+                    Text(
+                        text = "Replying to @${comment.replyToAuthorName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CoralRose,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                }
+
+                Text(
+                    text = comment.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+
+        val isCommentLiked = currentUserId in comment.likedByUids
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            IconButton(
+                onClick = { onToggleLike(postId, comment.id, isCommentLiked) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = if (isCommentLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = "Like comment",
+                    tint = if (isCommentLiked) CoralRose else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            if (comment.likedByUids.isNotEmpty()) {
+                Text(
+                    text = "${comment.likedByUids.size}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (comment.userId == currentUserId || postUserId == currentUserId) {
+                IconButton(
+                    onClick = { onDelete(postId, comment.id) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = "Delete comment",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
         }
     }
-    return result
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -132,9 +287,10 @@ fun PostCommentsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val comments by observeComments(post.id).collectAsStateWithLifecycle(initialValue = emptyList())
-    val threadRows = remember(comments) { buildCommentThreadRows(comments) }
+    val commentThreads = remember(comments) { buildCommentThreads(comments) }
     var commentText by remember { mutableStateOf("") }
     var replyingToComment by remember { mutableStateOf<FeedComment?>(null) }
+    var expandedRootIds by remember { mutableStateOf(setOf<String>()) }
     var isSending by remember { mutableStateOf(false) }
     val inputFocusRequester = remember { FocusRequester() }
 
@@ -216,7 +372,7 @@ fun PostCommentsSheet(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (threadRows.isEmpty()) {
+                if (commentThreads.isEmpty()) {
                     item {
                         Box(
                             modifier = Modifier
@@ -232,153 +388,97 @@ fun PostCommentsSheet(
                         }
                     }
                 } else {
-                    items(threadRows, key = { it.comment.id }) { row ->
-                        val comment = row.comment
-                        val resolvedProfile = profilesByUid[comment.userId]
-                        val displayPhoto = comment.authorPhoto ?: resolvedProfile?.allProfilePhotos()?.firstOrNull()
-                        val displayAuthorName = comment.authorName.ifBlank {
-                            resolvedProfile?.displayName?.ifBlank { "Member" } ?: "Member"
-                        }
-                        val timeStr = remember(comment.createdAt) {
-                            comment.createdAt?.toDate()?.let {
-                                SimpleDateFormat("h:mm a", Locale.getDefault()).format(it)
-                            } ?: "Now"
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (row.isReply) {
-                                        Modifier
-                                            .padding(start = 26.dp)
-                                            .height(IntrinsicSize.Min)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .testTag("comment_item_${comment.id}"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            if (row.isReply) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.dp)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(1.dp))
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                            }
-
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier.clickable { onOpenProfile(comment.userId) }
-                                ) {
-                                    ProfileAvatarImage(
-                                        photoDataUrl = displayPhoto,
-                                        displayName = displayAuthorName,
-                                        seed = comment.userId,
-                                        modifier = Modifier.size(if (row.isReply) 26.dp else 32.dp),
-                                        shape = CircleShape,
-                                        initialsFontSizeSp = if (row.isReply) 10 else 12
-                                    )
+                    items(commentThreads, key = { it.rootComment.id }) { thread ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SingleCommentItem(
+                                comment = thread.rootComment,
+                                isReply = false,
+                                postId = post.id,
+                                currentUserId = currentUserId,
+                                postUserId = post.userId,
+                                profilesByUid = profilesByUid,
+                                onOpenProfile = onOpenProfile,
+                                onToggleLike = onToggleCommentLike,
+                                onDelete = onDeleteComment,
+                                onReplyClick = { targetComment, authorName ->
+                                    replyingToComment = targetComment.copy(authorName = authorName)
+                                    val mention = "@$authorName "
+                                    commentText = if (commentText.isBlank()) mention else "$mention$commentText"
+                                    runCatching { inputFocusRequester.requestFocus() }
                                 }
+                            )
 
-                                Column(modifier = Modifier.weight(1f)) {
+                            if (thread.replies.isNotEmpty()) {
+                                val isExpanded = thread.rootComment.id in expandedRootIds
+                                if (!isExpanded) {
+                                    val replyCountLabel = if (thread.replies.size == 1) "View 1 reply" else "View ${thread.replies.size} more replies"
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 42.dp, top = 4.dp, bottom = 4.dp)
+                                            .clickable {
+                                                expandedRootIds = expandedRootIds + thread.rootComment.id
+                                            }
+                                            .testTag("comment_view_replies_btn_${thread.rootComment.id}"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = displayAuthorName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.clickable { onOpenProfile(comment.userId) }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(20.dp)
+                                                .height(1.dp)
+                                                .background(MaterialTheme.colorScheme.outlineVariant)
                                         )
                                         Text(
-                                            text = timeStr,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-
-                                    if (!comment.replyToAuthorName.isNullOrBlank()) {
-                                        Text(
-                                            text = "Replying to @${comment.replyToAuthorName}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = CoralRose,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(top = 1.dp)
-                                        )
-                                    }
-
-                                    Text(
-                                        text = comment.text,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Reply",
+                                            text = replyCountLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .clickable {
-                                                    replyingToComment = comment.copy(authorName = displayAuthorName)
-                                                    runCatching { inputFocusRequester.requestFocus() }
-                                                }
-                                                .padding(vertical = 4.dp, horizontal = 2.dp)
-                                                .testTag("comment_reply_btn_${comment.id}")
+                                            color = CoralRose
                                         )
                                     }
-                                }
-                            }
-
-                            val isCommentLiked = currentUserId in comment.likedByUids
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                IconButton(
-                                    onClick = { onToggleCommentLike(post.id, comment.id, isCommentLiked) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isCommentLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                        contentDescription = "Like comment",
-                                        tint = if (isCommentLiked) CoralRose else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                                if (comment.likedByUids.isNotEmpty()) {
-                                    Text(
-                                        text = "${comment.likedByUids.size}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (comment.userId == currentUserId || post.userId == currentUserId) {
-                                    IconButton(
-                                        onClick = { onDeleteComment(post.id, comment.id) },
-                                        modifier = Modifier.size(28.dp)
+                                } else {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Delete comment",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                        for (reply in thread.replies) {
+                                            SingleCommentItem(
+                                                comment = reply,
+                                                isReply = true,
+                                                postId = post.id,
+                                                currentUserId = currentUserId,
+                                                postUserId = post.userId,
+                                                profilesByUid = profilesByUid,
+                                                onOpenProfile = onOpenProfile,
+                                                onToggleLike = onToggleCommentLike,
+                                                onDelete = onDeleteComment,
+                                                onReplyClick = { targetComment, authorName ->
+                                                    replyingToComment = targetComment.copy(authorName = authorName)
+                                                    val mention = "@$authorName "
+                                                    commentText = if (commentText.isBlank()) mention else "$mention$commentText"
+                                                    runCatching { inputFocusRequester.requestFocus() }
+                                                }
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 42.dp, top = 2.dp, bottom = 2.dp)
+                                                .clickable {
+                                                    expandedRootIds = expandedRootIds - thread.rootComment.id
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Hide replies",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -387,8 +487,8 @@ fun PostCommentsSheet(
                 }
             }
 
-            // Active reply indicator banner above input bar
-            AnimatedVisibility(visible = replyingToComment != null) {
+            // Active reply indicator banner above input bar (direct visibility without animation lag)
+            if (replyingToComment != null) {
                 replyingToComment?.let { target ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -435,7 +535,15 @@ fun PostCommentsSheet(
                                 }
                             }
                             IconButton(
-                                onClick = { replyingToComment = null },
+                                onClick = {
+                                    replyingToComment?.let { t ->
+                                        val mention = "@${t.authorName.ifBlank { "Member" }} "
+                                        if (commentText.startsWith(mention)) {
+                                            commentText = commentText.removePrefix(mention).trimStart()
+                                        }
+                                    }
+                                    replyingToComment = null
+                                },
                                 modifier = Modifier
                                     .size(32.dp)
                                     .testTag("comment_cancel_reply_btn")
