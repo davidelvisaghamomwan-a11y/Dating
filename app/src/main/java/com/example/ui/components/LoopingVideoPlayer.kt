@@ -29,6 +29,10 @@ fun LoopingVideoPlayer(
     shouldPlay: Boolean,
     isMuted: Boolean,
     modifier: Modifier = Modifier,
+    // Feed posts use FIT so the full source video remains visible. Reels keep
+    // the default CROP behavior for their immersive full-screen presentation.
+    fitVideoToBounds: Boolean = false,
+    onVideoSizeChanged: (width: Int, height: Int) -> Unit = { _, _ -> },
     resetToStartWhenPausedOutOfView: Boolean = false,
     isActiveInViewport: Boolean = true,
     onFirstFrameRendered: () -> Unit = {},
@@ -60,6 +64,7 @@ fun LoopingVideoPlayer(
     val currentOnFirstFrame by rememberUpdatedState(onFirstFrameRendered)
     val currentOnError by rememberUpdatedState(onPlaybackError)
     val currentOnProgress by rememberUpdatedState(onProgress)
+    val currentOnVideoSizeChanged by rememberUpdatedState(onVideoSizeChanged)
 
     var mediaPlayer by remember(videoFile.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember(videoFile.absolutePath) { mutableStateOf(false) }
@@ -84,7 +89,8 @@ fun LoopingVideoPlayer(
             viewWidth = tv.width,
             viewHeight = tv.height,
             videoWidth = videoWidth,
-            videoHeight = videoHeight
+            videoHeight = videoHeight,
+            fitVideoToBounds = fitVideoToBounds
         )
     }
 
@@ -99,6 +105,7 @@ fun LoopingVideoPlayer(
                 if (!disposed) {
                     videoWidth = width
                     videoHeight = height
+                    currentOnVideoSizeChanged(width, height)
                     refreshMatrix()
                 }
             }
@@ -246,7 +253,8 @@ fun LoopingVideoPlayer(
                             viewWidth = width,
                             viewHeight = height,
                             videoWidth = videoWidth,
-                            videoHeight = videoHeight
+                            videoHeight = videoHeight,
+                            fitVideoToBounds = fitVideoToBounds
                         )
                         val mp = mediaPlayer
                         if (mp != null && isPrepared) {
@@ -273,7 +281,8 @@ fun LoopingVideoPlayer(
                             viewWidth = width,
                             viewHeight = height,
                             videoWidth = videoWidth,
-                            videoHeight = videoHeight
+                            videoHeight = videoHeight,
+                            fitVideoToBounds = fitVideoToBounds
                         )
                     }
 
@@ -302,7 +311,8 @@ fun LoopingVideoPlayer(
                 viewWidth = tv.width,
                 viewHeight = tv.height,
                 videoWidth = videoWidth,
-                videoHeight = videoHeight
+                videoHeight = videoHeight,
+                fitVideoToBounds = fitVideoToBounds
             )
         },
         onRelease = { tv ->
@@ -323,13 +333,15 @@ private fun applyVideoAspectMatrix(
     viewWidth: Int,
     viewHeight: Int,
     videoWidth: Int,
-    videoHeight: Int
+    videoHeight: Int,
+    fitVideoToBounds: Boolean
 ) {
     if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
     val scaleX = viewWidth.toFloat() / videoWidth.toFloat()
     val scaleY = viewHeight.toFloat() / videoHeight.toFloat()
-    // ContentScale.Crop: Always fills the 9:16 container without letterboxing
-    val scale = maxOf(scaleX, scaleY)
+    // FIT shows the entire video (used by normal feed posts). CROP fills the
+    // container (kept as the default for full-screen Reels).
+    val scale = if (fitVideoToBounds) minOf(scaleX, scaleY) else maxOf(scaleX, scaleY)
     val scaledWidth = videoWidth * scale
     val scaledHeight = videoHeight * scale
     val dx = (viewWidth - scaledWidth) / 2f
