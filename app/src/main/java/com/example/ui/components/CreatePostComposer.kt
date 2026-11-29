@@ -482,12 +482,12 @@ fun CreatePostComposerSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(com.example.model.KindredConstants.FEED_VIDEO_ASPECT_RATIO)
+                            .aspectRatio(clip.feedAspectRatio)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xFF14101A))
                     ) {
                         if (thumb != null) {
-                            Image(bitmap = thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            Image(bitmap = thumb, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                         }
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(42.dp).align(Alignment.Center))
                         IconButton(
