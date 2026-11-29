@@ -32,7 +32,8 @@ fun LoopingVideoPlayer(
     resetToStartWhenPausedOutOfView: Boolean = false,
     isActiveInViewport: Boolean = true,
     onFirstFrameRendered: () -> Unit = {},
-    onPlaybackError: () -> Unit = {}
+    onPlaybackError: () -> Unit = {},
+    onProgress: (Float) -> Unit = {}
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var isLifecycleResumed by remember {
@@ -58,6 +59,7 @@ fun LoopingVideoPlayer(
     val currentIsMuted by rememberUpdatedState(isMuted)
     val currentOnFirstFrame by rememberUpdatedState(onFirstFrameRendered)
     val currentOnError by rememberUpdatedState(onPlaybackError)
+    val currentOnProgress by rememberUpdatedState(onProgress)
 
     var mediaPlayer by remember(videoFile.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember(videoFile.absolutePath) { mutableStateOf(false) }
@@ -209,6 +211,19 @@ fun LoopingVideoPlayer(
         }
     }
 
+    LaunchedEffect(mediaPlayer, isPrepared, effectiveShouldPlay) {
+        val mp = mediaPlayer ?: return@LaunchedEffect
+        if (!isPrepared || !effectiveShouldPlay) return@LaunchedEffect
+        while (effectiveShouldPlay) {
+            val pos = runCatching { mp.currentPosition }.getOrDefault(0)
+            val dur = runCatching { mp.duration }.getOrDefault(0)
+            if (dur > 0) {
+                currentOnProgress((pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+            }
+            delay(50L)
+        }
+    }
+
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
@@ -313,11 +328,8 @@ private fun applyVideoAspectMatrix(
     if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return
     val scaleX = viewWidth.toFloat() / videoWidth.toFloat()
     val scaleY = viewHeight.toFloat() / videoHeight.toFloat()
-    val scale = if (videoWidth > videoHeight) {
-        minOf(scaleX, scaleY)
-    } else {
-        maxOf(scaleX, scaleY)
-    }
+    // ContentScale.Crop: Always fills the 9:16 container without letterboxing
+    val scale = maxOf(scaleX, scaleY)
     val scaledWidth = videoWidth * scale
     val scaledHeight = videoHeight * scale
     val dx = (viewWidth - scaledWidth) / 2f

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -713,7 +714,9 @@ private fun MainKindredApp(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 840.dp
         val isInFullScreenChat = !useRail && currentRoute == ROUTE_MATCHES && !selectedMatchId.isNullOrBlank()
+        val isDedicatedReels = currentRoute == ROUTE_VIDEO_FEED
         val hideBottomBar = !useRail && (
+            isDedicatedReels ||
             isInFullScreenChat ||
                 currentRoute == ROUTE_EDIT_PROFILE ||
                 currentRoute == ROUTE_SETTINGS ||
@@ -723,7 +726,7 @@ private fun MainKindredApp(
             )
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = if (isDedicatedReels) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!hideBottomBar && !useRail) {
@@ -757,7 +760,7 @@ private fun MainKindredApp(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(if (isDedicatedReels) PaddingValues(0.dp) else innerPadding)
             ) {
                 if (useRail) {
                     NavigationRail(

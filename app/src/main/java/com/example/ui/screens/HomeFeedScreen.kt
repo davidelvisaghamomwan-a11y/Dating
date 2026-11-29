@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -96,6 +98,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1335,6 +1338,7 @@ private fun HomeReelPostCard(
     var resolvedVideoFile by remember(reel.id) { mutableStateOf<File?>(null) }
     var loadingVideo by remember(reel.id) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(reel.id) { mutableStateOf(false) }
+    var playbackProgress by remember(reel.id) { mutableFloatStateOf(0f) }
 
     LaunchedEffect(isVisibleForAutoPlay) {
         if (!isVisibleForAutoPlay) {
@@ -1388,219 +1392,28 @@ private fun HomeReelPostCard(
             }
         }
 
-        // 1. Instagram-style Header (Avatar, Username + Verified, Original Audio • Reel, Follow, More)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpenAuthor)
-            ) {
-                ProfileAvatarImage(
-                    photoDataUrl = displayAuthorPhoto,
-                    displayName = displayAuthorName,
-                    seed = reel.userId,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .border(
-                            0.5.dp,
-                            HomeCardBorderSubtle,
-                            CircleShape
-                        ),
-                    shape = CircleShape,
-                    initialsFontSizeSp = 14
-                )
 
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = displayAuthorName,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 18.sp
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = HomeCardPrimaryInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (flag.isNotBlank()) {
-                            Text(text = flag, fontSize = 12.sp)
-                        }
-                    }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MusicNote,
-                            contentDescription = null,
-                            tint = HomeCardSecondaryInk,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "$displayAuthorName • Original audio",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                lineHeight = 15.sp
-                            ),
-                            color = HomeCardSecondaryInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (!isOwner) {
-                    val followLabel = if (isFollowing) "Following" else "Follow"
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (isFollowing) HomeCardPillFollowingSurface else HomeCardPillSurface,
-                        modifier = Modifier
-                            .height(32.dp)
-                            .then(
-                                if (isFollowing) {
-                                    Modifier.border(0.8.dp, HomeCardBorderSubtle, RoundedCornerShape(18.dp))
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable(onClick = onToggleFollow)
-                            .testTag("reel_follow_btn_${reel.id}")
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = followLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = if (isFollowing) HomeCardSecondaryInk else HomeCardPrimaryInk
-                            )
-                        }
-                    }
-                }
-
-                Box {
-                    IconButton(
-                        onClick = { showMenu = true },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.MoreVert,
-                            contentDescription = "Reel options",
-                            tint = HomeCardPrimaryInk,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Watch in Reels") },
-                            leadingIcon = { Icon(Icons.Filled.Movie, contentDescription = null) },
-                            onClick = {
-                                showMenu = false
-                                onOpenFullScreenReel()
-                            }
-                        )
-                        if (isOwner) {
-                            DropdownMenuItem(
-                                text = { Text("Delete Reel") },
-                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    showDeleteConfirm = true
-                                }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = { Text("Report Reel") },
-                                leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    onReportReel()
-                                }
-                            )
-                            if (isModerator && onModeratorDeleteReel != null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Remove Reel (Moderator)",
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.Shield,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    onClick = {
-                                        showMenu = false
-                                        showModeratorDeleteDialog = true
-                                    },
-                                    modifier = Modifier.testTag("moderator_delete_reel_menu_${reel.id}")
-                                )
-                            }
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Share Reel") },
-                            leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
-                            onClick = {
-                                showMenu = false
-                                val sendIntent = Intent().apply {
-                                    action = Intent.ACTION_SEND
-                                    putExtra(Intent.EXTRA_TEXT, "$displayAuthorName's reel on Kindred: ${reel.caption}")
-                                    type = "text/plain"
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share reel"))
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Full-bleed 4:5 Feed Video Player (1080x1350 aspect)
+        // Full-bleed 9:16 Reel Card with Background Video Layer & Overlaid Controls
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(com.example.model.KindredConstants.FEED_VIDEO_ASPECT_RATIO)
+                .aspectRatio(9f / 16f)
                 .background(Color(0xFF0D0C10))
                 .pointerInput(reel.id) {
                     detectTapGestures(
+                        onDoubleTap = {
+                            if (!isLiked) handleReelTapLikeToggle()
+                        },
                         onTap = {
-                            handleReelTapLikeToggle()
+                            userPaused = !userPaused
                         }
                     )
                 }
                 .testTag("home_reel_media_${reel.id}"),
             contentAlignment = Alignment.Center
         ) {
+            // Background Video Layer
             val file = resolvedVideoFile
             if (file != null) {
                 com.example.ui.components.LoopingVideoPlayer(
@@ -1609,6 +1422,7 @@ private fun HomeReelPostCard(
                     isMuted = isMuted,
                     isActiveInViewport = isVisibleForAutoPlay,
                     onFirstFrameRendered = { isFirstFrameRendered = true },
+                    onProgress = { playbackProgress = it },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1646,74 +1460,398 @@ private fun HomeReelPostCard(
                 }
             }
 
-            // Top-right clickable "Reels" pill badge to open full-screen Reels viewer
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Black.copy(alpha = 0.55f),
+            // Top Gradient Scrim
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenFullScreenReel)
-                    .testTag("reel_expand_pill_${reel.id}")
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+                        )
+                    )
+            )
+
+            // Bottom Gradient Scrim
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(280.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.40f),
+                                Color.Black.copy(alpha = 0.88f)
+                            )
+                        )
+                    )
+            )
+
+            // Top Overlay: "Reel" badge left, sound toggle & options right
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenFullScreenReel)
+                        .testTag("reel_expand_pill_${reel.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Movie,
+                            contentDescription = "Watch full Reel",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Reel",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = { isMuted = !isMuted },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute audio" else "Mute audio",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                        ) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = "Reel options",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Watch in Reels") },
+                                leadingIcon = { Icon(Icons.Filled.Movie, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onOpenFullScreenReel()
+                                }
+                            )
+                            if (isOwner) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete Reel") },
+                                    leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text("Report Reel") },
+                                    leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onReportReel()
+                                    }
+                                )
+                                if (isModerator && onModeratorDeleteReel != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Remove Reel (Moderator)",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Shield,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            showModeratorDeleteDialog = true
+                                        },
+                                        modifier = Modifier.testTag("moderator_delete_reel_menu_${reel.id}")
+                                    )
+                                }
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Share Reel") },
+                                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    val sendIntent = Intent().apply {
+                                        action = Intent.ACTION_SEND
+                                        putExtra(Intent.EXTRA_TEXT, "$displayAuthorName's reel on Kindred: ${reel.caption}")
+                                        type = "text/plain"
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share reel"))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom Left Overlay: Author, Caption, Audio Pill
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(0.76f)
+                    .padding(start = 14.dp, bottom = 20.dp, end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.clickable(onClick = onOpenAuthor)
+                    ) {
+                        ProfileAvatarImage(
+                            photoDataUrl = displayAuthorPhoto,
+                            displayName = displayAuthorName,
+                            seed = reel.userId,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .border(0.5.dp, Color.White.copy(alpha = 0.5f), CircleShape),
+                            shape = CircleShape,
+                            initialsFontSizeSp = 14
+                        )
+
+                        Text(
+                            text = buildString {
+                                append(displayAuthorName)
+                                if (flag.isNotBlank()) append(" $flag")
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (!isOwner) {
+                        val followLabel = if (isFollowing) "Following" else "Follow"
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isFollowing) Color.Black.copy(alpha = 0.45f) else CoralRose,
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(onClick = onToggleFollow)
+                                .testTag("reel_follow_btn_${reel.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = followLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (reel.caption.isNotBlank()) {
+                    Text(
+                        text = reel.caption,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.94f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(onClick = onOpenFullScreenReel)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "$displayAuthorName • Original audio",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Bottom Right Overlay: Action Column (Like, Comment, Share, Open Viewer)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Like button & count
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = { handleReelTapLikeToggle() },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                            .testTag("home_reel_like_${reel.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "Like reel",
+                            tint = if (isLiked) CoralRose else Color.White,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .scale(likeScale.value)
+                        )
+                    }
+                    Text(
+                        text = "${reel.likedByUids.size}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Comment button & count
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onOpenComments,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                            .testTag("home_reel_comment_${reel.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ChatBubble,
+                            contentDescription = "Comment on reel",
+                            tint = Color.White,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Text(
+                        text = "${reel.commentCount}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Share button
+                IconButton(
+                    onClick = {
+                        val sendIntent = Intent().apply {
+                            action = Intent.ACTION_SEND
+                            putExtra(Intent.EXTRA_TEXT, "Watch $displayAuthorName's reel on Kindred: ${reel.caption}")
+                            type = "text/plain"
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share reel"))
+                    },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                        .testTag("home_reel_share_${reel.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Share reel",
+                        tint = Color.White,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+
+                // Watch in full-screen Reels viewer
+                IconButton(
+                    onClick = onOpenFullScreenReel,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                        .testTag("home_reel_open_viewer_${reel.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Movie,
-                        contentDescription = "Watch full Reel",
+                        contentDescription = "Open Reels Viewer",
                         tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Reel",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        modifier = Modifier.size(23.dp)
                     )
                 }
             }
 
-            // Play/Pause control bottom-start
-            if (file != null) {
-                IconButton(
-                    onClick = { userPaused = !userPaused },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                        .size(34.dp)
-                        .testTag("home_reel_play_pause_${reel.id}")
-                ) {
-                    Icon(
-                        imageVector = if (playVideo) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playVideo) "Pause reel" else "Play reel",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Mute/Unmute toggle bottom-right
-            IconButton(
-                onClick = { isMuted = !isMuted },
+            // Bottom Progress Bar
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                    .size(34.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp, start = 14.dp, end = 14.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.28f))
             ) {
-                Icon(
-                    imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                    contentDescription = if (isMuted) "Unmute audio" else "Mute audio",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(playbackProgress.coerceIn(0f, 1f))
+                        .background(Color.White)
                 )
             }
 
+            // Big Double-Tap Heart Pop Animation
             if (showHeartPop) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -1734,153 +1872,7 @@ private fun HomeReelPostCard(
             }
         }
 
-        // 3. Action Bar: Like, Comment, Share, Watch in Reels
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clickable {
-                            scope.launch {
-                                likeScale.animateTo(1.35f, spring(Spring.DampingRatioMediumBouncy))
-                                likeScale.animateTo(1f)
-                            }
-                            onToggleLike()
-                        }
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                        .testTag("home_reel_like_${reel.id}")
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = "Like reel",
-                        tint = if (isLiked) CoralRose else HomeCardPrimaryInk,
-                        modifier = Modifier
-                            .size(25.dp)
-                            .scale(likeScale.value)
-                    )
-                    if (reel.likedByUids.isNotEmpty()) {
-                        Text(
-                            text = "${reel.likedByUids.size}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            color = HomeCardSecondaryInk
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onOpenComments,
-                    modifier = Modifier.testTag("home_reel_comment_${reel.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ChatBubbleOutline,
-                        contentDescription = "Comment on reel",
-                        tint = HomeCardPrimaryInk,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        val sendIntent = Intent().apply {
-                            action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_TEXT, "Watch $displayAuthorName's reel on Kindred: ${reel.caption}")
-                            type = "text/plain"
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "Share reel"))
-                    },
-                    modifier = Modifier.testTag("home_reel_share_${reel.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Share reel",
-                        tint = HomeCardPrimaryInk,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onOpenFullScreenReel,
-                modifier = Modifier.testTag("home_reel_open_viewer_${reel.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Movie,
-                    contentDescription = "Open Reels Viewer",
-                    tint = HomeCardPrimaryInk,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-
-        // 4. Caption, Comment trigger & Timestamp
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (reel.caption.isNotBlank()) {
-                val captionAnnotated = remember(reel.caption, displayAuthorName) {
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                            append(displayAuthorName)
-                            append(" ")
-                        }
-                        val tokens = reel.caption.split(" ")
-                        tokens.forEachIndexed { idx, token ->
-                            if (token.startsWith("#") && token.length > 1) {
-                                withStyle(SpanStyle(color = Color(0xFF0095F6), fontWeight = FontWeight.Medium)) {
-                                    append(token)
-                                }
-                            } else {
-                                append(token)
-                            }
-                            if (idx < tokens.lastIndex) append(" ")
-                        }
-                    }
-                }
-                Text(
-                    text = captionAnnotated,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp
-                    ),
-                    color = HomeCardPrimaryInk
-                )
-            }
-
-            Text(
-                text = "Add a comment...",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                color = HomeCardSecondaryInk,
-                modifier = Modifier
-                    .clickable(onClick = onOpenComments)
-                    .padding(vertical = 1.dp)
-            )
-
-            Text(
-                text = timeLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = HomeCardTimestampInk
-            )
-        }
-
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = HomeCardBorderSubtle
-        )
+        Spacer(modifier = Modifier.height(14.dp))
     }
 
     if (showDeleteConfirm) {

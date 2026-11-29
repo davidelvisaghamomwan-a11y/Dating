@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,10 +65,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -277,12 +280,25 @@ fun VideoFeedScreen(
             }
         }
 
+        // Top Gradient Scrim for header readability
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+                    )
+                )
+        )
+
         // Floating Overlay Top Bar (Reels title, Back / Upload)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -528,6 +544,7 @@ private fun ReelPageItem(
     var showDeleteConfirm by remember(post.id) { mutableStateOf(false) }
     var showModeratorDeleteDialog by remember(post.id) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(post.id) { mutableStateOf(false) }
+    var playbackProgress by remember(post.id) { mutableFloatStateOf(0f) }
 
     val shouldPlay = isActive && !userPaused && !showDeleteConfirm && !showModeratorDeleteDialog
 
@@ -578,6 +595,7 @@ private fun ReelPageItem(
                 resetToStartWhenPausedOutOfView = true,
                 isActiveInViewport = isActive,
                 onFirstFrameRendered = { isFirstFrameRendered = true },
+                onProgress = { playbackProgress = it },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -636,22 +654,26 @@ private fun ReelPageItem(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(300.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.40f),
+                            Color.Black.copy(alpha = 0.86f)
+                        )
                     )
                 )
         )
 
-        // Bottom Left: Author profile, follow button, caption
+        // Bottom Left: Author profile, follow button, caption, audio pill
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.78f)
+                .fillMaxWidth(0.76f)
                 .navigationBarsPadding()
-                .padding(start = 16.dp, bottom = 20.dp, end = 8.dp),
+                .padding(start = 14.dp, bottom = 22.dp, end = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -708,6 +730,29 @@ private fun ReelPageItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.38f))
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MusicNote,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = "$displayAuthorName • Original audio",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // Bottom Right Action Column: Like, Share, Mute/Unmute, Pause/Play, Delete
@@ -715,7 +760,7 @@ private fun ReelPageItem(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 12.dp, bottom = 22.dp),
+                .padding(end = 14.dp, bottom = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -843,6 +888,25 @@ private fun ReelPageItem(
                     )
                 }
             }
+        }
+
+        // Thin playback progress bar at the very bottom inside safe area
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .fillMaxWidth()
+                .padding(bottom = 6.dp, start = 14.dp, end = 14.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.28f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(playbackProgress.coerceIn(0f, 1f))
+                    .background(Color.White)
+            )
         }
 
         if (showDeleteConfirm) {

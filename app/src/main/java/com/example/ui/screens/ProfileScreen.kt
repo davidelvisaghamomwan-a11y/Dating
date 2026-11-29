@@ -745,12 +745,12 @@ fun ProfileScreen(
                                 Spacer(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .aspectRatio(if (selectedTab == 1) 0.72f else 1f)
+                                        .aspectRatio(if (selectedTab == 1) 9f / 16f else 1f)
                                 )
                             } else {
                                 ProfileGridTile(
                                     entry = entry,
-                                    aspectRatio = if (selectedTab == 1) 0.72f else 1f,
+                                    aspectRatio = if (selectedTab == 1) 9f / 16f else 1f,
                                     onClick = {
                                         when (entry) {
                                             is ProfileGridEntry.PostEntry -> selectedFeedPost = entry.post

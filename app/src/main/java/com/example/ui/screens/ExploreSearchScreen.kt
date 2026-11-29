@@ -1055,7 +1055,7 @@ private fun ExploreReelFeedCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.8f)
+                .aspectRatio(9f / 16f)
                 .background(Color.Black)
                 .clickable { userPaused = !userPaused }
         ) {
