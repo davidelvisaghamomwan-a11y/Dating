@@ -161,6 +161,14 @@ private enum class FeedFilterMode(val label: String) {
     FOLLOWER("Follower")
 }
 
+private val HomeCardLightSurface = Color(0xFFFFFFFF)
+private val HomeCardPrimaryInk = Color(0xFF1A1A1F)
+private val HomeCardSecondaryInk = Color(0xFF666670)
+private val HomeCardTimestampInk = Color(0xFF767680)
+private val HomeCardPillSurface = Color(0xFFF1F1F4)
+private val HomeCardPillFollowingSurface = Color(0xFFF7F7FA)
+private val HomeCardBorderSubtle = Color(0xFFE4E4EA)
+
 private sealed interface HomeTimelineItem {
     val key: String
     val userId: String
@@ -1347,7 +1355,7 @@ private fun HomeReelPostCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF000000))
+            .background(HomeCardLightSurface)
             .testTag("home_reel_card_${reel.id}")
     ) {
         if (isSuggested) {
@@ -1364,7 +1372,7 @@ private fun HomeReelPostCard(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = Color.White.copy(alpha = 0.75f)
+                    color = HomeCardSecondaryInk
                 )
                 IconButton(
                     onClick = onDismissSuggestion,
@@ -1373,7 +1381,7 @@ private fun HomeReelPostCard(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Dismiss suggestion",
-                        tint = Color.White.copy(alpha = 0.75f),
+                        tint = HomeCardSecondaryInk,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1403,7 +1411,7 @@ private fun HomeReelPostCard(
                         .size(36.dp)
                         .border(
                             0.5.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            HomeCardBorderSubtle,
                             CircleShape
                         ),
                     shape = CircleShape,
@@ -1422,7 +1430,7 @@ private fun HomeReelPostCard(
                                 lineHeight = 18.sp
                             ),
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            color = HomeCardPrimaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -1439,7 +1447,7 @@ private fun HomeReelPostCard(
                         Icon(
                             imageVector = Icons.Filled.MusicNote,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = HomeCardSecondaryInk,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
@@ -1448,7 +1456,7 @@ private fun HomeReelPostCard(
                                 fontSize = 12.sp,
                                 lineHeight = 15.sp
                             ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = HomeCardSecondaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1464,9 +1472,16 @@ private fun HomeReelPostCard(
                     val followLabel = if (isFollowing) "Following" else "Follow"
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF262626),
+                        color = if (isFollowing) HomeCardPillFollowingSurface else HomeCardPillSurface,
                         modifier = Modifier
                             .height(32.dp)
+                            .then(
+                                if (isFollowing) {
+                                    Modifier.border(0.8.dp, HomeCardBorderSubtle, RoundedCornerShape(18.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable(onClick = onToggleFollow)
                             .testTag("reel_follow_btn_${reel.id}")
                     ) {
@@ -1480,7 +1495,7 @@ private fun HomeReelPostCard(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = Color.White
+                                color = if (isFollowing) HomeCardSecondaryInk else HomeCardPrimaryInk
                             )
                         }
                     }
@@ -1494,7 +1509,7 @@ private fun HomeReelPostCard(
                         Icon(
                             Icons.Filled.MoreVert,
                             contentDescription = "Reel options",
-                            tint = MaterialTheme.colorScheme.onBackground,
+                            tint = HomeCardPrimaryInk,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1749,7 +1764,7 @@ private fun HomeReelPostCard(
                     Icon(
                         imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = "Like reel",
-                        tint = if (isLiked) CoralRose else MaterialTheme.colorScheme.onBackground,
+                        tint = if (isLiked) CoralRose else HomeCardPrimaryInk,
                         modifier = Modifier
                             .size(25.dp)
                             .scale(likeScale.value)
@@ -1759,7 +1774,7 @@ private fun HomeReelPostCard(
                             text = "${reel.likedByUids.size}",
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = HomeCardSecondaryInk
                         )
                     }
                 }
@@ -1771,7 +1786,7 @@ private fun HomeReelPostCard(
                     Icon(
                         imageVector = Icons.Filled.ChatBubbleOutline,
                         contentDescription = "Comment on reel",
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = HomeCardPrimaryInk,
                         modifier = Modifier.size(23.dp)
                     )
                 }
@@ -1790,7 +1805,7 @@ private fun HomeReelPostCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Share reel",
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = HomeCardPrimaryInk,
                         modifier = Modifier.size(23.dp)
                     )
                 }
@@ -1803,7 +1818,7 @@ private fun HomeReelPostCard(
                 Icon(
                     imageVector = Icons.Filled.Movie,
                     contentDescription = "Open Reels Viewer",
-                    tint = MaterialTheme.colorScheme.onBackground,
+                    tint = HomeCardPrimaryInk,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -1842,14 +1857,14 @@ private fun HomeReelPostCard(
                         fontSize = 14.sp,
                         lineHeight = 19.sp
                     ),
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = HomeCardPrimaryInk
                 )
             }
 
             Text(
                 text = "Add a comment...",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                color = HomeCardSecondaryInk,
                 modifier = Modifier
                     .clickable(onClick = onOpenComments)
                     .padding(vertical = 1.dp)
@@ -1858,13 +1873,13 @@ private fun HomeReelPostCard(
             Text(
                 text = timeLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                color = HomeCardTimestampInk
             )
         }
 
         HorizontalDivider(
             thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            color = HomeCardBorderSubtle
         )
     }
 

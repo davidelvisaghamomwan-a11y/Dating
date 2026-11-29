@@ -109,6 +109,14 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 private val InstagramBlue = Color(0xFF0095F6)
+private val FeedCardSurface = Color(0xFFFFFFFF)
+private val FeedCardPrimaryInk = Color(0xFF1A1A1F)
+private val FeedCardSecondaryInk = Color(0xFF666670)
+private val FeedCardTimestampInk = Color(0xFF767680)
+private val FeedCardPillSurface = Color(0xFFF1F1F4)
+private val FeedCardPillFollowingSurface = Color(0xFFF7F7FA)
+private val FeedCardBorderSubtle = Color(0xFFE4E4EA)
+private val FeedCardMediaPlaceholder = Color(0xFFF3F3F6)
 
 @Composable
 fun InstagramFeedPostCard(
@@ -239,7 +247,7 @@ fun InstagramFeedPostCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF000000))
+            .background(FeedCardSurface)
             .testTag("feed_post_card_${post.id}")
     ) {
         if (isSuggested) {
@@ -256,7 +264,7 @@ fun InstagramFeedPostCard(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = Color.White.copy(alpha = 0.75f)
+                    color = FeedCardSecondaryInk
                 )
                 IconButton(
                     onClick = onDismissSuggestion,
@@ -265,7 +273,7 @@ fun InstagramFeedPostCard(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Dismiss suggestion",
-                        tint = Color.White.copy(alpha = 0.75f),
+                        tint = FeedCardSecondaryInk,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -295,7 +303,7 @@ fun InstagramFeedPostCard(
                         .size(36.dp)
                         .border(
                             0.5.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            FeedCardBorderSubtle,
                             CircleShape
                         ),
                     shape = CircleShape,
@@ -314,7 +322,7 @@ fun InstagramFeedPostCard(
                                 lineHeight = 18.sp
                             ),
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = FeedCardPrimaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -340,7 +348,7 @@ fun InstagramFeedPostCard(
                             fontSize = 12.sp,
                             lineHeight = 15.sp
                         ),
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = FeedCardSecondaryInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -355,9 +363,16 @@ fun InstagramFeedPostCard(
                     val followLabel = if (isFollowing) "Following" else "Follow"
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF262626),
+                        color = if (isFollowing) FeedCardPillFollowingSurface else FeedCardPillSurface,
                         modifier = Modifier
                             .height(32.dp)
+                            .then(
+                                if (isFollowing) {
+                                    Modifier.border(0.8.dp, FeedCardBorderSubtle, RoundedCornerShape(18.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable(onClick = onToggleFollow)
                             .testTag("post_follow_btn_${post.id}")
                     ) {
@@ -371,7 +386,7 @@ fun InstagramFeedPostCard(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = Color.White
+                                color = if (isFollowing) FeedCardSecondaryInk else FeedCardPrimaryInk
                             )
                         }
                     }
@@ -385,7 +400,7 @@ fun InstagramFeedPostCard(
                         Icon(
                             Icons.Filled.MoreVert,
                             contentDescription = "Post options",
-                            tint = Color.White,
+                            tint = FeedCardPrimaryInk,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -475,7 +490,7 @@ fun InstagramFeedPostCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (post.mediaType == "TEXT" && photoUrls.isEmpty()) 1.5f else primaryAspectRatio)
-                .background(Color(0xFF0D0C10))
+                .background(if (post.mediaType == "VIDEO") Color(0xFF0D0C10) else FeedCardMediaPlaceholder)
                 .pointerInput(post.id) {
                     detectTapGestures(
                         onTap = {
@@ -679,13 +694,13 @@ fun InstagramFeedPostCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF221C28)),
+                            .background(FeedCardMediaPlaceholder),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = post.caption.take(120),
                             style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
+                            color = FeedCardPrimaryInk,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(24.dp)
                         )
@@ -742,7 +757,7 @@ fun InstagramFeedPostCard(
                     Icon(
                         imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = "Like",
-                        tint = if (isLiked) CoralRose else MaterialTheme.colorScheme.onBackground,
+                        tint = if (isLiked) CoralRose else FeedCardPrimaryInk,
                         modifier = Modifier
                             .size(25.dp)
                             .scale(likeScale.value)
@@ -752,7 +767,7 @@ fun InstagramFeedPostCard(
                             text = "${post.likedByUids.size}",
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = FeedCardSecondaryInk
                         )
                     }
                 }
@@ -768,7 +783,7 @@ fun InstagramFeedPostCard(
                     Icon(
                         imageVector = Icons.Filled.ChatBubbleOutline,
                         contentDescription = "Comment",
-                        tint = Color.White,
+                        tint = FeedCardPrimaryInk,
                         modifier = Modifier.size(23.dp)
                     )
                     if (post.commentCount > 0) {
@@ -776,7 +791,7 @@ fun InstagramFeedPostCard(
                             text = "${post.commentCount}",
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = FeedCardSecondaryInk
                         )
                     }
                 }
@@ -784,7 +799,7 @@ fun InstagramFeedPostCard(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Share",
-                    tint = Color.White,
+                    tint = FeedCardPrimaryInk,
                     modifier = Modifier
                         .size(23.dp)
                         .clickable {
@@ -802,7 +817,7 @@ fun InstagramFeedPostCard(
             Icon(
                 imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                 contentDescription = "Save post",
-                tint = if (isSaved) ChampagneGold else MaterialTheme.colorScheme.onBackground,
+                tint = if (isSaved) ChampagneGold else FeedCardPrimaryInk,
                 modifier = Modifier
                     .size(25.dp)
                     .clickable(onClick = onToggleSave)
@@ -843,7 +858,7 @@ fun InstagramFeedPostCard(
                         fontSize = 14.sp,
                         lineHeight = 19.sp
                     ),
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = FeedCardPrimaryInk
                 )
             }
 
@@ -852,7 +867,7 @@ fun InstagramFeedPostCard(
                 Text(
                     text = "View all $count ${if (count == 1L) "comment" else "comments"}",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = FeedCardSecondaryInk,
                     modifier = Modifier
                         .clickable(onClick = onOpenComments)
                         .padding(vertical = 1.dp)
@@ -861,7 +876,7 @@ fun InstagramFeedPostCard(
                 Text(
                     text = "Add a comment...",
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    color = FeedCardSecondaryInk,
                     modifier = Modifier
                         .clickable(onClick = onOpenComments)
                         .padding(vertical = 1.dp)
@@ -871,13 +886,13 @@ fun InstagramFeedPostCard(
             Text(
                 text = timeLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                color = FeedCardTimestampInk
             )
         }
 
         HorizontalDivider(
             thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            color = FeedCardBorderSubtle
         )
     }
 
