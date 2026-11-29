@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -335,7 +336,7 @@ fun InstagramFeedPostCard(
                     val subtitleLabel = buildString {
                         if (post.mediaType == "VIDEO") {
                             append(displayAuthorName)
-                            append(" • Original audio")
+                            append(" â€¢ Original audio")
                         } else if (displayCity.isNotBlank()) {
                             append(displayCity)
                         } else {
@@ -476,11 +477,14 @@ fun InstagramFeedPostCard(
             }
         }
         val firstBitmap: ImageBitmap? = photoUrls.firstOrNull()?.let { decodedBitmaps[it] }
-        val primaryAspectRatio = remember(post.id, firstBitmap, post.mediaType) {
+        var detectedVideoAspectRatio by remember(post.id) {
+            mutableFloatStateOf(KindredConstants.FEED_VIDEO_ASPECT_RATIO)
+        }
+        val primaryAspectRatio = remember(post.id, firstBitmap, post.mediaType, detectedVideoAspectRatio) {
             when {
-                post.mediaType == "VIDEO" -> KindredConstants.FEED_VIDEO_ASPECT_RATIO
+                post.mediaType == "VIDEO" -> detectedVideoAspectRatio.coerceIn(0.8f, 1.91f)
                 firstBitmap != null && firstBitmap.height > 0 -> {
-                    (firstBitmap.width.toFloat() / firstBitmap.height.toFloat()).coerceIn(0.75f, 1.91f)
+                    (firstBitmap.width.toFloat() / firstBitmap.height.toFloat()).coerceIn(0.8f, 1.91f)
                 }
                 else -> 1f
             }
@@ -510,6 +514,13 @@ fun InstagramFeedPostCard(
                             shouldPlay = playVideo,
                             isMuted = isMuted,
                             isActiveInViewport = isVisibleForAutoPlay,
+                            fitVideoToBounds = true,
+                            onVideoSizeChanged = { width, height ->
+                                if (width > 0 && height > 0) {
+                                    detectedVideoAspectRatio =
+                                        (width.toFloat() / height.toFloat()).coerceIn(0.8f, 1.91f)
+                                }
+                            },
                             onFirstFrameRendered = { isFirstFrameRendered = true },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -525,7 +536,7 @@ fun InstagramFeedPostCard(
                             Image(
                                 bitmap = thumb,
                                 contentDescription = "Video preview",
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 filterQuality = FilterQuality.High,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -533,7 +544,7 @@ fun InstagramFeedPostCard(
                             AsyncImage(
                                 model = post.thumbnailDataUrl,
                                 contentDescription = "Video preview",
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
