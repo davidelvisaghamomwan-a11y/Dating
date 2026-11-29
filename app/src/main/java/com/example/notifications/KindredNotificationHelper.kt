@@ -177,29 +177,31 @@ object KindredNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val contentIntent = buildLaunchIntent(context, matchId, TYPE_NEW_MATCH)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            ("match_${matchId ?: partnerName}").hashCode(),
-            contentIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        runCatching {
+            val contentIntent = buildLaunchIntent(context, matchId, TYPE_NEW_MATCH)
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                ("match_${matchId ?: partnerName}").hashCode(),
+                contentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_MATCHES)
-            .setSmallIcon(R.drawable.ic_stat_kindred)
-            .setContentTitle("It's a Match with $partnerName!")
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+            val notification = NotificationCompat.Builder(context, CHANNEL_MATCHES)
+                .setSmallIcon(R.drawable.ic_stat_kindred)
+                .setContentTitle("It's a Match with $partnerName!")
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
 
-        postNotificationSafely(
-            context = context,
-            notificationId = ("match_${matchId ?: partnerName}").hashCode(),
-            notification = notification
-        )
+            postNotificationSafely(
+                context = context,
+                notificationId = ("match_${matchId ?: partnerName}").hashCode(),
+                notification = notification
+            )
+        }
     }
 
     fun showMessageNotification(
@@ -211,29 +213,31 @@ object KindredNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val contentIntent = buildLaunchIntent(context, matchId, TYPE_NEW_MESSAGE)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            ("msg_${matchId ?: senderName}").hashCode(),
-            contentIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        runCatching {
+            val contentIntent = buildLaunchIntent(context, matchId, TYPE_NEW_MESSAGE)
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                ("msg_${matchId ?: senderName}").hashCode(),
+                contentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.drawable.ic_stat_kindred)
-            .setContentTitle("New message from $senderName")
-            .setContentText(messageText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(messageText))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+            val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+                .setSmallIcon(R.drawable.ic_stat_kindred)
+                .setContentTitle("New message from $senderName")
+                .setContentText(messageText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(messageText))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
 
-        postNotificationSafely(
-            context = context,
-            notificationId = ("msg_${matchId ?: senderName}").hashCode(),
-            notification = notification
-        )
+            postNotificationSafely(
+                context = context,
+                notificationId = ("msg_${matchId ?: senderName}").hashCode(),
+                notification = notification
+            )
+        }
     }
 
     fun showSocialNotification(
@@ -247,34 +251,36 @@ object KindredNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val contentIntent = buildLaunchIntent(
-            context = context,
-            matchId = null,
-            notificationType = notificationType,
-            postId = postId
-        )
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            ("social_$tagKey").hashCode(),
-            contentIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        runCatching {
+            val contentIntent = buildLaunchIntent(
+                context = context,
+                matchId = null,
+                notificationType = notificationType,
+                postId = postId
+            )
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                ("social_$tagKey").hashCode(),
+                contentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
-            .setSmallIcon(R.drawable.ic_stat_kindred)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+            val notification = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
+                .setSmallIcon(R.drawable.ic_stat_kindred)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
 
-        postNotificationSafely(
-            context = context,
-            notificationId = ("social_$tagKey").hashCode(),
-            notification = notification
-        )
+            postNotificationSafely(
+                context = context,
+                notificationId = ("social_$tagKey").hashCode(),
+                notification = notification
+            )
+        }
     }
 
     fun showPostLikeNotification(
@@ -437,29 +443,31 @@ object KindredNotificationHelper {
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
-        val viewIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(installUrl)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID_APP_UPDATE,
-            viewIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES)
-            .setSmallIcon(R.drawable.ic_stat_kindred)
-            .setContentTitle("Kindred Update Ready ($tagName)")
-            .setContentText("$title is available on GitHub. Tap to download and install.")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+        runCatching {
+            val viewIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(installUrl)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID_APP_UPDATE,
+                viewIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES)
+                .setSmallIcon(R.drawable.ic_stat_kindred)
+                .setContentTitle("Kindred Update Ready ($tagName)")
+                .setContentText("$title is available on GitHub. Tap to download and install.")
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
 
-        postNotificationSafely(
-            context = context,
-            notificationId = NOTIFICATION_ID_APP_UPDATE,
-            notification = notification
-        )
+            postNotificationSafely(
+                context = context,
+                notificationId = NOTIFICATION_ID_APP_UPDATE,
+                notification = notification
+            )
+        }
     }
 
     private fun postNotificationSafely(

@@ -98,10 +98,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import coil.Coil
-import coil.ImageLoader
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
 import com.example.auth.GoogleAuthHelper
 import com.example.auth.PendingRegistrationPrefs
 import com.example.communication.CallRingtoneController
@@ -240,40 +236,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         runCatching { configureAppCheck(this, intent) }
         runCatching { MediaImageHelper.initImageCache(applicationContext) }
-        runCatching {
-            Coil.setImageLoader {
-                ImageLoader.Builder(applicationContext)
-                    .memoryCache {
-                        MemoryCache.Builder(applicationContext)
-                            .maxSizePercent(0.25)
-                            .build()
-                    }
-                    .diskCache {
-                        DiskCache.Builder()
-                            .directory(File(applicationContext.cacheDir, "coil_image_cache"))
-                            .maxSizeBytes(100L * 1024L * 1024L)
-                            .build()
-                    }
-                    .respectCacheHeaders(false)
-                    .crossfade(true)
-                    .build()
-            }
-        }
         runCatching { enableEdgeToEdge() }
         runCatching { KindredNotificationHelper.ensureChannels(this) }
         pendingDeepLinkMatchId = runCatching { extractMatchDeepLink(intent) }.getOrNull()
         setContent {
             KindredTheme {
-                val firebaseReady = remember {
+                val firebaseAuth = remember {
                     runCatching {
                         if (FirebaseApp.getApps(this@MainActivity).isEmpty()) {
                             FirebaseApp.initializeApp(this@MainActivity)
                         }
-                        FirebaseApp.getApps(this@MainActivity).isNotEmpty()
-                    }.getOrDefault(false)
+                        if (FirebaseApp.getApps(this@MainActivity).isNotEmpty()) {
+                            Firebase.auth
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
                 }
-                if (firebaseReady) {
+                if (firebaseAuth != null) {
                     AppNavigation(
+                        auth = firebaseAuth,
                         pendingDeepLinkMatchId = pendingDeepLinkMatchId,
                         onConsumeDeepLink = { pendingDeepLinkMatchId = null }
                     )
@@ -312,7 +294,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val deepLinkId = extractMatchDeepLink(intent)
+        val deepLinkId = runCatching { extractMatchDeepLink(intent) }.getOrNull()
         if (!deepLinkId.isNullOrBlank()) {
             pendingDeepLinkMatchId = deepLinkId
         }
@@ -321,11 +303,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppNavigation(
-    auth: FirebaseAuth = Firebase.auth,
+    auth: FirebaseAuth,
     pendingDeepLinkMatchId: String? = null,
     onConsumeDeepLink: () -> Unit = {}
 ) {
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val initialUser = remember(auth) { runCatching { auth.currentUser }.getOrNull() }
+    val currentUser by remember(auth) {
+        auth.authStateFlow().catch { emit(initialUser) }
+    }.collectAsStateWithLifecycle(initialValue = initialUser)
     val user = currentUser
 
     if (user == null) {
@@ -432,12 +417,14 @@ private fun MainKindredApp(
         mutableStateOf(LocationAndGeoHelper.isLocationServicesEnabled(context))
     }
 
-    val incomingRingController = remember(context) { CallRingtoneController(context.applicationContext) }
+    val incomingRingController = remember(context) {
+        runCatching { CallRingtoneController(context.applicationContext) }.getOrNull()
+    }
 
     DisposableEffect(user.uid) {
         onDispose {
-            incomingRingController.release()
-            KindredNotificationHelper.cancelIncomingCallNotification(context)
+            runCatching { incomingRingController?.release() }
+            runCatching { KindredNotificationHelper.cancelIncomingCallNotification(context) }
         }
     }
 
@@ -566,8 +553,8 @@ private fun MainKindredApp(
     }
 
     LaunchedEffect(user.uid) {
-        KindredNotificationHelper.ensureChannels(context)
-        viewModel.syncFcmToken()
+        runCatching { KindredNotificationHelper.ensureChannels(context) }
+        runCatching { viewModel.syncFcmToken() }
         viewModel.refreshFeed()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !KindredNotificationHelper.hasNotificationPermission(context)
@@ -581,50 +568,52 @@ private fun MainKindredApp(
 
     LaunchedEffect(user.uid) {
         viewModel.pushAlerts.collect { alert ->
-            when (alert) {
-                is KindredPushAlert.NewMessage -> {
-                    KindredNotificationHelper.showMessageNotification(
-                        context = context,
-                        matchId = alert.matchId,
-                        senderName = alert.senderName,
-                        messageText = alert.messageText
-                    )
-                }
+            runCatching {
+                    when (alert) {
+                        is KindredPushAlert.NewMessage -> {
+                            KindredNotificationHelper.showMessageNotification(
+                                context = context,
+                                matchId = alert.matchId,
+                                senderName = alert.senderName,
+                                messageText = alert.messageText
+                            )
+                        }
 
-                is KindredPushAlert.IncomingCall -> {
-                    KindredNotificationHelper.showIncomingCallNotification(
-                        context = context,
-                        matchId = alert.matchId,
-                        callId = alert.callId,
-                        callerName = alert.callerName,
-                        callType = alert.callType
-                    )
-                }
+                        is KindredPushAlert.IncomingCall -> {
+                            KindredNotificationHelper.showIncomingCallNotification(
+                                context = context,
+                                matchId = alert.matchId,
+                                callId = alert.callId,
+                                callerName = alert.callerName,
+                                callType = alert.callType
+                            )
+                        }
 
-                is KindredPushAlert.NewFollowerAlert -> {
-                    KindredNotificationHelper.showSocialNotification(
-                        context = context,
-                        title = "New Follower",
-                        body = "${alert.fromName} started following you on Kindred.",
-                        notificationType = KindredNotificationHelper.TYPE_NEW_FOLLOWER,
-                        tagKey = "follow_${alert.fromUid}"
-                    )
-                }
+                        is KindredPushAlert.NewFollowerAlert -> {
+                            KindredNotificationHelper.showSocialNotification(
+                                context = context,
+                                title = "New Follower",
+                                body = "${alert.fromName} started following you on Kindred.",
+                                notificationType = KindredNotificationHelper.TYPE_NEW_FOLLOWER,
+                                tagKey = "follow_${alert.fromUid}"
+                            )
+                        }
 
-                is KindredPushAlert.ModerationNoticeAlert -> {
-                    KindredNotificationHelper.showModerationNoticeNotification(
-                        context = context,
-                        noticeId = alert.notice.id,
-                        contentTypeLabel = alert.notice.contentTypeLabel(),
-                        reason = alert.notice.reason,
-                        details = alert.notice.details
-                    )
-                    if (!alert.notice.read && activeModerationAlertNotice == null) {
-                        activeModerationAlertNotice = alert.notice
+                        is KindredPushAlert.ModerationNoticeAlert -> {
+                            KindredNotificationHelper.showModerationNoticeNotification(
+                                context = context,
+                                noticeId = alert.notice.id,
+                                contentTypeLabel = alert.notice.contentTypeLabel(),
+                                reason = alert.notice.reason,
+                                details = alert.notice.details
+                            )
+                            if (!alert.notice.read && activeModerationAlertNotice == null) {
+                                activeModerationAlertNotice = alert.notice
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 
     val firstUnreadModNotice = moderationNoticesState.firstOrNull { !it.read }
@@ -637,10 +626,10 @@ private fun MainKindredApp(
     LaunchedEffect(globalIncomingCallAlert?.session?.id, globalIncomingCallAlert?.session?.status) {
         val alert = globalIncomingCallAlert
         if (alert != null) {
-            incomingRingController.startIncomingRing()
+            runCatching { incomingRingController?.startIncomingRing() }
         } else {
-            incomingRingController.stopAll()
-            KindredNotificationHelper.cancelIncomingCallNotification(context)
+            runCatching { incomingRingController?.stopAll() }
+            runCatching { KindredNotificationHelper.cancelIncomingCallNotification(context) }
         }
     }
 

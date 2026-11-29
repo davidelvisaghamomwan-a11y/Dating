@@ -34,7 +34,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object GoogleAuthHelper {
     private const val TAG = "KindredAuth"
-    private val signOutScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val signOutScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+            Log.w(TAG, "Background sign-out scope error", t)
+        }
+    )
     private val isSigningOut = AtomicBoolean(false)
     private val _isSigningOutFlow = MutableStateFlow(false)
     val isSigningOutFlow: StateFlow<Boolean> = _isSigningOutFlow.asStateFlow()
@@ -73,7 +77,8 @@ object GoogleAuthHelper {
             onUnauthenticated()
             return
         }
-        if (Firebase.auth.currentUser != null) {
+        val alreadySignedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+        if (alreadySignedIn) {
             onAuthSuccess()
             return
         }
@@ -81,17 +86,18 @@ object GoogleAuthHelper {
             onUnauthenticated()
             return
         }
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(clientId)
-            .setAutoSelectEnabled(true)
-            .build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
 
         scope.launch {
             try {
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(true)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(true)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+
                 val activity = context.findActivity()
                 val result = if (activity != null) {
                     credentialManager.getCredential(activity, request)
@@ -113,7 +119,7 @@ object GoogleAuthHelper {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 onUnauthenticated()
             }
         }
@@ -135,13 +141,14 @@ object GoogleAuthHelper {
             onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
             return
         }
-        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInOption)
-            .build()
 
         scope.launch {
             try {
+                val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInOption)
+                    .build()
+
                 val activity = context.findActivity()
                 val result = if (activity != null) {
                     credentialManager.getCredential(activity, request)
@@ -166,7 +173,7 @@ object GoogleAuthHelper {
                 onAuthCancelled()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 Log.e(TAG, "Google Sign-In failed", e)
                 onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
             }

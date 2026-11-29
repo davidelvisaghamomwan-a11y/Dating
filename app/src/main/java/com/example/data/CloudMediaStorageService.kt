@@ -651,14 +651,14 @@ class CloudMediaStorageService(
             var connection: HttpURLConnection? = null
             try {
                 val bytes = withTimeout(timeoutMs) {
-                    connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    val conn = (URL(url).openConnection() as? HttpURLConnection)?.apply {
                         requestMethod = "GET"
                         connectTimeout = 15_000
                         readTimeout = 25_000
                         instanceFollowRedirects = true
                         doInput = true
-                    }
-                    val conn = connection!!
+                    } ?: throw IOException("Unable to open HTTP connection")
+                    connection = conn
                     val code = conn.responseCode
                     if (code !in 200..299) {
                         throw IOException("Media download failed (HTTP $code)")
@@ -701,14 +701,14 @@ class CloudMediaStorageService(
                 val stagingTempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
                 tempFile = stagingTempFile
                 withTimeout(timeoutMs) {
-                    connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                    val conn = (URL(url).openConnection() as? HttpURLConnection)?.apply {
                         requestMethod = "GET"
                         connectTimeout = 15_000
                         readTimeout = 25_000
                         instanceFollowRedirects = true
                         doInput = true
-                    }
-                    val conn = connection!!
+                    } ?: throw IOException("Unable to open HTTP connection")
+                    connection = conn
                     val code = conn.responseCode
                     if (code !in 200..299) {
                         throw IOException("Media download failed (HTTP $code)")

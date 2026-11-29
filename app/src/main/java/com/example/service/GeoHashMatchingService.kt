@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.OperationType
 import com.example.data.handleFirestoreError
+import com.example.data.toObjectsSafe
 import com.example.model.DiscoveryCandidate
 import com.example.model.PublicProfile
 import com.example.util.GeoHashUtils
@@ -103,10 +104,7 @@ class GeoHashMatchingService(
                         .whereEqualTo("discoverable", true)
                         .snapshots()
                         .map { snap ->
-                            snap.toObjects(
-                                PublicProfile::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )
+                            snap.toObjectsSafe<PublicProfile>()
                         }
                         .catch { error ->
                             val firestoreError = generateSequence(error) { it.cause }
@@ -173,10 +171,7 @@ class GeoHashMatchingService(
                             .whereEqualTo("discoverable", true)
                             .get()
                             .await()
-                            .toObjects(
-                                PublicProfile::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )
+                            .toObjectsSafe<PublicProfile>()
                     }
                 }.awaitAll()
             }

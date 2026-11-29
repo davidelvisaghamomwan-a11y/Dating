@@ -194,7 +194,7 @@ class SocialAndMediaRepository(
             throw IllegalStateException("Video source is unavailable.")
         }
         val snap = chunksCollection.get().await()
-        val ordered = snap.toObjects(MediaChunkRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val ordered = snap.toObjectsSafe<MediaChunkRecord>()
             .sortedBy { it.seq }
             .map { it.dataBase64 }
             .filter { it.isNotBlank() }
@@ -493,9 +493,7 @@ class SocialAndMediaRepository(
             emitAll(
                 db.collection("presence")
                     .snapshots()
-                    .map { snap ->
-                        snap.toObjects(UserPresence::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    }
+                    .map { snap -> snap.toObjectsSafe<UserPresence>() }
                     .catch { handleStreamError(it, OperationType.LIST, "presence", viewerUid) }
             )
         }
@@ -510,7 +508,7 @@ class SocialAndMediaRepository(
                 db.collection("follows")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(FollowRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<FollowRecord>()
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
@@ -596,11 +594,11 @@ class SocialAndMediaRepository(
             val incomingFlow = db.collection("friendRequests")
                 .whereEqualTo("toUid", userId)
                 .snapshots()
-                .map { it.toObjects(FriendRequestRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { it.toObjectsSafe<FriendRequestRecord>() }
             val outgoingFlow = db.collection("friendRequests")
                 .whereEqualTo("fromUid", userId)
                 .snapshots()
-                .map { it.toObjects(FriendRequestRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { it.toObjectsSafe<FriendRequestRecord>() }
             emitAll(
                 kotlinx.coroutines.flow.combine(incomingFlow, outgoingFlow) { inc, out ->
                     (inc + out).distinctBy { it.id }
@@ -615,9 +613,7 @@ class SocialAndMediaRepository(
             emitAll(
                 db.collection("friendships")
                     .snapshots()
-                    .map { snap ->
-                        snap.toObjects(FriendshipRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    }
+                    .map { snap -> snap.toObjectsSafe<FriendshipRecord>() }
                     .catch { handleStreamError(it, OperationType.LIST, "friendships", viewerUid) }
             )
         }
@@ -812,7 +808,7 @@ class SocialAndMediaRepository(
                     .whereEqualTo("targetUid", userId)
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(ProfileViewRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<ProfileViewRecord>()
                             .sortedByDescending { it.viewedAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "profileViews", userId) }
@@ -855,7 +851,7 @@ class SocialAndMediaRepository(
                     .whereEqualTo("toUserId", userId)
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(SwipeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<SwipeRecord>()
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "swipes", userId) }
             )
@@ -868,11 +864,11 @@ class SocialAndMediaRepository(
             val outgoing = db.collection("profileLikes")
                 .whereEqualTo("fromUid", userId)
                 .snapshots()
-                .map { it.toObjects(ProfileLikeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { it.toObjectsSafe<ProfileLikeRecord>() }
             val incoming = db.collection("profileLikes")
                 .whereEqualTo("toUid", userId)
                 .snapshots()
-                .map { it.toObjects(ProfileLikeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { it.toObjectsSafe<ProfileLikeRecord>() }
             emitAll(
                 kotlinx.coroutines.flow.combine(outgoing, incoming) { out, inc ->
                     (out + inc).distinctBy { it.id }
@@ -917,7 +913,7 @@ class SocialAndMediaRepository(
                 db.collection("users").document(userId).collection("favorites")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(FavoriteRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<FavoriteRecord>()
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "users/$userId/favorites", userId) }
@@ -969,7 +965,7 @@ class SocialAndMediaRepository(
                 db.collection("publicProfiles").document(targetUserId).collection("videos")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(ProfileVideoItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<ProfileVideoItem>()
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
@@ -1196,8 +1192,8 @@ class SocialAndMediaRepository(
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
                 }
-                if (!authorProfile?.country.isNullOrBlank()) {
-                    payload["authorCountry"] = authorProfile!!.country.take(80)
+                authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    payload["authorCountry"] = it.take(80)
                 }
                 storyRef.set(payload).await()
                 onProgress(1f)
@@ -1270,8 +1266,8 @@ class SocialAndMediaRepository(
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
                 }
-                if (!authorProfile?.country.isNullOrBlank()) {
-                    payload["authorCountry"] = authorProfile!!.country.take(80)
+                authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    payload["authorCountry"] = it.take(80)
                 }
                 if (thumbRes != null && thumbRes.url.isNotBlank() && thumbRes.url.length <= 180_000) {
                     payload["thumbnailDataUrl"] = thumbRes.url
@@ -1706,8 +1702,8 @@ class SocialAndMediaRepository(
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
                 }
-                if (!authorProfile?.country.isNullOrBlank()) {
-                    payload["authorCountry"] = authorProfile!!.country.take(80)
+                authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    payload["authorCountry"] = it.take(80)
                 }
                 if (thumbRes != null && thumbRes.url.isNotBlank() && thumbRes.url.length <= 180_000) {
                     payload["thumbnailDataUrl"] = thumbRes.url
@@ -1858,7 +1854,7 @@ class SocialAndMediaRepository(
                     .collection("comments")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(FeedComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<FeedComment>()
                             .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
@@ -1876,7 +1872,7 @@ class SocialAndMediaRepository(
                     .collection("comments")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(FeedComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<FeedComment>()
                             .sortedBy { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
@@ -1996,11 +1992,11 @@ class SocialAndMediaRepository(
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
                 }
-                if (!authorProfile?.country.isNullOrBlank()) {
-                    payload["authorCountry"] = authorProfile!!.country.take(80)
+                authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    payload["authorCountry"] = it.take(80)
                 }
-                if (!authorProfile?.cityLabel.isNullOrBlank()) {
-                    payload["authorCity"] = authorProfile!!.cityLabel.take(80)
+                authorProfile?.cityLabel?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    payload["authorCity"] = it.take(80)
                 }
                 if (preparedVideo != null) {
                     val resolvedVideo = resolveVideoForFirestoreOrCloud(
@@ -2276,7 +2272,7 @@ class SocialAndMediaRepository(
                 db.collection("reports")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(ReportRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<ReportRecord>()
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "reports", viewerUid) }
@@ -2291,7 +2287,7 @@ class SocialAndMediaRepository(
                 db.collection("publicProfiles")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<PublicProfile>()
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "publicProfiles", viewerUid) }
             )
@@ -2352,10 +2348,8 @@ class SocialAndMediaRepository(
                     .collection("moderationNotices")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(
-                            ModerationNoticeRecord::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        snap.toObjectsSafe<ModerationNoticeRecord>()
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, userId) }
             )

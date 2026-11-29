@@ -20,6 +20,8 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.coroutines.resume
@@ -154,43 +158,61 @@ object LocationAndGeoHelper {
             Priority.PRIORITY_BALANCED_POWER_ACCURACY
         }
 
-        val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val geocodeMutex = kotlinx.coroutines.sync.Mutex()
+        val scopeErrorHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+            android.util.Log.w("LocationAndGeoHelper", "Location resolver coroutine error", throwable)
+        }
+        val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeErrorHandler)
         var lastGeocodedLat: Double? = null
         var lastGeocodedLng: Double? = null
         var cachedCityLabel: String? = null
-        var cachedCountryName: String = ""
+        var cachedCountryName = ""
 
         fun emitLocation(location: Location) {
             resolverScope.launch {
-                val movedFar = lastGeocodedLat == null || lastGeocodedLng == null ||
-                    calculateDistanceKm(
-                        lastGeocodedLat!!,
-                        lastGeocodedLng!!,
-                        location.latitude,
-                        location.longitude
-                    ) >= 1.0
-                val (city, country) = if (movedFar || cachedCityLabel == null) {
-                    reverseGeocodeLocation(appContext, location.latitude, location.longitude).also { resolvedPair ->
-                        lastGeocodedLat = location.latitude
-                        lastGeocodedLng = location.longitude
-                        cachedCityLabel = resolvedPair.first
-                        cachedCountryName = resolvedPair.second
+                val (city, country) = run {
+                    val (prevLat, prevLng, prevCity, prevCountry) = geocodeMutex.withLock {
+                        listOf(lastGeocodedLat, lastGeocodedLng, cachedCityLabel, cachedCountryName)
                     }
-                } else {
-                    cachedCityLabel!! to cachedCountryName
+                    val latD = prevLat as? Double
+                    val lngD = prevLng as? Double
+                    val cityS = prevCity as? String
+                    val countryS = (prevCountry as? String).orEmpty()
+
+                    val movedFar = latD == null || lngD == null ||
+                        calculateDistanceKm(
+                            latD,
+                            lngD,
+                            location.latitude,
+                            location.longitude
+                        ) >= 1.0
+                    if (movedFar || cityS == null) {
+                        val resolvedPair = reverseGeocodeLocation(appContext, location.latitude, location.longitude)
+                        geocodeMutex.withLock {
+                            lastGeocodedLat = location.latitude
+                            lastGeocodedLng = location.longitude
+                            cachedCityLabel = resolvedPair.first
+                            cachedCountryName = resolvedPair.second
+                        }
+                        resolvedPair
+                    } else {
+                        cityS to countryS
+                    }
                 }
 
-                trySend(
-                    ResolvedDeviceLocation(
-                        exactLatitude = location.latitude,
-                        exactLongitude = location.longitude,
-                        coarseLatitude = roundToCoarse(location.latitude),
-                        coarseLongitude = roundToCoarse(location.longitude),
-                        cityLabel = city,
-                        countryName = country,
-                        isLiveGps = true
+                runCatching {
+                    trySend(
+                        ResolvedDeviceLocation(
+                            exactLatitude = location.latitude,
+                            exactLongitude = location.longitude,
+                            coarseLatitude = roundToCoarse(location.latitude),
+                            coarseLongitude = roundToCoarse(location.longitude),
+                            cityLabel = city,
+                            countryName = country,
+                            isLiveGps = true
+                        )
                     )
-                )
+                }
             }
         }
 

@@ -2,7 +2,9 @@ package com.example.data
 
 import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.QuerySnapshot
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +18,30 @@ enum class OperationType(val value: String) {
     WRITE("write"),
 }
 
+inline fun <reified T : Any> DocumentSnapshot.toObjectSafe(
+    behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+): T? {
+    if (!exists()) return null
+    return try {
+        toObject(T::class.java, behavior)
+    } catch (t: Throwable) {
+        Log.w(
+            "FirestoreDeser",
+            "Skipping malformed ${T::class.java.simpleName} doc=$id: ${t.message}"
+        )
+        null
+    }
+}
+
+inline fun <reified T : Any> QuerySnapshot.toObjectsSafe(
+    behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+): List<T> {
+    if (isEmpty) return emptyList()
+    return documents.mapNotNull { doc ->
+        doc.toObjectSafe<T>(behavior)
+    }
+}
+
 fun handleFirestoreError(
     exception: Throwable,
     operationType: OperationType,
@@ -26,8 +52,7 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
+    val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {

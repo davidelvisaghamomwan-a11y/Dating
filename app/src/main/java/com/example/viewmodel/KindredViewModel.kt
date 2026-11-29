@@ -216,6 +216,12 @@ class KindredViewModel(
                     longitude = key.lng,
                     maxDistanceKm = key.maxDistanceKm
                 )
+                    .map<GeoHashSpatialSnapshot, GeoHashSpatialSnapshot?> { it }
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Spatial neighborhood stream fallback", error)
+                        emit(null)
+                    }
             }
         }
 
@@ -499,6 +505,10 @@ class KindredViewModel(
             sessions.firstOrNull { it.status == "ACTIVE" }
                 ?: sessions.firstOrNull { it.status == "RINGING" }
         }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(null)
+        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
@@ -529,11 +539,16 @@ class KindredViewModel(
             distanceKm = null
         )
         IncomingCallAlert(session = ringing, thread = thread)
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = null
-    )
+    }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = null
+        )
 
     val activeCallAudioChunks: StateFlow<List<CallAudioChunk>> = combine(
         activeMatchCallSession,
@@ -929,128 +944,135 @@ class KindredViewModel(
         blockingStateFlow,
         moderationNoticesState
     ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val follows = values[0] as List<FollowRecord>
-        @Suppress("UNCHECKED_CAST")
-        val posts = values[1] as List<FeedPost>
-        @Suppress("UNCHECKED_CAST")
-        val reels = values[2] as List<VideoPost>
-        @Suppress("UNCHECKED_CAST")
-        val postCommentPairs = values[3] as List<Pair<FeedPost, List<FeedComment>>>
-        @Suppress("UNCHECKED_CAST")
-        val reelCommentPairs = values[4] as List<Pair<VideoPost, List<FeedComment>>>
-        @Suppress("UNCHECKED_CAST")
-        val profiles = values[5] as List<PublicProfile>
-        val blocking = values[6] as BlockingSnapshot
-        @Suppress("UNCHECKED_CAST")
-        val modNotices = values[7] as List<ModerationNoticeRecord>
+        runCatching {
+            @Suppress("UNCHECKED_CAST")
+            val follows = values[0] as List<FollowRecord>
+            @Suppress("UNCHECKED_CAST")
+            val posts = values[1] as List<FeedPost>
+            @Suppress("UNCHECKED_CAST")
+            val reels = values[2] as List<VideoPost>
+            @Suppress("UNCHECKED_CAST")
+            val postCommentPairs = values[3] as List<Pair<FeedPost, List<FeedComment>>>
+            @Suppress("UNCHECKED_CAST")
+            val reelCommentPairs = values[4] as List<Pair<VideoPost, List<FeedComment>>>
+            @Suppress("UNCHECKED_CAST")
+            val profiles = values[5] as List<PublicProfile>
+            val blocking = values[6] as BlockingSnapshot
+            @Suppress("UNCHECKED_CAST")
+            val modNotices = values[7] as List<ModerationNoticeRecord>
 
-        val blocked = blocking.allBlockedIds
-        val profileMap = profiles.associateBy { it.userId }
-        val items = mutableListOf<SocialActivityItem>()
+            val blocked = blocking.allBlockedIds
+            val profileMap = profiles.associateBy { it.userId }
+            val items = mutableListOf<SocialActivityItem>()
 
-        // New followers
-        follows.filter { it.followingUid == currentUserId && it.followerUid != currentUserId && it.followerUid !in blocked }
-            .forEach { follow ->
-                val actor = profileMap[follow.followerUid]
-                items += SocialActivityItem.NewFollower(
-                    id = "follow_${follow.id}",
-                    timestampMs = follow.createdAt?.toDate()?.time ?: 0L,
-                    actorUid = follow.followerUid,
-                    actorName = actor?.displayName ?: follow.followerName.ifBlank { "Kindred Member" },
-                    actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: follow.followerPhoto,
-                    follow = follow
+            // New followers
+            follows.filter { it.followingUid == currentUserId && it.followerUid != currentUserId && it.followerUid !in blocked }
+                .forEach { follow ->
+                    val actor = profileMap[follow.followerUid]
+                    items += SocialActivityItem.NewFollower(
+                        id = "follow_${follow.id}",
+                        timestampMs = follow.createdAt?.toDate()?.time ?: 0L,
+                        actorUid = follow.followerUid,
+                        actorName = actor?.displayName ?: follow.followerName.ifBlank { "Kindred Member" },
+                        actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: follow.followerPhoto,
+                        follow = follow
+                    )
+                }
+
+            // Likes on user's posts
+            posts.filter { it.userId == currentUserId }
+                .forEach { post ->
+                    val baseTs = post.createdAt?.toDate()?.time ?: 0L
+                    post.likedByUids.filter { it != currentUserId && it !in blocked }
+                        .forEach { likerUid ->
+                            val actor = profileMap[likerUid]
+                            items += SocialActivityItem.PostLike(
+                                id = "postlike_${post.id}_$likerUid",
+                                timestampMs = baseTs,
+                                actorUid = likerUid,
+                                actorName = actor?.displayName ?: "Kindred Member",
+                                actorPhoto = actor?.allProfilePhotos()?.firstOrNull(),
+                                post = post
+                            )
+                        }
+                }
+
+            // Likes on user's reels
+            reels.filter { it.userId == currentUserId }
+                .forEach { reel ->
+                    val baseTs = reel.createdAt?.toDate()?.time ?: 0L
+                    reel.likedByUids.filter { it != currentUserId && it !in blocked }
+                        .forEach { likerUid ->
+                            val actor = profileMap[likerUid]
+                            items += SocialActivityItem.ReelLike(
+                                id = "reellike_${reel.id}_$likerUid",
+                                timestampMs = baseTs,
+                                actorUid = likerUid,
+                                actorName = actor?.displayName ?: "Kindred Member",
+                                actorPhoto = actor?.allProfilePhotos()?.firstOrNull(),
+                                reel = reel
+                            )
+                        }
+                }
+
+            // Comments on user's posts
+            postCommentPairs.forEach { (post, comments) ->
+                comments.filter { it.userId != currentUserId && it.userId !in blocked }
+                    .forEach { comment ->
+                        val actor = profileMap[comment.userId]
+                        items += SocialActivityItem.PostComment(
+                            id = "postcomment_${post.id}_${comment.id}",
+                            timestampMs = comment.createdAt?.toDate()?.time ?: (post.createdAt?.toDate()?.time ?: 0L),
+                            actorUid = comment.userId,
+                            actorName = actor?.displayName ?: comment.authorName.ifBlank { "Kindred Member" },
+                            actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: comment.authorPhoto,
+                            post = post,
+                            comment = comment
+                        )
+                    }
+            }
+
+            // Comments on user's reels
+            reelCommentPairs.forEach { (reel, comments) ->
+                comments.filter { it.userId != currentUserId && it.userId !in blocked }
+                    .forEach { comment ->
+                        val actor = profileMap[comment.userId]
+                        items += SocialActivityItem.ReelComment(
+                            id = "reelcomment_${reel.id}_${comment.id}",
+                            timestampMs = comment.createdAt?.toDate()?.time ?: (reel.createdAt?.toDate()?.time ?: 0L),
+                            actorUid = comment.userId,
+                            actorName = actor?.displayName ?: comment.authorName.ifBlank { "Kindred Member" },
+                            actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: comment.authorPhoto,
+                            reel = reel,
+                            comment = comment
+                        )
+                    }
+            }
+
+            // Moderator content removal notices
+            modNotices.forEach { notice ->
+                items += SocialActivityItem.ModerationRemoval(
+                    id = "modnotice_${notice.id}",
+                    timestampMs = notice.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
+                    actorUid = notice.moderatorUid,
+                    actorName = "Kindred Moderation",
+                    actorPhoto = null,
+                    notice = notice
                 )
             }
 
-        // Likes on user's posts
-        posts.filter { it.userId == currentUserId }
-            .forEach { post ->
-                val baseTs = post.createdAt?.toDate()?.time ?: 0L
-                post.likedByUids.filter { it != currentUserId && it !in blocked }
-                    .forEach { likerUid ->
-                        val actor = profileMap[likerUid]
-                        items += SocialActivityItem.PostLike(
-                            id = "postlike_${post.id}_$likerUid",
-                            timestampMs = baseTs,
-                            actorUid = likerUid,
-                            actorName = actor?.displayName ?: "Kindred Member",
-                            actorPhoto = actor?.allProfilePhotos()?.firstOrNull(),
-                            post = post
-                        )
-                    }
-            }
-
-        // Likes on user's reels
-        reels.filter { it.userId == currentUserId }
-            .forEach { reel ->
-                val baseTs = reel.createdAt?.toDate()?.time ?: 0L
-                reel.likedByUids.filter { it != currentUserId && it !in blocked }
-                    .forEach { likerUid ->
-                        val actor = profileMap[likerUid]
-                        items += SocialActivityItem.ReelLike(
-                            id = "reellike_${reel.id}_$likerUid",
-                            timestampMs = baseTs,
-                            actorUid = likerUid,
-                            actorName = actor?.displayName ?: "Kindred Member",
-                            actorPhoto = actor?.allProfilePhotos()?.firstOrNull(),
-                            reel = reel
-                        )
-                    }
-            }
-
-        // Comments on user's posts
-        postCommentPairs.forEach { (post, comments) ->
-            comments.filter { it.userId != currentUserId && it.userId !in blocked }
-                .forEach { comment ->
-                    val actor = profileMap[comment.userId]
-                    items += SocialActivityItem.PostComment(
-                        id = "postcomment_${post.id}_${comment.id}",
-                        timestampMs = comment.createdAt?.toDate()?.time ?: (post.createdAt?.toDate()?.time ?: 0L),
-                        actorUid = comment.userId,
-                        actorName = actor?.displayName ?: comment.authorName.ifBlank { "Kindred Member" },
-                        actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: comment.authorPhoto,
-                        post = post,
-                        comment = comment
-                    )
-                }
+            items.sortedByDescending { it.timestampMs }
+        }.getOrDefault(emptyList())
+    }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
         }
-
-        // Comments on user's reels
-        reelCommentPairs.forEach { (reel, comments) ->
-            comments.filter { it.userId != currentUserId && it.userId !in blocked }
-                .forEach { comment ->
-                    val actor = profileMap[comment.userId]
-                    items += SocialActivityItem.ReelComment(
-                        id = "reelcomment_${reel.id}_${comment.id}",
-                        timestampMs = comment.createdAt?.toDate()?.time ?: (reel.createdAt?.toDate()?.time ?: 0L),
-                        actorUid = comment.userId,
-                        actorName = actor?.displayName ?: comment.authorName.ifBlank { "Kindred Member" },
-                        actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: comment.authorPhoto,
-                        reel = reel,
-                        comment = comment
-                    )
-                }
-        }
-
-        // Moderator content removal notices
-        modNotices.forEach { notice ->
-            items += SocialActivityItem.ModerationRemoval(
-                id = "modnotice_${notice.id}",
-                timestampMs = notice.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
-                actorUid = notice.moderatorUid,
-                actorName = "Kindred Moderation",
-                actorPhoto = null,
-                notice = notice
-            )
-        }
-
-        items.sortedByDescending { it.timestampMs }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        initialValue = emptyList()
-    )
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
 
     fun observeFeedComments(postId: String): Flow<List<FeedComment>> =
         socialRepo.observePostComments(postId, currentUserId).catch { emit(emptyList()) }
@@ -1112,8 +1134,13 @@ class KindredViewModel(
 
     init {
         viewModelScope.launch {
-            _isAdminUser.value = socialRepo.checkIsAdmin(userEmail)
-            startExpiredStoryCleanupLoop()
+            runCatching {
+                _isAdminUser.value = socialRepo.checkIsAdmin(userEmail)
+                startExpiredStoryCleanupLoop()
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "KindredViewModel init setup failed gracefully", err)
+            }
         }
         refreshFeed()
 
@@ -2470,6 +2497,10 @@ class KindredViewModel(
 
     fun observeUserHighlights(userId: String): Flow<List<StoryHighlight>> =
         socialRepo.observeUserHighlights(userId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
 
     fun observeUserStoriesArchive(userId: String): Flow<List<StoryItem>> = combine(
         socialRepo.observeUserStoriesArchive(userId).catch { emit(emptyList()) },
@@ -2639,6 +2670,10 @@ class KindredViewModel(
 
     fun observeVideoPostComments(postId: String): Flow<List<FeedComment>> =
         socialRepo.observeVideoPostComments(postId, currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
 
     fun addVideoPostComment(
         postId: String,

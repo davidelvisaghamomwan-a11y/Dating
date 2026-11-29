@@ -10,6 +10,7 @@ import android.util.Log
 import com.example.R
 import com.example.communication.CallRingtoneController
 import com.example.data.CloudMediaStorageService
+import com.example.data.toObjectSafe
 import com.example.model.CallSession
 import com.example.model.FeedComment
 import com.example.model.FeedPost
@@ -22,6 +23,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,7 +60,11 @@ class KindredBackgroundService : Service() {
 
     private val trackedStories = mutableListOf<StoryItem>()
     private val serviceJob = SupervisorJob()
-    private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        serviceJob + Dispatchers.IO + CoroutineExceptionHandler { _, t ->
+            Log.w(TAG, "Background service scope error", t)
+        }
+    )
     private var storyExpiryTimerJob: Job? = null
     private val cloudStorage by lazy { CloudMediaStorageService() }
 
@@ -104,26 +110,10 @@ class KindredBackgroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startedViaFgsApi = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
         if (startedViaFgsApi) {
-            // When launched via startForegroundService(), startForeground() must be attempted before stopSelf().
-            promoteToForegroundSafely()
+            runCatching { promoteToForegroundSafely() }
         }
-
-        if (!isEnabled(this) || FirebaseApp.getApps(this).isEmpty()) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-        if (uid.isNullOrBlank()) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (!startedViaFgsApi && KindredNotificationHelper.hasNotificationPermission(this)) {
-            promoteToForegroundSafely()
-        }
-
-        attachFirestoreListeners(uid)
-        return START_STICKY
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     private fun attachFirestoreListeners(uid: String) {
@@ -139,35 +129,43 @@ class KindredBackgroundService : Service() {
                         Log.w(TAG, "Background matches listener error", error)
                         return@addSnapshotListener
                     }
-                    val records = snapshot?.documents?.mapNotNull { doc ->
-                        doc.toObject(MatchRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
-                    }.orEmpty()
+                    runCatching {
+                        val records = snapshot?.documents?.mapNotNull { doc ->
+                            doc.toObjectSafe<MatchRecord>()
+                                ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
+                        }.orEmpty()
 
-                    handleMatchMessagesUpdate(db, uid, records)
+                        handleMatchMessagesUpdate(db, uid, records)
 
-                    val matchIds = records.map { it.id }.toSet()
-                    val removed = callRegistrations.keys - matchIds
-                    removed.forEach { oldId ->
-                        callRegistrations.remove(oldId)?.remove()
-                    }
-
-                    matchIds.forEach { matchId ->
-                        if (matchId !in callRegistrations) {
-                            callRegistrations[matchId] = db.collection("matches")
-                                .document(matchId)
-                                .collection("calls")
-                                .addSnapshotListener { callSnap, callErr ->
-                                    if (callErr != null) {
-                                        Log.w(TAG, "Background call listener error for $matchId", callErr)
-                                        return@addSnapshotListener
-                                    }
-                                    val sessions = callSnap?.documents?.mapNotNull { doc ->
-                                        doc.toObject(CallSession::class.java)?.copy(id = doc.id)
-                                    }.orEmpty()
-                                    handleCallSessionsUpdate(db, uid, matchId, sessions)
-                                }
+                        val matchIds = records.map { it.id }.toSet()
+                        val removed = callRegistrations.keys - matchIds
+                        removed.forEach { oldId ->
+                            callRegistrations.remove(oldId)?.remove()
                         }
+
+                        matchIds.forEach { matchId ->
+                            if (matchId !in callRegistrations) {
+                                callRegistrations[matchId] = db.collection("matches")
+                                    .document(matchId)
+                                    .collection("calls")
+                                    .addSnapshotListener { callSnap, callErr ->
+                                        if (callErr != null) {
+                                            Log.w(TAG, "Background call listener error for $matchId", callErr)
+                                            return@addSnapshotListener
+                                        }
+                                        runCatching {
+                                            val sessions = callSnap?.documents?.mapNotNull { doc ->
+                                                doc.toObjectSafe<CallSession>()?.copy(id = doc.id)
+                                            }.orEmpty()
+                                            handleCallSessionsUpdate(db, uid, matchId, sessions)
+                                        }.onFailure { err ->
+                                            Log.w(TAG, "Call listener processing failed", err)
+                                        }
+                                    }
+                            }
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Matches listener processing failed", err)
                     }
                 }
         }
@@ -181,13 +179,17 @@ class KindredBackgroundService : Service() {
                         Log.w(TAG, "Background posts listener error", error)
                         return@addSnapshotListener
                     }
-                    val myPosts = snapshot?.documents?.mapNotNull { doc ->
-                        doc.toObject(FeedPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
-                    }.orEmpty()
+                    runCatching {
+                        val myPosts = snapshot?.documents?.mapNotNull { doc ->
+                            doc.toObjectSafe<FeedPost>()
+                                ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
+                        }.orEmpty()
 
-                    handleMyPostsLikesUpdate(db, uid, myPosts)
-                    syncPostCommentsListeners(db, uid, myPosts)
+                        handleMyPostsLikesUpdate(db, uid, myPosts)
+                        syncPostCommentsListeners(db, uid, myPosts)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Posts listener processing failed", err)
+                    }
                 }
         }
 
@@ -200,36 +202,40 @@ class KindredBackgroundService : Service() {
                         Log.w(TAG, "Background follows listener error", error)
                         return@addSnapshotListener
                     }
-                    val follows = snapshot?.documents?.mapNotNull { doc ->
-                        doc.toObject(FollowRecord::class.java)
-                            ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
-                    }.orEmpty()
+                    runCatching {
+                        val follows = snapshot?.documents?.mapNotNull { doc ->
+                            doc.toObjectSafe<FollowRecord>()
+                                ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
+                        }.orEmpty()
 
-                    if (!followsInitialized) {
-                        follows.forEach { seenFollowIds += it.id }
-                        if (follows.isNotEmpty()) {
-                            followsInitialized = true
+                        if (!followsInitialized) {
+                            follows.forEach { seenFollowIds += it.id }
+                            if (follows.isNotEmpty()) {
+                                followsInitialized = true
+                            }
+                            return@addSnapshotListener
                         }
-                        return@addSnapshotListener
-                    }
 
-                    follows.forEach { follow ->
-                        val createdAtMs = follow.createdAt?.toDate()?.time ?: 0L
-                        if (createdAtMs <= serviceStartTimeMs) {
-                            seenFollowIds += follow.id
-                            return@forEach
-                        }
-                        if (seenFollowIds.add(follow.id) && follow.followerUid != uid) {
-                            resolveDisplayName(db, follow.followerUid, follow.followerName.ifBlank { "Kindred Member" }) { followerName ->
-                                KindredNotificationHelper.showSocialNotification(
-                                    context = this,
-                                    title = "New Follower",
-                                    body = "$followerName started following you.",
-                                    notificationType = KindredNotificationHelper.TYPE_NEW_FOLLOWER,
-                                    tagKey = "follow_${follow.followerUid}"
-                                )
+                        follows.forEach { follow ->
+                            val createdAtMs = follow.createdAt?.toDate()?.time ?: 0L
+                            if (createdAtMs <= serviceStartTimeMs) {
+                                seenFollowIds += follow.id
+                                return@forEach
+                            }
+                            if (seenFollowIds.add(follow.id) && follow.followerUid != uid) {
+                                resolveDisplayName(db, follow.followerUid, follow.followerName.ifBlank { "Kindred Member" }) { followerName ->
+                                    KindredNotificationHelper.showSocialNotification(
+                                        context = this,
+                                        title = "New Follower",
+                                        body = "$followerName started following you.",
+                                        notificationType = KindredNotificationHelper.TYPE_NEW_FOLLOWER,
+                                        tagKey = "follow_${follow.followerUid}"
+                                    )
+                                }
                             }
                         }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Follows listener processing failed", err)
                     }
                 }
         }
@@ -243,15 +249,19 @@ class KindredBackgroundService : Service() {
                         Log.w(TAG, "Background stories listener error", error)
                         return@addSnapshotListener
                     }
-                    val myStories = snapshot?.documents?.mapNotNull { doc ->
-                        doc.toObject(StoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                            ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
-                    }.orEmpty()
-                    synchronized(trackedStories) {
-                        trackedStories.clear()
-                        trackedStories.addAll(myStories)
+                    runCatching {
+                        val myStories = snapshot?.documents?.mapNotNull { doc ->
+                            doc.toObjectSafe<StoryItem>()
+                                ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
+                        }.orEmpty()
+                        synchronized(trackedStories) {
+                            trackedStories.clear()
+                            trackedStories.addAll(myStories)
+                        }
+                        rescheduleStoryExpiryTimer(db)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Stories listener processing failed", err)
                     }
-                    rescheduleStoryExpiryTimer(db)
                 }
             rescheduleStoryExpiryTimer(db)
         }
@@ -412,10 +422,11 @@ class KindredBackgroundService : Service() {
                             Log.w(TAG, "Background comments listener error for $postId", commentErr)
                             return@addSnapshotListener
                         }
-                        val comments = commentSnap?.documents?.mapNotNull { doc ->
-                            doc.toObject(FeedComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                                ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
-                        }.orEmpty()
+                        runCatching {
+                            val comments = commentSnap?.documents?.mapNotNull { doc ->
+                                doc.toObjectSafe<FeedComment>()
+                                    ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
+                            }.orEmpty()
 
                         if (postId !in initializedCommentPosts) {
                             comments.forEach { seenCommentIds += it.id }
@@ -431,15 +442,18 @@ class KindredBackgroundService : Service() {
                                 seenCommentIds += comment.id
                                 return@forEach
                             }
-                            if (seenCommentIds.add(comment.id) && comment.userId != uid) {
-                                val commenterName = comment.authorName.ifBlank { "Kindred Member" }
-                                KindredNotificationHelper.showPostCommentNotification(
-                                    context = this,
-                                    postId = postId,
-                                    commenterName = commenterName,
-                                    commentText = comment.text
-                                )
+                                if (seenCommentIds.add(comment.id) && comment.userId != uid) {
+                                    val commenterName = comment.authorName.ifBlank { "Kindred Member" }
+                                    KindredNotificationHelper.showPostCommentNotification(
+                                        context = this,
+                                        postId = postId,
+                                        commenterName = commenterName,
+                                        commentText = comment.text
+                                    )
+                                }
                             }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Comments listener processing failed for $postId", err)
                         }
                     }
             }
@@ -561,25 +575,9 @@ class KindredBackgroundService : Service() {
         }
 
         fun startIfEnabled(context: Context, fromForeground: Boolean = true) {
-            if (!isEnabled(context) || FirebaseApp.getApps(context).isEmpty()) return
-            val hasUser = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
-            if (!hasUser) return
-            val useForegroundServiceApi = !fromForeground &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                Build.VERSION.SDK_INT < 31 &&
-                KindredNotificationHelper.hasNotificationPermission(context)
-            val intent = Intent(context.applicationContext, KindredBackgroundService::class.java).apply {
-                putExtra(EXTRA_STARTED_AS_FOREGROUND, useForegroundServiceApi)
-            }
-            runCatching {
-                if (useForegroundServiceApi) {
-                    context.applicationContext.startForegroundService(intent)
-                } else {
-                    context.applicationContext.startService(intent)
-                }
-            }.onFailure { err ->
-                Log.w(TAG, "Could not start background sync service", err)
-            }
+            // Disabled: Push notifications are handled via KindredMessagingService (FCM),
+            // and in-app updates are handled via ViewModel listeners.
+            // Bypassing service start prevents ForegroundServiceStartNotAllowedException on Android 12+.
         }
 
         fun stop(context: Context) {

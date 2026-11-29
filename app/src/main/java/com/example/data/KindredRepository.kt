@@ -207,9 +207,7 @@ class KindredRepository(
 
             val publicRef = db.collection("publicProfiles").document(uid)
             val publicSnap = publicRef.get().await()
-            val existingPublic = if (publicSnap.exists()) {
-                publicSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else null
+            val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
             val updatedPhotos = buildList {
                 add(downloadUrl)
@@ -305,11 +303,7 @@ class KindredRepository(
         emitAll(
             db.collection("users").document(userId)
                 .snapshots()
-                .map { snap ->
-                    if (snap.exists()) {
-                        snap.toObject(PrivateUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else null
-                }
+                .map { snap -> snap.toObjectSafe<PrivateUser>() }
                 .catch { handleStreamError(it, OperationType.GET, path, userId) }
         )
     }
@@ -319,11 +313,7 @@ class KindredRepository(
         emitAll(
             db.collection("publicProfiles").document(userId)
                 .snapshots()
-                .map { snap ->
-                    if (snap.exists()) {
-                        snap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else null
-                }
+                .map { snap -> snap.toObjectSafe<PublicProfile>() }
                 .catch { handleStreamError(it, OperationType.GET, path, userId) }
         )
     }
@@ -334,9 +324,7 @@ class KindredRepository(
             db.collection("publicProfiles")
                 .whereEqualTo("discoverable", true)
                 .snapshots()
-                .map { snap ->
-                    snap.toObjects(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
+                .map { snap -> snap.toObjectsSafe<PublicProfile>() }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
     }
@@ -347,9 +335,7 @@ class KindredRepository(
             db.collection("swipes")
                 .whereEqualTo("fromUserId", userId)
                 .snapshots()
-                .map { snap ->
-                    snap.toObjects(SwipeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
+                .map { snap -> snap.toObjectsSafe<SwipeRecord>() }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
     }
@@ -361,7 +347,7 @@ class KindredRepository(
                 .whereArrayContains("participantUids", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(MatchRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.toObjectsSafe<MatchRecord>()
                         .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
@@ -375,7 +361,7 @@ class KindredRepository(
                 .whereArrayContains("participantUids", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.toObjectsSafe<ChatMessage>()
                         .sortedBy { it.createdAt ?: Timestamp(Long.MAX_VALUE, 0) }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
@@ -391,11 +377,7 @@ class KindredRepository(
             emitAll(
                 db.collection("matches").document(matchId).collection("typing").document(partnerUserId)
                     .snapshots()
-                    .map { snap ->
-                        if (snap.exists()) {
-                            snap.toObject(TypingStatus::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        } else null
-                    }
+                    .map { snap -> snap.toObjectSafe<TypingStatus>() }
                     .catch { handleStreamError(it, OperationType.GET, path, viewerUserId) }
             )
         }
@@ -412,7 +394,7 @@ class KindredRepository(
                     .whereArrayContains("participantUids", viewerUserId)
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<CallSession>()
                             .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUserId) }
@@ -439,7 +421,7 @@ class KindredRepository(
                     .whereArrayContains("participantUids", viewerUserId)
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(CallAudioChunk::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<CallAudioChunk>()
                             .sortedBy { it.seq }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUserId) }
@@ -466,7 +448,7 @@ class KindredRepository(
                     .whereArrayContains("participantUids", viewerUserId)
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(CallVideoFrame::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.toObjectsSafe<CallVideoFrame>()
                             .sortedByDescending { it.seq }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUserId) }
@@ -483,11 +465,7 @@ class KindredRepository(
             emitAll(
                 db.collection("presence").document(targetUserId)
                     .snapshots()
-                    .map { snap ->
-                        if (snap.exists()) {
-                            snap.toObject(UserPresence::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        } else null
-                    }
+                    .map { snap -> snap.toObjectSafe<UserPresence>() }
                     .catch { handleStreamError(it, OperationType.GET, path, viewerUserId) }
             )
         }
@@ -563,7 +541,7 @@ class KindredRepository(
             val pubSnap = publicRef.get().await()
             if (pubSnap.exists()) {
                 docPath = publicRef.path
-                val existingPublic = pubSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val existingPublic = pubSnap.toObjectSafe<PublicProfile>()
                 val privUpdates = mapOf(
                     "hideOnlineStatus" to hideOnlineStatus,
                     "photosVisibility" to safePhotosVis,
@@ -647,9 +625,7 @@ class KindredRepository(
             db.collection("blocks")
                 .whereEqualTo("blockerUid", userId)
                 .snapshots()
-                .map { snap ->
-                    snap.toObjects(BlockRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
+                .map { snap -> snap.toObjectsSafe<BlockRecord>() }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
     }
@@ -660,9 +636,7 @@ class KindredRepository(
             db.collection("blocks")
                 .whereEqualTo("blockedUid", userId)
                 .snapshots()
-                .map { snap ->
-                    snap.toObjects(BlockRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
+                .map { snap -> snap.toObjectsSafe<BlockRecord>() }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
     }
@@ -722,9 +696,7 @@ class KindredRepository(
                 val privateExists = privateRef.get().await().exists()
                 val publicSnap = publicRef.get().await()
                 val publicExists = publicSnap.exists()
-                val existingPublic = if (publicExists) {
-                    publicSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                } else null
+                val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
                 val uploadedPhotos = uploadProfilePhotosToCloud(
                     uid = uid,
@@ -937,14 +909,7 @@ class KindredRepository(
             val publicRef = db.collection("publicProfiles").document(uid)
             docPath = publicRef.path
             val publicSnap = publicRef.get().await()
-            val existingPublic = if (publicSnap.exists()) {
-                publicSnap.toObject(
-                    PublicProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            } else {
-                null
-            }
+            val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
             if (existingPublic == null) {
                 val safeFallbackName = displayName?.trim()?.take(40)?.takeIf { it.length >= 2 }
@@ -1150,11 +1115,7 @@ class KindredRepository(
 
             val privateExists = privateRef.get().await().exists()
             val publicSnap = publicRef.get().await()
-            val existingPublic = if (publicSnap.exists()) {
-                publicSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else {
-                null
-            }
+            val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
             val batch = db.batch()
             if (privateExists) {
@@ -1251,11 +1212,7 @@ class KindredRepository(
             val publicRef = db.collection("publicProfiles").document(uid)
             docPath = publicRef.path
             val publicSnap = publicRef.get().await()
-            val existingPublic = if (publicSnap.exists()) {
-                publicSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else {
-                null
-            } ?: return Result.success(Unit)
+            val existingPublic = publicSnap.toObjectSafe<PublicProfile>() ?: return Result.success(Unit)
 
             if (existingPublic.discoverable == discoverable) return Result.success(Unit)
             val batch = db.batch()
@@ -1320,9 +1277,7 @@ class KindredRepository(
             val privateExists = privateRef.get().await().exists()
             val publicSnap = publicRef.get().await()
             val publicExists = publicSnap.exists()
-            val existingPublic = if (publicExists) {
-                publicSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else null
+            val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
             val cleanCity = cityLabel.trim().ifBlank { "Nearby" }.take(80)
             val cleanCountry = countryName.trim().take(80).ifBlank { existingPublic?.country.orEmpty() }
@@ -2106,7 +2061,7 @@ class KindredRepository(
                     .whereArrayContains("participantUids", userId)
                     .get()
                     .await()
-                val msgs = snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val msgs = snap.toObjectsSafe<ChatMessage>()
                 msgs.filter { msg ->
                     !msg.unsent &&
                         !msg.isDeletedFor(userId) &&

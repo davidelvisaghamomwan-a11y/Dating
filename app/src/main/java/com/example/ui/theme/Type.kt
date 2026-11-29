@@ -8,22 +8,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val PlayfairDisplayFamily = FontFamily(
-    Font(R.font.playfair_display, FontWeight.Normal),
-    Font(R.font.playfair_display, FontWeight.SemiBold),
-    Font(R.font.playfair_display, FontWeight.Bold)
-)
+val PlayfairDisplayFamily: FontFamily = try {
+    FontFamily(Font(R.font.playfair_display, FontWeight.Normal))
+} catch (_: Throwable) {
+    FontFamily.Serif
+}
 
-val PlusJakartaSansFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
-)
+val PlusJakartaSansFamily: FontFamily = try {
+    FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
+} catch (_: Throwable) {
+    FontFamily.SansSerif
+}
 
-val GrandHotelFamily = FontFamily(
-    Font(R.font.grand_hotel, FontWeight.Normal)
-)
+val GrandHotelFamily: FontFamily = try {
+    FontFamily(Font(R.font.grand_hotel, FontWeight.Normal))
+} catch (_: Throwable) {
+    FontFamily.Cursive
+}
 
 val KindredTypography = Typography(
     displayLarge = TextStyle(

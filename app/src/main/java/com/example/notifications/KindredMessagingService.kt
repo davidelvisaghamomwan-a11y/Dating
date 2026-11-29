@@ -7,6 +7,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,34 +20,43 @@ import kotlinx.coroutines.launch
  */
 class KindredMessagingService : FirebaseMessagingService() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "FCM service coroutine error", throwable)
+        }
+    )
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.d(TAG, "Refreshed FCM token received")
-        if (FirebaseApp.getApps(applicationContext).isEmpty()) return
-        val uid = Firebase.auth.currentUser?.uid
-        if (!uid.isNullOrBlank() && token.isNotBlank()) {
-            serviceScope.launch {
-                val repo = KindredRepository(applicationContext)
-                repo.saveFcmToken(token)
+        runCatching {
+            if (FirebaseApp.getApps(applicationContext).isEmpty()) return
+            val uid = Firebase.auth.currentUser?.uid
+            if (!uid.isNullOrBlank() && token.isNotBlank()) {
+                serviceScope.launch {
+                    runCatching {
+                        val repo = KindredRepository(applicationContext)
+                        repo.saveFcmToken(token)
+                    }
+                }
             }
         }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val data = message.data
-        val currentUid = if (FirebaseApp.getApps(applicationContext).isNotEmpty()) {
-            Firebase.auth.currentUser?.uid
-        } else {
-            null
-        }
-        val senderId = data["senderId"]
-        if (!currentUid.isNullOrBlank() && senderId == currentUid) {
-            return
-        }
+        runCatching {
+            val data = message.data
+            val currentUid = if (FirebaseApp.getApps(applicationContext).isNotEmpty()) {
+                runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            } else {
+                null
+            }
+            val senderId = data["senderId"]
+            if (!currentUid.isNullOrBlank() && senderId == currentUid) {
+                return
+            }
 
         val type = data["type"]?.uppercase()
         val matchId = data["matchId"]
@@ -149,6 +159,9 @@ class KindredMessagingService : FirebaseMessagingService() {
                     )
                 }
             }
+        }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed handling FCM message", err)
         }
     }
 

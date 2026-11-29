@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.R
 import com.example.data.OperationType
 import com.example.data.handleFirestoreError
+import com.example.data.toObjectSafe
+import com.example.data.toObjectsSafe
 import com.example.model.BlockRecord
 import com.example.model.DiscoveryCandidate
 import com.example.model.MatchingCriteria
@@ -106,12 +108,7 @@ class MatchingLogicService(
                 db.collection("users").document(userId)
                     .snapshots()
                     .map { snap ->
-                        if (snap.exists()) {
-                            snap.toObject(
-                                PrivateUser::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )
-                        } else null
+                        snap.toObjectSafe<PrivateUser>()
                     }
                     .catch { handleStreamError(it, OperationType.GET, path, userId) }
             )
@@ -123,12 +120,7 @@ class MatchingLogicService(
                 db.collection("publicProfiles").document(userId)
                     .snapshots()
                     .map { snap ->
-                        if (snap.exists()) {
-                            snap.toObject(
-                                PublicProfile::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )
-                        } else null
+                        snap.toObjectSafe<PublicProfile>()
                     }
                     .catch { handleStreamError(it, OperationType.GET, path, userId) }
             )
@@ -182,13 +174,9 @@ class MatchingLogicService(
             }
 
             activePath = "users/$uid"
-            val privateUser = if (privateSnap.exists()) {
-                privateSnap.toObject(PrivateUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else null
+            val privateUser = privateSnap.toObjectSafe<PrivateUser>()
 
-            val myProfile = if (myPublicSnap.exists()) {
-                myPublicSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            } else null
+            val myProfile = myPublicSnap.toObjectSafe<PublicProfile>()
 
             val prefs = resolveUserPreferences(
                 userId = uid,
@@ -197,25 +185,13 @@ class MatchingLogicService(
                 liveLocation = liveLocationOverride
             )
 
-            val swipedIds = swipesSnap.toObjects(
-                SwipeRecord::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).map { it.toUserId }.toSet()
+            val swipedIds = swipesSnap.toObjectsSafe<SwipeRecord>().map { it.toUserId }.toSet()
 
-            val blockedByMe = iBlockedSnap.toObjects(
-                BlockRecord::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).map { it.blockedUid }
-            val blockedMe = blockedMeSnap.toObjects(
-                BlockRecord::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).map { it.blockerUid }
+            val blockedByMe = iBlockedSnap.toObjectsSafe<BlockRecord>().map { it.blockedUid }
+            val blockedMe = blockedMeSnap.toObjectsSafe<BlockRecord>().map { it.blockerUid }
             val blockedIds = (blockedByMe + blockedMe).toSet()
 
-            val allDiscoverable = publicSnap.toObjects(
-                PublicProfile::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            )
+            val allDiscoverable = publicSnap.toObjectsSafe<PublicProfile>()
 
             val geoProfiles: List<PublicProfile>
             val queriedCells: List<String>
