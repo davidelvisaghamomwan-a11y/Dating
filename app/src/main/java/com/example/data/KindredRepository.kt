@@ -782,7 +782,9 @@ class KindredRepository(
                 val cleanPhotos = uploadedPhotos.urls
                 val cleanPhotoPaths = uploadedPhotos.storagePaths
                 val primaryPhoto = cleanPhotos.firstOrNull()
-                val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf { it.startsWith("users/") }
+                val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf {
+                    it.startsWith("users/") || it.startsWith("profile_pictures/")
+                }
 
                 currentPath = publicRef.path
                 db.runTransaction { tx ->
@@ -1114,7 +1116,9 @@ class KindredRepository(
                 val cleanPhotos = uploadedPhotos.urls
                 val cleanPhotoPaths = uploadedPhotos.storagePaths
                 val primaryPhoto = cleanPhotos.firstOrNull()
-                val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf { it.startsWith("users/") }
+                val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf {
+                    it.startsWith("users/") || it.startsWith("profile_pictures/")
+                }
 
                 db.runTransaction { tx ->
                     val txSnap = tx.get(publicRef)
@@ -2726,7 +2730,7 @@ class KindredRepository(
         if (!photoDataUrl.isNullOrBlank() && photoDataUrl.length <= 180_000) {
             map["photoDataUrl"] = photoDataUrl
         }
-        if (!photoStoragePath.isNullOrBlank() && photoStoragePath.startsWith("users/")) {
+        if (!photoStoragePath.isNullOrBlank() && (photoStoragePath.startsWith("users/") || photoStoragePath.startsWith("profile_pictures/"))) {
             map["photoStoragePath"] = photoStoragePath
         }
         return map

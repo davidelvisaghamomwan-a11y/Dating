@@ -65,7 +65,7 @@ service cloud.firestore {
     }
 
     function isValidStoragePath(path) {
-      return path is string && path.size() <= 512 && (path == '' || path.matches('^(users|profile_pictures)/.*'));
+      return path is string && path.size() <= 1024 && (path == '' || path.matches('^(users|profile_pictures)/.*') || path.matches('^https?://.*'));
     }
 
     function isValidStoragePathList(paths, maxLen) {
@@ -93,19 +93,19 @@ service cloud.firestore {
 
     function isValidSharedProfileFields(data) {
       return data.userId is string && isValidId(data.userId) &&
-             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 40 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
              data.age is int && data.age >= 18 && data.age <= 99 &&
              data.gender in ['Woman', 'Man', 'Non-binary'] &&
-             data.bio is string && data.bio.size() <= 400 &&
-             data.cityLabel is string && data.cityLabel.size() >= 1 && data.cityLabel.size() <= 80 &&
+             data.bio is string && data.bio.size() <= 500 &&
+             data.cityLabel is string && data.cityLabel.size() <= 80 &&
              (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
              data.coarseLatitude is number && data.coarseLatitude >= -90.0 && data.coarseLatitude <= 90.0 &&
              data.coarseLongitude is number && data.coarseLongitude >= -180.0 && data.coarseLongitude <= 180.0 &&
-             data.interests is list && data.interests.size() <= 8 &&
+             data.interests is list && data.interests.size() <= 12 &&
              (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 40)) &&
-             (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 180000)) &&
+             (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 500000)) &&
              (!('photoStoragePath' in data) || isValidStoragePath(data.photoStoragePath)) &&
-             (!('profilePhotos' in data) || (data.profilePhotos is list && data.profilePhotos.size() <= 12 && (data.profilePhotos.size() == 0 || (data.profilePhotos[0] is string && data.profilePhotos[0].size() <= 180000)))) &&
+             (!('profilePhotos' in data) || (data.profilePhotos is list && data.profilePhotos.size() <= 12 && (data.profilePhotos.size() == 0 || (data.profilePhotos[0] is string && data.profilePhotos[0].size() <= 500000)))) &&
              (!('photoStoragePaths' in data) || isValidStoragePathList(data.photoStoragePaths, 12)) &&
              data.avatarSeed is string && data.avatarSeed.size() >= 1 && data.avatarSeed.size() <= 40 &&
              data.discoverable is bool &&
@@ -127,18 +127,46 @@ service cloud.firestore {
       let prevC = ext.get('usernameChangesInMonth', 0);
       return !changed.hasAny(['username', 'usernameChangeMonth', 'usernameChangesInMonth']) ||
              (
-               isValidUsernameKey(nextU) &&
-               existsAfter(/databases/$(database)/documents/usernames/$(nextU)) &&
-               getAfter(/databases/$(database)/documents/usernames/$(nextU)).data.userId == uid &&
+               // Case 1: Username is unchanged (bio, photo, or name edits)
                (
-                 (prevU == '' && nextM == prevM && nextC == prevC) ||
-                 (prevU != '' &&
-                  nextU != prevU &&
-                  isCurrentUtcMonth(nextM) &&
-                  nextC is int &&
-                  nextC >= 1 &&
-                  nextC <= 3 &&
-                  ((nextM == prevM && nextC == prevC + 1) || (nextM != prevM && nextC == 1)))
+                 nextU == prevU &&
+                 (
+                   nextU == '' ||
+                   (
+                     isValidUsernameKey(nextU) &&
+                     (
+                       (existsAfter(/databases/$(database)/documents/usernames/$(nextU)) &&
+                        getAfter(/databases/$(database)/documents/usernames/$(nextU)).data.userId == uid) ||
+                       (exists(/databases/$(database)/documents/usernames/$(nextU)) &&
+                        get(/databases/$(database)/documents/usernames/$(nextU)).data.userId == uid) ||
+                       ext.get('username', '') == nextU
+                     )
+                   )
+                 ) &&
+                 nextC is int && nextC >= 0 && nextC <= 3
+               ) ||
+               // Case 2: Claiming username for the first time
+               (
+                 prevU == '' &&
+                 nextU != '' &&
+                 isValidUsernameKey(nextU) &&
+                 existsAfter(/databases/$(database)/documents/usernames/$(nextU)) &&
+                 getAfter(/databases/$(database)/documents/usernames/$(nextU)).data.userId == uid &&
+                 nextC is int && nextC >= 0 && nextC <= 3
+               ) ||
+               // Case 3: Changing from one username to another (max 3 per UTC month)
+               (
+                 prevU != '' &&
+                 nextU != '' &&
+                 nextU != prevU &&
+                 isValidUsernameKey(nextU) &&
+                 existsAfter(/databases/$(database)/documents/usernames/$(nextU)) &&
+                 getAfter(/databases/$(database)/documents/usernames/$(nextU)).data.userId == uid &&
+                 isCurrentUtcMonth(nextM) &&
+                 nextC is int &&
+                 nextC >= 1 &&
+                 nextC <= 3 &&
+                 ((nextM == prevM && nextC == prevC + 1) || (nextM != prevM && nextC == 1))
                )
              );
     }
@@ -159,25 +187,24 @@ service cloud.firestore {
 
     function isValidPublicProfileUpdateContent(inc, changed) {
       return (!changed.hasAny(['displayName', 'age', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'dateOfBirth', 'profileCompleted', 'hideOnlineStatus']) ||
-              (inc.displayName is string && inc.displayName.size() >= 2 && inc.displayName.size() <= 40 &&
-               inc.age is int && inc.age >= 18 && inc.age <= 99 &&
-               inc.gender in ['Woman', 'Man', 'Non-binary'] &&
-               inc.bio is string && inc.bio.size() <= 400 &&
-               inc.cityLabel is string && inc.cityLabel.size() >= 1 && inc.cityLabel.size() <= 80 &&
+              ((!('displayName' in inc) || (inc.displayName is string && inc.displayName.size() >= 1 && inc.displayName.size() <= 40)) &&
+               (!('age' in inc) || (inc.age is int && inc.age >= 18 && inc.age <= 99)) &&
+               (!('gender' in inc) || (inc.gender in ['Woman', 'Man', 'Non-binary'])) &&
+               (!('bio' in inc) || (inc.bio is string && inc.bio.size() <= 500)) &&
+               (!('cityLabel' in inc) || (inc.cityLabel is string && inc.cityLabel.size() <= 80)) &&
                (!('country' in inc) || (inc.country is string && inc.country.size() <= 80)) &&
-               inc.coarseLatitude is number && inc.coarseLatitude >= -90.0 && inc.coarseLatitude <= 90.0 &&
-               inc.coarseLongitude is number && inc.coarseLongitude >= -180.0 && inc.coarseLongitude <= 180.0 &&
-               inc.interests is list && inc.interests.size() <= 8 &&
-               (inc.interests.size() == 0 || (inc.interests[0] is string && inc.interests[0].size() <= 40)) &&
-               inc.avatarSeed is string && inc.avatarSeed.size() >= 1 && inc.avatarSeed.size() <= 40 &&
-               inc.discoverable is bool &&
+               (!('coarseLatitude' in inc) || (inc.coarseLatitude is number && inc.coarseLatitude >= -90.0 && inc.coarseLatitude <= 90.0)) &&
+               (!('coarseLongitude' in inc) || (inc.coarseLongitude is number && inc.coarseLongitude >= -180.0 && inc.coarseLongitude <= 180.0)) &&
+               (!('interests' in inc) || (inc.interests is list && inc.interests.size() <= 12 && (inc.interests.size() == 0 || (inc.interests[0] is string && inc.interests[0].size() <= 40)))) &&
+               (!('avatarSeed' in inc) || (inc.avatarSeed is string && inc.avatarSeed.size() <= 40)) &&
+               (!('discoverable' in inc) || inc.discoverable is bool) &&
                (!('dateOfBirth' in inc) || (inc.dateOfBirth is string && inc.dateOfBirth.size() <= 16)) &&
                (!('profileCompleted' in inc) || inc.profileCompleted is bool) &&
                (!('hideOnlineStatus' in inc) || inc.hideOnlineStatus is bool))) &&
              (!changed.hasAny(['photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths']) ||
-              ((!('photoDataUrl' in inc) || (inc.photoDataUrl is string && inc.photoDataUrl.size() <= 180000)) &&
+              ((!('photoDataUrl' in inc) || (inc.photoDataUrl is string && inc.photoDataUrl.size() <= 500000)) &&
                (!('photoStoragePath' in inc) || isValidStoragePath(inc.photoStoragePath)) &&
-               (!('profilePhotos' in inc) || (inc.profilePhotos is list && inc.profilePhotos.size() <= 12 && (inc.profilePhotos.size() == 0 || (inc.profilePhotos[0] is string && inc.profilePhotos[0].size() <= 180000)))) &&
+               (!('profilePhotos' in inc) || (inc.profilePhotos is list && inc.profilePhotos.size() <= 12 && (inc.profilePhotos.size() == 0 || (inc.profilePhotos[0] is string && inc.profilePhotos[0].size() <= 500000)))) &&
                (!('photoStoragePaths' in inc) || isValidStoragePathList(inc.photoStoragePaths, 12)))) &&
              (!changed.hasAny(['photosVisibility', 'videosVisibility', 'infoVisibility', 'geohash', 'geohash3', 'geohash4', 'pronouns', 'profileLink', 'pageInfo', 'category']) ||
               ((!('photosVisibility' in inc) || isValidVisibility(inc.photosVisibility)) &&
@@ -423,10 +450,10 @@ service cloud.firestore {
       return isOwner(userId) &&
              isValidId(userId) &&
              request.resource.data.userId == resource.data.userId &&
-             request.resource.data.createdAt == resource.data.createdAt &&
+             (!('createdAt' in resource.data) || !('createdAt' in request.resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
              request.resource.data.get('suspended', false) == resource.data.get('suspended', false) &&
              isValidTimestamp(request.resource.data.updatedAt) &&
-             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'updatedAt']) &&
+             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'createdAt', 'updatedAt']) &&
              isValidPublicProfileUsernameUpdate(request.resource.data, resource.data, request.auth.uid, changed) &&
              isValidPublicProfileUpdateContent(request.resource.data, changed);
     }
@@ -551,9 +578,9 @@ service cloud.firestore {
                        isValidId(userId) &&
                        isValidGeoCellProfile(incoming(), cellId) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in incoming()) || !('createdAt' in existing()) || incoming().createdAt == existing().createdAt || isValidTimestamp(incoming().createdAt)) &&
                        isValidTimestamp(incoming().updatedAt) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'createdAt', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidGeoCellId(cellId) && isValidId(userId);
     }
