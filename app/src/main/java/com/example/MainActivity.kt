@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,14 +54,17 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +74,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -76,12 +84,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -383,6 +394,8 @@ private fun MainKindredApp(
     val videoFeedState by viewModel.videoFeedState.collectAsStateWithLifecycle()
     val feedPostsState by viewModel.feedPostsState.collectAsStateWithLifecycle()
     val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsStateWithLifecycle()
+    val hasMoreFeedPosts by viewModel.hasMoreFeedPosts.collectAsStateWithLifecycle()
+    val isLoadingMoreFeedPosts by viewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
     val myShowcaseVideos by remember(user.uid) {
         viewModel.observeUserVideos(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -715,6 +728,17 @@ private fun MainKindredApp(
         val useRail = maxWidth >= 840.dp
         val isInFullScreenChat = !useRail && currentRoute == ROUTE_MATCHES && !selectedMatchId.isNullOrBlank()
         val isDedicatedReels = currentRoute == ROUTE_VIDEO_FEED
+        val view = LocalView.current
+        if (!view.isInEditMode) {
+            SideEffect {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDedicatedReels
+                    controller.isAppearanceLightNavigationBars = !isDedicatedReels
+                }
+            }
+        }
         val hideBottomBar = !useRail && (
             isDedicatedReels ||
             isInFullScreenChat ||
@@ -726,32 +750,44 @@ private fun MainKindredApp(
             )
 
         Scaffold(
+            containerColor = if (isDedicatedReels) Color.Black else Color.White,
             contentWindowInsets = if (isDedicatedReels) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!hideBottomBar && !useRail) {
-                    NavigationBar(
-                        windowInsets = WindowInsets.navigationBars,
-                        containerColor = MaterialTheme.colorScheme.background,
-                        tonalElevation = 0.dp
-                    ) {
-                        NAV_TABS.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                alwaysShowLabel = true,
-                                label = { Text(stringResource(tab.labelRes)) },
-                                modifier = Modifier.testTag(tab.testTag),
-                                icon = {
-                                    TabIconWithOptionalBadge(
-                                        tab = tab,
-                                        selected = selected,
-                                        activityBadgeCount = activityBadgeCount,
-                                        myProfile = successData?.myProfile
-                                    )
-                                }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFDBDBDB))
+                        NavigationBar(
+                            windowInsets = WindowInsets.navigationBars,
+                            containerColor = Color.White,
+                            tonalElevation = 0.dp
+                        ) {
+                            val navItemColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color(0xFF111111),
+                                unselectedIconColor = Color(0xFF262626),
+                                selectedTextColor = Color(0xFF111111),
+                                unselectedTextColor = Color(0xFF737373),
+                                indicatorColor = Color.Transparent
                             )
+                            NAV_TABS.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    alwaysShowLabel = true,
+                                    colors = navItemColors,
+                                    label = { Text(stringResource(tab.labelRes)) },
+                                    modifier = Modifier.testTag(tab.testTag),
+                                    icon = {
+                                        TabIconWithOptionalBadge(
+                                            tab = tab,
+                                            selected = selected,
+                                            activityBadgeCount = activityBadgeCount,
+                                            myProfile = successData?.myProfile
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -765,14 +801,22 @@ private fun MainKindredApp(
                 if (useRail) {
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight(),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        containerColor = Color(0xFFFAFAFA)
                     ) {
+                        val railItemColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = Color(0xFF111111),
+                            unselectedIconColor = Color(0xFF262626),
+                            selectedTextColor = Color(0xFF111111),
+                            unselectedTextColor = Color(0xFF737373),
+                            indicatorColor = Color(0xFFEFEFEF)
+                        )
                         Spacer(modifier = Modifier.height(16.dp))
                         NAV_TABS.forEach { tab ->
                             val selected = currentRoute == tab.route
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTab(tab.route) },
+                                colors = railItemColors,
                                 modifier = Modifier.testTag(tab.testTag),
                                 icon = {
                                     TabIconWithOptionalBadge(
@@ -862,6 +906,10 @@ private fun MainKindredApp(
                             NavHost(
                                 navController = navController,
                                 startDestination = ROUTE_HOME,
+                                enterTransition = { fadeIn(animationSpec = tween(180)) },
+                                exitTransition = { fadeOut(animationSpec = tween(150)) },
+                                popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+                                popExitTransition = { fadeOut(animationSpec = tween(150)) },
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 composable(ROUTE_HOME) {
@@ -959,6 +1007,9 @@ private fun MainKindredApp(
                                         onDeleteFeedPostComment = { postId, commentId ->
                                             viewModel.deleteFeedPostComment(postId, commentId)
                                         },
+                                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleCommentLike(postId, commentId, currentlyLiked)
+                                        },
                                         onDeleteFeedPost = { postId ->
                                             viewModel.deleteFeedPost(postId)
                                         },
@@ -995,6 +1046,11 @@ private fun MainKindredApp(
                                         },
                                         onAutoRefreshFeed = {
                                             viewModel.autoRefreshFeed()
+                                        },
+                                        hasMorePosts = hasMoreFeedPosts,
+                                        isLoadingMorePosts = isLoadingMoreFeedPosts,
+                                        onLoadMorePosts = {
+                                            viewModel.loadMoreFeedPosts()
                                         },
                                         unreadMessageCount = unreadInboxCount,
                                         incomingNotificationCount = activityBadgeCount,

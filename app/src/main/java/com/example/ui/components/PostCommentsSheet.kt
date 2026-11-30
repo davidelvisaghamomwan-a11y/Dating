@@ -298,6 +298,7 @@ fun PostCommentsSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         dragHandle = null,
+        containerColor = androidx.compose.ui.graphics.Color.White,
         modifier = Modifier.testTag("post_comments_sheet")
     ) {
         Column(

@@ -807,7 +807,17 @@ class KindredViewModel(
 
     private val _isFeedRefreshing = MutableStateFlow(false)
     val isFeedRefreshing: StateFlow<Boolean> = _isFeedRefreshing.asStateFlow()
+    val hasMoreFeedPosts: StateFlow<Boolean> = socialRepo.hasMoreFeedPosts
+    val isLoadingMoreFeedPosts: StateFlow<Boolean> = socialRepo.isLoadingMoreFeedPosts
     private val isAutoFeedRefreshing = AtomicBoolean(false)
+
+    fun loadMoreFeedPosts() {
+        if (currentUserId.isBlank()) return
+        if (!hasMoreFeedPosts.value || isLoadingMoreFeedPosts.value) return
+        viewModelScope.launch {
+            socialRepo.loadMoreFeedPosts(currentUserId)
+        }
+    }
 
     fun refreshFeed() {
         if (currentUserId.isBlank()) return

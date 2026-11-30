@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
@@ -54,22 +55,22 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -99,11 +100,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +119,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -130,6 +134,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.model.DiscoveryCandidate
 import com.example.model.FeedComment
 import com.example.model.FeedPost
@@ -145,14 +150,17 @@ import com.example.ui.components.StoriesTrayRow
 import com.example.ui.components.StoryViewerDialog
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
+import com.example.ui.theme.GrandHotelFamily
 import com.example.util.CountryFlagHelper
 import com.example.util.LocationAndGeoHelper
+import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
 import com.example.util.ResolvedDeviceLocation
-import com.example.util.MediaImageHelper
 import com.example.util.VideoClipHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
@@ -160,17 +168,18 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 private enum class FeedFilterMode(val label: String) {
+    FOR_YOU("For You"),
     FOLLOWING("Following"),
-    FOLLOWER("Follower")
+    FOLLOWER("Followers")
 }
 
 private val HomeCardLightSurface = Color(0xFFFFFFFF)
-private val HomeCardPrimaryInk = Color(0xFF1A1A1F)
-private val HomeCardSecondaryInk = Color(0xFF666670)
-private val HomeCardTimestampInk = Color(0xFF767680)
-private val HomeCardPillSurface = Color(0xFFF1F1F4)
-private val HomeCardPillFollowingSurface = Color(0xFFF7F7FA)
-private val HomeCardBorderSubtle = Color(0xFFE4E4EA)
+private val HomeCardPrimaryInk = Color(0xFF111111)
+private val HomeCardSecondaryInk = Color(0xFF737373)
+private val HomeCardTimestampInk = Color(0xFF8E8E93)
+private val HomeCardPillSurface = Color(0xFFEFEFEF)
+private val HomeCardPillFollowingSurface = Color(0xFFFAFAFA)
+private val HomeCardBorderSubtle = Color(0xFFDBDBDB)
 
 private sealed interface HomeTimelineItem {
     val key: String
@@ -248,6 +257,9 @@ fun HomeFeedScreen(
     isFeedRefreshing: Boolean = false,
     onRefreshFeed: () -> Unit = {},
     onAutoRefreshFeed: () -> Unit = onRefreshFeed,
+    hasMorePosts: Boolean = false,
+    isLoadingMorePosts: Boolean = false,
+    onLoadMorePosts: () -> Unit = {},
     unreadMessageCount: Int = 0,
     incomingNotificationCount: Int = 0,
     profilesByUid: Map<String, PublicProfile> = emptyMap(),
@@ -262,7 +274,7 @@ fun HomeFeedScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var filterMode by remember { mutableStateOf(FeedFilterMode.FOLLOWING) }
+    var filterMode by remember { mutableStateOf(FeedFilterMode.FOR_YOU) }
     var dismissedSuggestedPostIds by remember { mutableStateOf(emptySet<String>()) }
     var showFeedFilterMenu by remember { mutableStateOf(false) }
     var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
@@ -324,8 +336,11 @@ fun HomeFeedScreen(
             }
         }.distinctBy { it.key }
         val filtered = when (filterMode) {
-            FeedFilterMode.FOLLOWING -> rawCombined.filter { item ->
+            FeedFilterMode.FOR_YOU -> rawCombined.filter { item ->
                 item.key !in dismissedSuggestedPostIds
+            }
+            FeedFilterMode.FOLLOWING -> rawCombined.filter { item ->
+                (item.userId == currentUserId || isFollowingUid(item.userId)) && item.key !in dismissedSuggestedPostIds
             }
             FeedFilterMode.FOLLOWER -> rawCombined.filter { item ->
                 (item.userId == currentUserId || isFollowerUid(item.userId)) && item.key !in dismissedSuggestedPostIds
@@ -336,6 +351,16 @@ fun HomeFeedScreen(
                 .thenByDescending { it.createdAtNanos }
         )
     }
+
+    var localVisibleCount by remember { mutableIntStateOf(15) }
+    val visibleTimelineItems = remember(displayedTimelineItems, localVisibleCount) {
+        if (displayedTimelineItems.size <= localVisibleCount) {
+            displayedTimelineItems
+        } else {
+            displayedTimelineItems.take(localVisibleCount)
+        }
+    }
+    val hasMoreLocalItems = displayedTimelineItems.size > visibleTimelineItems.size
 
     // Prioritize other people's Reels for the "Suggested reels" horizontal shelf on Home
     val shelfReels = remember(videoPosts, currentUserId) {
@@ -446,9 +471,30 @@ fun HomeFeedScreen(
         }
     }
 
+    // Automatically reveal or fetch more posts when scrolling close to the end
+    LaunchedEffect(feedListState, visibleTimelineItems.size, hasMoreLocalItems, hasMorePosts, isLoadingMorePosts) {
+        snapshotFlow {
+            val layout = feedListState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = layout.totalItemsCount
+            lastVisible to total
+        }
+            .distinctUntilChanged()
+            .filter { (lastVisible, total) -> total > 0 && lastVisible >= total - 3 }
+            .collect {
+                if (hasMoreLocalItems) {
+                    localVisibleCount += 12
+                }
+                if (hasMorePosts && !isLoadingMorePosts) {
+                    onLoadMorePosts()
+                }
+            }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .background(HomeCardLightSurface)
             .testTag("home_feed_screen")
     ) {
         val isWide = maxWidth >= 700.dp
@@ -457,49 +503,83 @@ fun HomeFeedScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = if (isWide) 640.dp else 600.dp)
-                .align(Alignment.Center),
+                .align(Alignment.Center)
+                .background(HomeCardLightSurface),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Instagram-Style Top Navigation Bar ("For you v" left, Search, Heart & Send DM right)
+            // 1. Instagram-Style Top Bar: Kindred Logo + Wordmark on left, Activity & Messages on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .background(HomeCardLightSurface)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .clickable { showFeedFilterMenu = true }
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 2.dp)
                             .testTag("kindred_home_logo")
                     ) {
-                        Text(
-                            text = filterMode.label,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 23.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_kindred_emblem),
+                            contentDescription = "Kindred logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .border(0.5.dp, HomeCardBorderSubtle, CircleShape)
                         )
+                        Text(
+                            text = "Kindred",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFamily = GrandHotelFamily,
+                                fontSize = 30.sp,
+                                lineHeight = 34.sp
+                            ),
+                            color = HomeCardPrimaryInk
+                        )
+                        if (filterMode != FeedFilterMode.FOR_YOU) {
+                            Text(
+                                text = "• ${filterMode.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HomeCardSecondaryInk
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Filled.KeyboardArrowDown,
                             contentDescription = "Switch feed",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp)
+                            tint = HomeCardPrimaryInk,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
                     DropdownMenu(
                         expanded = showFeedFilterMenu,
-                        onDismissRequest = { showFeedFilterMenu = false }
+                        onDismissRequest = { showFeedFilterMenu = false },
+                        containerColor = HomeCardLightSurface
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Following") },
-                            leadingIcon = { Icon(Icons.Filled.Group, contentDescription = null) },
+                            text = { Text("For You", color = HomeCardPrimaryInk) },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = HomeCardPrimaryInk) },
+                            trailingIcon = {
+                                if (filterMode == FeedFilterMode.FOR_YOU) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF0095F6))
+                                }
+                            },
+                            onClick = {
+                                filterMode = FeedFilterMode.FOR_YOU
+                                showFeedFilterMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Following", color = HomeCardPrimaryInk) },
+                            leadingIcon = { Icon(Icons.Filled.Group, contentDescription = null, tint = HomeCardPrimaryInk) },
                             trailingIcon = {
                                 if (filterMode == FeedFilterMode.FOLLOWING) {
                                     Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF0095F6))
@@ -511,8 +591,8 @@ fun HomeFeedScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Follower") },
-                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                            text = { Text("Followers", color = HomeCardPrimaryInk) },
+                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null, tint = HomeCardPrimaryInk) },
                             trailingIcon = {
                                 if (filterMode == FeedFilterMode.FOLLOWER) {
                                     Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF0095F6))
@@ -534,29 +614,32 @@ fun HomeFeedScreen(
                     IconButton(
                         onClick = onOpenActivity,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .testTag("home_notifications_button")
                     ) {
                         if (incomingNotificationCount > 0) {
                             BadgedBox(
                                 badge = {
-                                    Badge(containerColor = CoralRose) {
+                                    Badge(
+                                        containerColor = CoralRose,
+                                        contentColor = Color.White
+                                    ) {
                                         Text(if (incomingNotificationCount > 9) "9+" else "$incomingNotificationCount")
                                     }
                                 }
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Favorite,
+                                    imageVector = Icons.Outlined.FavoriteBorder,
                                     contentDescription = "Activity",
-                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    tint = HomeCardPrimaryInk,
                                     modifier = Modifier.size(25.dp)
                                 )
                             }
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.FavoriteBorder,
+                                imageVector = Icons.Outlined.FavoriteBorder,
                                 contentDescription = "Activity",
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = HomeCardPrimaryInk,
                                 modifier = Modifier.size(25.dp)
                             )
                         }
@@ -565,35 +648,42 @@ fun HomeFeedScreen(
                     IconButton(
                         onClick = onNavigateToInbox,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(44.dp)
                             .testTag("home_dm_button")
                     ) {
                         if (unreadMessageCount > 0) {
                             BadgedBox(
                                 badge = {
-                                    Badge(containerColor = CoralRose) {
+                                    Badge(
+                                        containerColor = CoralRose,
+                                        contentColor = Color.White
+                                    ) {
                                         Text(if (unreadMessageCount > 9) "9+" else "$unreadMessageCount")
                                     }
                                 }
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    imageVector = Icons.AutoMirrored.Outlined.Send,
                                     contentDescription = "Direct Messages",
-                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    tint = HomeCardPrimaryInk,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
                         } else {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
                                 contentDescription = "Direct Messages",
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = HomeCardPrimaryInk,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
                     }
                 }
             }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = HomeCardBorderSubtle.copy(alpha = 0.7f)
+            )
 
             // 2. Full-bleed Instagram Social Timeline Feed with Pull-To-Refresh
             PullToRefreshBox(
@@ -643,7 +733,7 @@ fun HomeFeedScreen(
                     }
 
                     // Timeline Posts & Reels Stream
-                    if (displayedTimelineItems.isEmpty()) {
+                    if (visibleTimelineItems.isEmpty()) {
                         item(key = "empty_feed_posts") {
                             Column(
                                 modifier = Modifier
@@ -660,19 +750,22 @@ fun HomeFeedScreen(
                                 )
                                 Text(
                                     text = when (filterMode) {
+                                        FeedFilterMode.FOR_YOU -> "Welcome to Kindred"
                                         FeedFilterMode.FOLLOWING -> "No Posts from Following Yet"
                                         FeedFilterMode.FOLLOWER -> "No Posts from Followers Yet"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = HomeCardPrimaryInk
                                 )
                                 Text(
                                     text = when (filterMode) {
+                                        FeedFilterMode.FOR_YOU -> "Share a photo, reel, or update to kick off your timeline."
                                         FeedFilterMode.FOLLOWING -> "Posts from accounts you follow will appear here."
                                         FeedFilterMode.FOLLOWER -> "Posts from your followers will appear here."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = HomeCardSecondaryInk,
                                     textAlign = TextAlign.Center
                                 )
                                 Button(
@@ -697,7 +790,7 @@ fun HomeFeedScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(displayedTimelineItems, key = { _, item -> item.key }) { index, item ->
+                        itemsIndexed(visibleTimelineItems, key = { _, item -> item.key }) { index, item ->
                             when (item) {
                                 is HomeTimelineItem.PostItem -> {
                                     val post = item.post
@@ -738,7 +831,9 @@ fun HomeFeedScreen(
                                         onModeratorDeletePost = { reason, details ->
                                             onModeratorDeleteFeedPost(post, reason, details)
                                         },
-                                        isVisibleForAutoPlay = (item.key == autoPlayVideoKey)
+                                        isVisibleForAutoPlay = (item.key == autoPlayVideoKey),
+                                        observeComments = observeFeedComments,
+                                        onToggleCommentLike = onToggleCommentLike
                                     )
                                 }
 
@@ -802,6 +897,48 @@ fun HomeFeedScreen(
                                         onOpenActiveUsers = onOpenActiveUsers,
                                         onOpenUserProfile = onOpenUserProfile,
                                         onToggleFollow = onToggleFollow
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isLoadingMorePosts || hasMoreLocalItems) {
+                            item(key = "feed_pagination_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 18.dp)
+                                        .testTag("feed_loading_more_indicator"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFF0095F6),
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                        } else if (visibleTimelineItems.size >= 3) {
+                            item(key = "feed_caught_up_footer") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 20.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = Color(0xFF0095F6),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "You're all caught up",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = HomeCardSecondaryInk,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
@@ -977,7 +1114,8 @@ private fun SuggestedPeopleStrip(
                 val isFollowingPerson = isFollowingUid(person.userId)
                 Card(
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA)),
+                    border = androidx.compose.foundation.BorderStroke(0.8.dp, HomeCardBorderSubtle),
                     modifier = Modifier
                         .width(156.dp)
                         .clickable { onOpenUserProfile(person) }
@@ -1753,7 +1891,7 @@ private fun HomeReelPostCard(
                             .testTag("home_reel_like_${reel.id}")
                     ) {
                         Icon(
-                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = "Like reel",
                             tint = if (isLiked) CoralRose else Color.White,
                             modifier = Modifier

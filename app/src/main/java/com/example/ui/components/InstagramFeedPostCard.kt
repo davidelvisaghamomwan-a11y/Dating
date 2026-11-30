@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -36,14 +37,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -52,6 +50,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,8 +69,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,8 +81,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -95,15 +96,17 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.model.FeedComment
 import com.example.model.FeedPost
 import com.example.model.KindredConstants
 import com.example.model.PublicProfile
-import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CoralRose
 import com.example.util.CountryFlagHelper
 import com.example.util.MediaImageHelper
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -111,13 +114,13 @@ import java.util.Locale
 
 private val InstagramBlue = Color(0xFF0095F6)
 private val FeedCardSurface = Color(0xFFFFFFFF)
-private val FeedCardPrimaryInk = Color(0xFF1A1A1F)
-private val FeedCardSecondaryInk = Color(0xFF666670)
-private val FeedCardTimestampInk = Color(0xFF767680)
-private val FeedCardPillSurface = Color(0xFFF1F1F4)
-private val FeedCardPillFollowingSurface = Color(0xFFF7F7FA)
-private val FeedCardBorderSubtle = Color(0xFFE4E4EA)
-private val FeedCardMediaPlaceholder = Color(0xFFF3F3F6)
+private val FeedCardPrimaryInk = Color(0xFF111111)
+private val FeedCardSecondaryInk = Color(0xFF737373)
+private val FeedCardTimestampInk = Color(0xFF8E8E93)
+private val FeedCardPillSurface = Color(0xFFEFEFEF)
+private val FeedCardPillFollowingSurface = Color(0xFFFAFAFA)
+private val FeedCardBorderSubtle = Color(0xFFDBDBDB)
+private val FeedCardMediaPlaceholder = Color(0xFFF5F5F5)
 
 @Composable
 fun InstagramFeedPostCard(
@@ -138,6 +141,8 @@ fun InstagramFeedPostCard(
     isModerator: Boolean = false,
     onModeratorDeletePost: ((reason: String, details: String) -> Unit)? = null,
     isVisibleForAutoPlay: Boolean = false,
+    observeComments: ((String) -> Flow<List<FeedComment>>)? = null,
+    onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -316,8 +321,9 @@ fun InstagramFeedPostCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val headerHandle = authorProfile?.username?.trim()?.takeIf { it.isNotBlank() }
                         Text(
-                            text = displayAuthorName,
+                            text = if (headerHandle != null) "@$headerHandle" else displayAuthorName,
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontSize = 14.sp,
                                 lineHeight = 18.sp
@@ -331,28 +337,36 @@ fun InstagramFeedPostCard(
                         if (flag.isNotBlank()) {
                             Text(text = flag, fontSize = 12.sp)
                         }
+                        Text(
+                            text = "• $timeLabel",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                            color = FeedCardTimestampInk,
+                            maxLines = 1
+                        )
                     }
 
                     val subtitleLabel = buildString {
                         if (post.mediaType == "VIDEO") {
                             append(displayAuthorName)
-                            append(" â€¢ Original audio")
+                            append(" • Original audio")
                         } else if (displayCity.isNotBlank()) {
                             append(displayCity)
-                        } else {
-                            append(timeLabel)
+                        } else if (!authorProfile?.username.isNullOrBlank()) {
+                            append(displayAuthorName)
                         }
                     }
-                    Text(
-                        text = subtitleLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 12.sp,
-                            lineHeight = 15.sp
-                        ),
-                        color = FeedCardSecondaryInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (subtitleLabel.isNotBlank()) {
+                        Text(
+                            text = subtitleLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp
+                            ),
+                            color = FeedCardSecondaryInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -739,7 +753,7 @@ fun InstagramFeedPostCard(
             }
         }
 
-        // 3. Post Actions Row: Consistent 12.dp horizontal alignment
+        // 3. Post Actions Row: Minimalist Instagram icons aligned with header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -749,7 +763,7 @@ fun InstagramFeedPostCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -766,7 +780,7 @@ fun InstagramFeedPostCard(
                         .testTag("feed_like_button_${post.id}")
                 ) {
                     Icon(
-                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = "Like",
                         tint = if (isLiked) CoralRose else FeedCardPrimaryInk,
                         modifier = Modifier
@@ -778,7 +792,7 @@ fun InstagramFeedPostCard(
                             text = "${post.likedByUids.size}",
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = FeedCardSecondaryInk
+                            color = FeedCardPrimaryInk
                         )
                     }
                 }
@@ -792,7 +806,7 @@ fun InstagramFeedPostCard(
                         .testTag("feed_comment_button_${post.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ChatBubbleOutline,
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
                         contentDescription = "Comment",
                         tint = FeedCardPrimaryInk,
                         modifier = Modifier.size(23.dp)
@@ -802,13 +816,13 @@ fun InstagramFeedPostCard(
                             text = "${post.commentCount}",
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = FeedCardSecondaryInk
+                            color = FeedCardPrimaryInk
                         )
                     }
                 }
 
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    imageVector = Icons.AutoMirrored.Outlined.Send,
                     contentDescription = "Share",
                     tint = FeedCardPrimaryInk,
                     modifier = Modifier
@@ -826,9 +840,9 @@ fun InstagramFeedPostCard(
             }
 
             Icon(
-                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                 contentDescription = "Save post",
-                tint = if (isSaved) ChampagneGold else FeedCardPrimaryInk,
+                tint = FeedCardPrimaryInk,
                 modifier = Modifier
                     .size(25.dp)
                     .clickable(onClick = onToggleSave)
@@ -836,18 +850,25 @@ fun InstagramFeedPostCard(
             )
         }
 
-        // 4. Caption, Hashtags, Comments Link & Timestamp
+        // 4. Expandable Caption, Hashtags, Expandable Comments & Timestamp
+        var isCaptionExpanded by remember(post.id) { mutableStateOf(false) }
+        var hasCaptionOverflow by remember(post.id, post.caption) { mutableStateOf(false) }
+        var isCommentsExpanded by remember(post.id) { mutableStateOf(false) }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize()
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (post.caption.isNotBlank()) {
-                val captionAnnotated = remember(post.caption, displayAuthorName) {
+                val captionAuthorLabel = authorProfile?.username?.trim()?.takeIf { it.isNotBlank() }
+                    ?: displayAuthorName
+                val captionAnnotated = remember(post.caption, captionAuthorLabel) {
                     buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                            append(displayAuthorName)
+                            append(captionAuthorLabel)
                             append(" ")
                         }
                         val tokens = post.caption.split(" ")
@@ -869,20 +890,154 @@ fun InstagramFeedPostCard(
                         fontSize = 14.sp,
                         lineHeight = 19.sp
                     ),
-                    color = FeedCardPrimaryInk
+                    color = FeedCardPrimaryInk,
+                    maxLines = if (isCaptionExpanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { layout ->
+                        if (!isCaptionExpanded) {
+                            hasCaptionOverflow = layout.hasVisualOverflow
+                        }
+                    },
+                    modifier = Modifier.clickable {
+                        if (hasCaptionOverflow || isCaptionExpanded || post.caption.length > 90) {
+                            isCaptionExpanded = !isCaptionExpanded
+                        }
+                    }
                 )
+                if (hasCaptionOverflow || post.caption.length > 90 || isCaptionExpanded) {
+                    Text(
+                        text = if (isCaptionExpanded) "less" else "more",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = FeedCardSecondaryInk,
+                        modifier = Modifier
+                            .clickable { isCaptionExpanded = !isCaptionExpanded }
+                            .padding(vertical = 1.dp)
+                            .testTag("feed_caption_toggle_${post.id}")
+                    )
+                }
             }
 
             val count = post.commentCount.coerceAtLeast(0L)
             if (count > 0) {
                 Text(
-                    text = "View all $count ${if (count == 1L) "comment" else "comments"}",
+                    text = if (isCommentsExpanded) {
+                        "Hide comments"
+                    } else {
+                        "View all $count ${if (count == 1L) "comment" else "comments"}"
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = FeedCardSecondaryInk,
                     modifier = Modifier
-                        .clickable(onClick = onOpenComments)
+                        .clickable {
+                            if (observeComments != null) {
+                                isCommentsExpanded = !isCommentsExpanded
+                            } else {
+                                onOpenComments()
+                            }
+                        }
                         .padding(vertical = 1.dp)
+                        .testTag("feed_expand_comments_${post.id}")
                 )
+
+                if (isCommentsExpanded && observeComments != null) {
+                    val inlineComments by remember(post.id, observeComments) {
+                        observeComments(post.id)
+                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+                    val threads = remember(inlineComments) { buildCommentThreads(inlineComments) }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 2.dp)
+                            .testTag("feed_inline_comments_${post.id}")
+                    ) {
+                        threads.take(4).forEach { thread ->
+                            val c = thread.rootComment
+                            val cProfile = profilesByUidSafe(authorProfile, c)
+                            val cAuthor = c.authorName.ifBlank { cProfile?.displayName ?: "Member" }
+                            val cPhoto = c.authorPhoto ?: cProfile?.allProfilePhotos()?.firstOrNull()
+                            val cLiked = currentUserId in c.likedByUids
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ProfileAvatarImage(
+                                    photoDataUrl = cPhoto,
+                                    displayName = cAuthor,
+                                    seed = c.userId,
+                                    modifier = Modifier.size(22.dp),
+                                    shape = CircleShape,
+                                    initialsFontSizeSp = 9
+                                )
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = FeedCardPrimaryInk)) {
+                                            append(cAuthor)
+                                            append(" ")
+                                        }
+                                        withStyle(SpanStyle(color = FeedCardPrimaryInk)) {
+                                            append(c.text)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = if (cLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Like comment",
+                                    tint = if (cLiked) CoralRose else FeedCardSecondaryInk,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .clickable { onToggleCommentLike(post.id, c.id, cLiked) }
+                                )
+                            }
+                            thread.replies.firstOrNull()?.let { firstReply ->
+                                val rAuthor = firstReply.authorName.ifBlank { "Member" }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 30.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = FeedCardPrimaryInk)) {
+                                                append(rAuthor)
+                                                append(" ")
+                                            }
+                                            withStyle(SpanStyle(color = FeedCardPrimaryInk)) {
+                                                append(firstReply.text)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Add a comment or reply...",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = FeedCardSecondaryInk,
+                            modifier = Modifier
+                                .clickable(onClick = onOpenComments)
+                                .padding(vertical = 2.dp)
+                        )
+                    }
+                }
             } else {
                 Text(
                     text = "Add a comment...",
@@ -971,3 +1126,8 @@ fun InstagramFeedPostCard(
         )
     }
 }
+
+private fun profilesByUidSafe(
+    authorProfile: PublicProfile?,
+    comment: FeedComment
+): PublicProfile? = if (authorProfile != null && authorProfile.userId == comment.userId) authorProfile else null

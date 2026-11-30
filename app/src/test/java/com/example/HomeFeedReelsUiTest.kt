@@ -5,15 +5,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import com.example.model.FeedComment
 import com.example.model.FeedPost
 import com.example.model.KindredConstants
 import com.example.model.PublicProfile
@@ -21,6 +24,7 @@ import com.example.model.VideoPost
 import com.example.ui.components.InstagramFeedPostCard
 import com.example.ui.screens.HomeFeedScreen
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -283,6 +287,81 @@ class HomeFeedReelsUiTest {
             "Second tap on the same post should unlike it",
             currentUser.userId !in postState.value.likedByUids
         )
+    }
+
+    @Test
+    fun homeFeedAndPostCard_displaysKindredHeaderAndExpandableCaptionAndComments() {
+        val currentUser = PublicProfile(userId = "me_1", displayName = "Me", username = "me.kindred")
+        val author = PublicProfile(userId = "author_3", displayName = "Clara Vance", username = "clara.v")
+        val longCaption = "Golden hour walk through Kyoto streets with good coffee, film photography, and autumn leaves everywhere #kyoto #travel"
+        val post = FeedPost(
+            id = "exp_post_1",
+            userId = author.userId,
+            authorName = author.displayName,
+            caption = longCaption,
+            mediaType = "PHOTO",
+            mediaDataUrl = "https://example.com/kyoto.jpg",
+            commentCount = 2L,
+            createdAt = Timestamp(600L, 0)
+        )
+        val comments = listOf(
+            FeedComment(
+                id = "c_1",
+                postId = post.id,
+                userId = "u_9",
+                authorName = "Noah",
+                text = "Amazing colors!"
+            ),
+            FeedComment(
+                id = "c_2",
+                postId = post.id,
+                userId = "u_10",
+                authorName = "Aria",
+                text = "Love this spot"
+            )
+        )
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    HomeFeedScreen(
+                        myProfile = currentUser,
+                        currentUserId = currentUser.userId,
+                        feedPosts = listOf(post),
+                        profilesByUid = mapOf(
+                            currentUser.userId to currentUser,
+                            author.userId to author
+                        ),
+                        unreadMessageCount = 3,
+                        observeFeedComments = { flowOf(comments) }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("kindred_home_logo").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Kindred").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_dm_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("stories_tray_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("add_story_button").assertIsDisplayed()
+
+        // Expandable caption toggle
+        composeTestRule.onNodeWithTag("feed_caption_toggle_${post.id}").assertIsDisplayed()
+        composeTestRule.onNodeWithText("more").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feed_caption_toggle_${post.id}").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("less").assertIsDisplayed()
+
+        // Expandable inline comments toggle
+        composeTestRule.onNodeWithTag("feed_expand_comments_${post.id}").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("feed_inline_comments_${post.id}").assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Amazing colors!", substring = true)[0].assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("feed_expand_comments_${post.id}").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onAllNodesWithText("Amazing colors!", substring = true).assertCountEquals(0)
     }
 }
 

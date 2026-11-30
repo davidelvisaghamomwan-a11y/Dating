@@ -212,7 +212,9 @@ fun StoriesTrayRow(
                                             brush = if (isMyStoryAllViewed) ViewedStoryGrayBrush else InstagramStoryGradient,
                                             shape = CircleShape
                                         )
-                                        .padding(3.5.dp)
+                                        .padding(2.5.dp)
+                                        .border(2.dp, Color.White, CircleShape)
+                                        .padding(2.dp)
                                 } else {
                                     Modifier.padding(2.dp)
                                 }
@@ -233,7 +235,7 @@ fun StoriesTrayRow(
                     Surface(
                         shape = CircleShape,
                         color = Color(0xFF0095F6),
-                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.background),
+                        border = BorderStroke(2.dp, Color.White),
                         modifier = Modifier
                             .size(24.dp)
                             .align(Alignment.BottomEnd)
@@ -254,7 +256,7 @@ fun StoriesTrayRow(
                 Text(
                     text = "Your Story",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (hasMyStory && !isMyStoryAllViewed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (hasMyStory && !isMyStoryAllViewed) Color(0xFF111111) else Color(0xFF737373),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -279,7 +281,9 @@ fun StoriesTrayRow(
                             brush = if (seen) ViewedStoryGrayBrush else InstagramStoryGradient,
                             shape = CircleShape
                         )
-                        .padding(3.5.dp),
+                        .padding(2.5.dp)
+                        .border(2.dp, Color.White, CircleShape)
+                        .padding(2.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     ProfileAvatarImage(
@@ -295,7 +299,7 @@ fun StoriesTrayRow(
                 Text(
                     text = authorGroup.authorName,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (seen) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    color = if (seen) Color(0xFF737373) else Color(0xFF111111),
                     fontWeight = if (seen) FontWeight.Normal else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

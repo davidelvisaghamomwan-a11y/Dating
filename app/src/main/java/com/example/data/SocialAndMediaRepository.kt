@@ -33,10 +33,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -44,9 +46,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -73,6 +78,12 @@ class SocialAndMediaRepository(
     private val refreshedFeedPostsFlow = MutableSharedFlow<List<FeedPost>>(replay = 1, extraBufferCapacity = 16)
     private val refreshedStoriesFlow = MutableSharedFlow<List<StoryItem>>(replay = 1, extraBufferCapacity = 16)
     private val refreshedVideoFeedFlow = MutableSharedFlow<List<VideoPost>>(replay = 1, extraBufferCapacity = 16)
+
+    private val feedPostsLimitFlow = MutableStateFlow(FEED_PAGE_SIZE)
+    private val _hasMoreFeedPosts = MutableStateFlow(false)
+    val hasMoreFeedPosts: StateFlow<Boolean> = _hasMoreFeedPosts.asStateFlow()
+    private val _isLoadingMoreFeedPosts = MutableStateFlow(false)
+    val isLoadingMoreFeedPosts: StateFlow<Boolean> = _isLoadingMoreFeedPosts.asStateFlow()
 
     private val deletedFeedPostIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val deletedVideoPostIdsFlow = MutableStateFlow<Set<String>>(emptySet())
@@ -1778,18 +1789,24 @@ class SocialAndMediaRepository(
 
     // --- Social Timeline Feed Posts & Comments ---
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeFeedPosts(viewerUid: String): Flow<List<FeedPost>> {
         if (viewerUid.isBlank()) return flowOf(emptyList())
-        val liveFlow = flow {
-            emitAll(
-                db.collection("feedPosts")
-                    .snapshots()
-                    .map { snap ->
-                        snap.documents.mapNotNull { it.toFeedPostSafe() }
-                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                    }
-                    .catch { handleStreamError(it, OperationType.LIST, "feedPosts", viewerUid) }
-            )
+        val liveFlow = feedPostsLimitFlow.flatMapLatest { limit ->
+            flow {
+                emitAll(
+                    db.collection("feedPosts")
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(limit)
+                        .snapshots()
+                        .map { snap ->
+                            _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
+                            snap.documents.mapNotNull { it.toFeedPostSafe() }
+                                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        }
+                        .catch { handleStreamError(it, OperationType.LIST, "feedPosts", viewerUid) }
+                )
+            }
         }
         return combine(
             liveFlow,
@@ -1797,18 +1814,16 @@ class SocialAndMediaRepository(
             deletedFeedPostIdsFlow
         ) { live, refreshed, deletedIds ->
             val base = if (refreshed.isNotEmpty()) {
-                val newestRefreshedSeconds = refreshed.maxOfOrNull { it.createdAt?.seconds ?: 0L } ?: 0L
-                val refreshedMap = refreshed.associateBy { it.id.ifBlank { it.postId } }.toMutableMap()
-                for (item in live) {
+                val merged = linkedMapOf<String, FeedPost>()
+                refreshed.forEach { item ->
                     val resolvedId = item.id.ifBlank { item.postId }
-                    if (resolvedId.isNotBlank() && !refreshedMap.containsKey(resolvedId)) {
-                        val itemSeconds = item.createdAt?.seconds ?: 0L
-                        if (itemSeconds >= newestRefreshedSeconds) {
-                            refreshedMap[resolvedId] = item
-                        }
-                    }
+                    if (resolvedId.isNotBlank()) merged[resolvedId] = item
                 }
-                refreshedMap.values.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                live.forEach { item ->
+                    val resolvedId = item.id.ifBlank { item.postId }
+                    if (resolvedId.isNotBlank()) merged[resolvedId] = item
+                }
+                merged.values.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
             } else {
                 live
             }
@@ -1821,12 +1836,17 @@ class SocialAndMediaRepository(
 
     suspend fun fetchLatestFeedPosts(viewerUid: String): Result<List<FeedPost>> {
         if (viewerUid.isBlank()) return Result.success(emptyList())
+        val limit = feedPostsLimitFlow.value
         return try {
+            val query = db.collection("feedPosts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limit)
             val snap = try {
-                db.collection("feedPosts").get(Source.SERVER).await()
+                query.get(Source.SERVER).await()
             } catch (_: Exception) {
-                db.collection("feedPosts").get(Source.DEFAULT).await()
+                query.get(Source.DEFAULT).await()
             }
+            _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
             val deleted = deletedFeedPostIdsFlow.value
             val list = snap.documents.mapNotNull { it.toFeedPostSafe() }
                 .filter {
@@ -1841,6 +1861,21 @@ class SocialAndMediaRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "feedPosts")
             Result.failure(e)
+        }
+    }
+
+    suspend fun loadMoreFeedPosts(viewerUid: String): Result<Unit> {
+        if (viewerUid.isBlank() || !_hasMoreFeedPosts.value || _isLoadingMoreFeedPosts.value) {
+            return Result.success(Unit)
+        }
+        _isLoadingMoreFeedPosts.value = true
+        return try {
+            feedPostsLimitFlow.update { current ->
+                (current + FEED_PAGE_SIZE).coerceAtMost(MAX_FEED_PAGE_SIZE)
+            }
+            fetchLatestFeedPosts(viewerUid).map { }
+        } finally {
+            _isLoadingMoreFeedPosts.value = false
         }
     }
 
@@ -2713,4 +2748,9 @@ class SocialAndMediaRepository(
 
     fun feedPostChunksRef(postId: String): CollectionReference =
         db.collection("feedPosts").document(postId).collection("mediaChunks")
+
+    companion object {
+        private const val FEED_PAGE_SIZE = 15L
+        private const val MAX_FEED_PAGE_SIZE = 150L
+    }
 }

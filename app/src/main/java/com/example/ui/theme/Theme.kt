@@ -15,14 +15,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 private val KindredDarkColorScheme = darkColorScheme(
-    primary = CoralRose,
+    primary = InstagramBlue,
     onPrimary = Color.White,
-    primaryContainer = CoralContainerDark,
-    onPrimaryContainer = CoralRoseLight,
-    secondary = ChampagneGold,
-    onSecondary = Color(0xFF281606),
-    secondaryContainer = ChampagneContainerDark,
-    onSecondaryContainer = ChampagneGoldLight,
+    primaryContainer = Color(0xFF003B63),
+    onPrimaryContainer = Color(0xFFD6EEFF),
+    secondary = Color(0xFFE0E0E0),
+    onSecondary = Color(0xFF111111),
+    secondaryContainer = PlumSurfaceHighest,
+    onSecondaryContainer = WarmIvoryText,
     tertiary = EmeraldMint,
     onTertiary = Color(0xFF042220),
     tertiaryContainer = EmeraldContainerDark,
@@ -37,19 +37,20 @@ private val KindredDarkColorScheme = darkColorScheme(
     surfaceContainer = PlumSurfaceElevated,
     surfaceContainerHigh = PlumSurfaceHighest,
     outline = PlumOutline,
+    outlineVariant = Color(0xFF262628),
     error = ErrorCrimson,
     onError = Color.White
 )
 
 private val KindredLightColorScheme = lightColorScheme(
-    primary = CoralRose,
+    primary = InstagramBlue,
     onPrimary = Color.White,
-    primaryContainer = CoralContainerLight,
-    onPrimaryContainer = CoralRoseDark,
-    secondary = Color(0xFFB56324),
+    primaryContainer = InstagramBlueContainer,
+    onPrimaryContainer = Color(0xFF004C82),
+    secondary = EspressoInk,
     onSecondary = Color.White,
-    secondaryContainer = ChampagneContainerLight,
-    onSecondaryContainer = Color(0xFF422106),
+    secondaryContainer = SoftBlushElevated,
+    onSecondaryContainer = EspressoInk,
     tertiary = Color(0xFF1A8E83),
     onTertiary = Color.White,
     tertiaryContainer = EmeraldContainerLight,
@@ -60,25 +61,26 @@ private val KindredLightColorScheme = lightColorScheme(
     onSurface = EspressoInk,
     surfaceVariant = SoftBlushSurface,
     onSurfaceVariant = EspressoMuted,
-    surfaceContainerLow = WarmPorcelain,
+    surfaceContainerLow = WarmCardWhite,
     surfaceContainer = SoftBlushSurface,
     surfaceContainerHigh = SoftBlushElevated,
     outline = BlushOutline,
+    outlineVariant = Color(0xFFEAEAEA),
     error = ErrorCrimson,
     onError = Color.White
 )
 
 val KindredShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp)
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun KindredTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -98,3 +100,4 @@ fun KindredTheme(
         content = content
     )
 }
+
