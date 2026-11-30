@@ -6,19 +6,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,21 +43,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.ChatBubble
-import com.example.model.FeedComment
-import com.example.model.FeedPost
-import com.example.ui.components.PostCommentsSheet
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,7 +70,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,9 +82,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -91,16 +97,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.CloudMediaStorageService
+import com.example.model.FeedComment
+import com.example.model.FeedPost
 import com.example.model.PublicProfile
 import com.example.model.VideoPost
 import com.example.ui.components.LoopingVideoPlayer
 import com.example.ui.components.ModeratorDeletePostDialog
+import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.theme.CoralRose
 import com.example.util.CountryFlagHelper
-import com.example.util.PreparedVideoUpload
 import com.example.util.MediaImageHelper
+import com.example.util.PreparedVideoUpload
 import com.example.util.VideoClipHelper
+import com.example.video.ReelsPlaybackEngine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
@@ -115,6 +129,7 @@ fun VideoFeedScreen(
     onPublishVideoPost: (caption: String, prepared: PreparedVideoUpload) -> Unit,
     onPublishVideoPostWithResult: ((caption: String, prepared: PreparedVideoUpload, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onToggleLike: (postId: String, currentlyLiked: Boolean) -> Unit,
+    onToggleSave: (postId: String, currentlySaved: Boolean) -> Unit = { _, _ -> },
     onDeletePost: (postId: String) -> Unit,
     onOpenAuthorProfile: (String) -> Unit,
     onBack: () -> Unit,
@@ -123,7 +138,7 @@ fun VideoFeedScreen(
     onToggleFollow: (String) -> Unit = {},
     myProfile: PublicProfile? = null,
     observeComments: (String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
-    onAddComment: (String, String, com.example.model.FeedComment?) -> Unit = { _, _, _ -> },
+    onAddComment: (String, String, FeedComment?) -> Unit = { _, _, _ -> },
     onDeleteComment: (String, String) -> Unit = { _, _ -> },
     isModerator: Boolean = false,
     onModeratorDeletePost: ((post: VideoPost, reason: String, details: String) -> Unit)? = null,
@@ -139,7 +154,17 @@ fun VideoFeedScreen(
     var isPublishing by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     var isMuted by remember { mutableStateOf(false) }
+    var muteToastVisible by remember { mutableStateOf(false) }
+    var muteToastCounter by remember { mutableStateOf(0) }
     var activeCommentsVideoPost by remember { mutableStateOf<VideoPost?>(null) }
+
+    LaunchedEffect(muteToastCounter) {
+        if (muteToastCounter > 0) {
+            muteToastVisible = true
+            delay(1_100L)
+            muteToastVisible = false
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -168,7 +193,7 @@ fun VideoFeedScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0A0E))
+            .background(Color.Black)
             .testTag("video_feed_screen")
     ) {
         when {
@@ -208,7 +233,7 @@ fun VideoFeedScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Be the first to share a short video clip on Kindred Reels.",
+                        text = "Be the first to share a short 9:16 video clip on Kindred Reels.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.72f),
                         textAlign = TextAlign.Center
@@ -245,6 +270,30 @@ fun VideoFeedScreen(
                         }
                     }
                 }
+
+                // Pre-buffer the next 2 upcoming Reels and 1 previous Reel for instant swipe playback
+                LaunchedEffect(pagerState.currentPage, videoPosts) {
+                    val candidateIndices = listOf(
+                        pagerState.currentPage + 1,
+                        pagerState.currentPage + 2,
+                        pagerState.currentPage - 1
+                    ).filter { it in videoPosts.indices }
+
+                    candidateIndices.forEach { idx ->
+                        val upcoming = videoPosts[idx]
+                        val remoteUrl = upcoming.mediaDataUrl?.trim().orEmpty()
+                        if (CloudMediaStorageService.isRemoteHttpUrl(remoteUrl)) {
+                            launch {
+                                ReelsPlaybackEngine.prefetchRemoteVideo(context, remoteUrl)
+                            }
+                        } else if (upcoming.chunkCount > 0L || remoteUrl.isNotBlank()) {
+                            launch {
+                                runCatching { resolveVideoFile(upcoming) }
+                            }
+                        }
+                    }
+                }
+
                 VerticalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
@@ -265,8 +314,12 @@ fun VideoFeedScreen(
                         currentUserId = currentUserId,
                         isFollowing = isFollowingUid(post.userId),
                         resolveVideoFile = resolveVideoFile,
-                        onToggleMute = { isMuted = !isMuted },
+                        onToggleMute = {
+                            isMuted = !isMuted
+                            muteToastCounter++
+                        },
                         onToggleLike = { onToggleLike(post.id, currentUserId in post.likedByUids) },
+                        onToggleSave = { onToggleSave(post.id, currentUserId in post.savedByUids) },
                         onDelete = { onDeletePost(post.id) },
                         onOpenAuthor = { onOpenAuthorProfile(post.userId) },
                         onToggleFollow = { onToggleFollow(post.userId) },
@@ -275,6 +328,31 @@ fun VideoFeedScreen(
                         onModeratorDelete = onModeratorDeletePost?.let { cb ->
                             { reason, details -> cb(post, reason, details) }
                         }
+                    )
+                }
+            }
+        }
+
+        // Transient Mute / Unmute Feedback Pill
+        AnimatedVisibility(
+            visible = muteToastVisible,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .testTag("reels_mute_status_pill")
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.65f),
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        contentDescription = if (isMuted) "Muted" else "Unmuted",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             }
@@ -309,7 +387,7 @@ fun VideoFeedScreen(
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .background(Color.Black.copy(alpha = 0.35f), CircleShape)
                         .testTag("video_feed_back_button")
                 ) {
@@ -415,7 +493,7 @@ fun VideoFeedScreen(
                         val cap = captionDraft.trim()
                         scope.launch {
                             try {
-                                kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
+                                kotlinx.coroutines.withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
                                     val pubRes = onPublishVideoPostWithResult
                                     if (pubRes != null) {
                                         var done = false
@@ -433,7 +511,7 @@ fun VideoFeedScreen(
                                                 uploadError = errMsg ?: "Publish failed"
                                             }
                                         }
-                                        while (!done) { kotlinx.coroutines.delay(100L) }
+                                        while (!done) { delay(100L) }
                                     } else {
                                         onPublishVideoPost(cap, upload)
                                         isPublishing = false
@@ -486,19 +564,22 @@ fun VideoFeedScreen(
     }
 
     activeCommentsVideoPost?.let { vidPost ->
+        val livePost = videoPosts.firstOrNull { it.id == vidPost.id } ?: vidPost
         PostCommentsSheet(
             post = FeedPost(
-                id = vidPost.id,
-                userId = vidPost.userId,
-                authorName = vidPost.authorName,
-                authorPhoto = vidPost.authorPhoto,
-                authorCountry = vidPost.authorCountry,
-                caption = vidPost.caption,
+                id = livePost.id,
+                userId = livePost.userId,
+                authorName = livePost.authorName,
+                authorPhoto = livePost.authorPhoto,
+                authorCountry = livePost.authorCountry,
+                caption = livePost.caption,
                 mediaType = "VIDEO",
-                mediaDataUrl = vidPost.mediaDataUrl,
-                thumbnailDataUrl = vidPost.thumbnailDataUrl,
-                likedByUids = vidPost.likedByUids,
-                createdAt = vidPost.createdAt
+                mediaDataUrl = livePost.mediaDataUrl,
+                thumbnailDataUrl = livePost.thumbnailDataUrl,
+                likedByUids = livePost.likedByUids,
+                savedByUids = livePost.savedByUids,
+                commentCount = livePost.commentCount,
+                createdAt = livePost.createdAt
             ),
             currentUserId = currentUserId,
             myProfile = myProfile,
@@ -530,6 +611,7 @@ private fun ReelPageItem(
     resolveVideoFile: suspend (VideoPost) -> Result<File>,
     onToggleMute: () -> Unit,
     onToggleLike: () -> Unit,
+    onToggleSave: () -> Unit,
     onDelete: () -> Unit,
     onOpenAuthor: () -> Unit,
     onToggleFollow: () -> Unit,
@@ -538,18 +620,69 @@ private fun ReelPageItem(
     onModeratorDelete: ((reason: String, details: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val remoteStreamUrl = remember(post.id, post.mediaDataUrl) {
+        post.mediaDataUrl?.trim()?.takeIf { CloudMediaStorageService.isRemoteHttpUrl(it) }
+    }
     var resolvedFile by remember(post.id) { mutableStateOf<File?>(null) }
     var isLoading by remember(post.id) { mutableStateOf(false) }
+    var isBuffering by remember(post.id) { mutableStateOf(false) }
+    var streamFallbackRequested by remember(post.id) { mutableStateOf(false) }
     var userPaused by remember(post.id) { mutableStateOf(false) }
+    var holdPaused by remember(post.id) { mutableStateOf(false) }
+    var captionExpanded by remember(post.id) { mutableStateOf(false) }
     var showDeleteConfirm by remember(post.id) { mutableStateOf(false) }
     var showModeratorDeleteDialog by remember(post.id) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(post.id) { mutableStateOf(false) }
     var playbackProgress by remember(post.id) { mutableFloatStateOf(0f) }
 
-    val shouldPlay = isActive && !userPaused && !showDeleteConfirm && !showModeratorDeleteDialog
+    var showHeartPop by remember(post.id) { mutableStateOf(false) }
+    val heartScale = remember { Animatable(0f) }
+    val heartAlpha = remember { Animatable(0f) }
+    val likeScale = remember { Animatable(1f) }
 
-    LaunchedEffect(post.id, shouldPreload) {
-        if (shouldPreload && resolvedFile == null && !isLoading) {
+    val shouldPlay = isActive && !userPaused && !holdPaused && !showDeleteConfirm && !showModeratorDeleteDialog
+    val isLiked = currentUserId in post.likedByUids
+    val isSaved = currentUserId in post.savedByUids
+    val isOwner = post.userId == currentUserId
+
+    fun triggerDoubleTapHeart() {
+        if (!isLiked) onToggleLike()
+        scope.launch {
+            showHeartPop = true
+            heartScale.snapTo(0.45f)
+            heartAlpha.snapTo(1f)
+            heartScale.animateTo(
+                targetValue = 1.25f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            delay(360L)
+            launch {
+                heartScale.animateTo(1.4f, tween(220))
+            }
+            heartAlpha.animateTo(0f, tween(220))
+            showHeartPop = false
+        }
+    }
+
+    LaunchedEffect(isLiked) {
+        if (isLiked) {
+            likeScale.snapTo(0.85f)
+            likeScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+            )
+        }
+    }
+
+    // Stream directly via Media3 ExoPlayer when a remote URL exists; only materialize local files
+    // for inline Base64 / chunked videos or if direct streaming fails.
+    LaunchedEffect(post.id, shouldPreload, remoteStreamUrl, streamFallbackRequested) {
+        val needsFileResolution = remoteStreamUrl == null || streamFallbackRequested
+        if (shouldPreload && needsFileResolution && resolvedFile == null && !isLoading) {
             isLoading = true
             resolvedFile = resolveVideoFile(post).getOrNull()
             isLoading = false
@@ -559,354 +692,514 @@ private fun ReelPageItem(
     LaunchedEffect(isActive) {
         if (!isActive) {
             userPaused = false
+            holdPaused = false
         }
     }
 
-    val isLiked = currentUserId in post.likedByUids
-    val isOwner = post.userId == currentUserId
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
         ?: post.authorName.ifBlank { "Member" }
+    val displayUsername = remember(authorProfile?.username, displayAuthorName) {
+        val explicit = authorProfile?.username?.trim().orEmpty()
+        if (explicit.isNotBlank()) {
+            "@$explicit"
+        } else {
+            "@" + displayAuthorName.lowercase().replace(Regex("[^a-z0-9._]"), "").ifBlank { "member" }
+        }
+    }
     val displayAuthorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull() ?: post.authorPhoto
     val flag = CountryFlagHelper.flagEmojiForCountry(
         authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0A0E))
-            .pointerInput(post.id) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (!isLiked) onToggleLike()
-                    },
-                    onTap = {
-                        userPaused = !userPaused
-                    }
-                )
-            }
+            .background(Color.Black),
+        contentAlignment = Alignment.Center
     ) {
-        val file = resolvedFile
-        if (file != null) {
-            LoopingVideoPlayer(
-                videoFile = file,
-                shouldPlay = shouldPlay,
-                isMuted = isMuted,
-                resetToStartWhenPausedOutOfView = true,
-                isActiveInViewport = isActive,
-                onFirstFrameRendered = { isFirstFrameRendered = true },
-                onProgress = { playbackProgress = it },
-                modifier = Modifier.fillMaxSize()
-            )
+        val isWideViewport = maxWidth > maxHeight && (maxWidth.value / maxHeight.value.coerceAtLeast(1f)) > 0.72f
+        val stageModifier = if (isWideViewport) {
+            Modifier
+                .fillMaxHeight()
+                .aspectRatio(9f / 16f)
+        } else {
+            Modifier.fillMaxSize()
         }
 
-        if (file == null || !isFirstFrameRendered) {
-            val thumb = remember(post.thumbnailDataUrl) {
-                post.thumbnailDataUrl?.let { MediaImageHelper.decodeBase64DataUrl(it) }
-            }
-            val isRemoteThumb = post.thumbnailDataUrl?.startsWith("http://", ignoreCase = true) == true ||
-                post.thumbnailDataUrl?.startsWith("https://", ignoreCase = true) == true
-            if (thumb != null) {
-                Image(
-                    bitmap = thumb,
-                    contentDescription = "Reel thumbnail",
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (isRemoteThumb) {
-                AsyncImage(
-                    model = post.thumbnailDataUrl,
-                    contentDescription = "Reel thumbnail",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            if (isLoading && file == null) {
-                CircularProgressIndicator(color = CoralRose, modifier = Modifier.align(Alignment.Center))
-            }
-        }
-
-        // Play/Pause indicator overlay
-        AnimatedVisibility(
-            visible = userPaused && !isLoading,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center)
+        Box(
+            modifier = stageModifier
+                .background(Color(0xFF0B0A0E))
+                .pointerInput(post.id, isLiked) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            triggerDoubleTapHeart()
+                        },
+                        onLongPress = {
+                            holdPaused = true
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (holdPaused) {
+                                holdPaused = false
+                            }
+                        },
+                        onTap = {
+                            userPaused = !userPaused
+                        }
+                    )
+                }
+                .testTag("reel_page_${post.id}")
         ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.55f),
-                modifier = Modifier.size(68.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Paused",
-                        tint = Color.White,
-                        modifier = Modifier.size(40.dp)
+            val activeStreamUri = if (streamFallbackRequested) null else remoteStreamUrl
+            val activeFile = resolvedFile
+            val hasMediaSource = activeFile != null || activeStreamUri != null
+
+            if (shouldPreload && hasMediaSource) {
+                LoopingVideoPlayer(
+                    videoFile = activeFile,
+                    streamUri = activeStreamUri,
+                    shouldPlay = shouldPlay,
+                    isMuted = isMuted,
+                    fitVideoToBounds = false,
+                    resetToStartWhenPausedOutOfView = true,
+                    isActiveInViewport = isActive,
+                    onFirstFrameRendered = { isFirstFrameRendered = true },
+                    onBufferingChanged = { buffering -> isBuffering = buffering },
+                    onPlaybackError = {
+                        if (activeFile == null && remoteStreamUrl != null && !streamFallbackRequested) {
+                            streamFallbackRequested = true
+                        }
+                    },
+                    onProgress = { playbackProgress = it },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (!hasMediaSource || !isFirstFrameRendered) {
+                val thumb = remember(post.thumbnailDataUrl) {
+                    post.thumbnailDataUrl?.let { MediaImageHelper.decodeBase64DataUrl(it) }
+                }
+                val isRemoteThumb = post.thumbnailDataUrl?.startsWith("http://", ignoreCase = true) == true ||
+                    post.thumbnailDataUrl?.startsWith("https://", ignoreCase = true) == true
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = "Reel thumbnail",
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (isRemoteThumb) {
+                    AsyncImage(
+                        model = post.thumbnailDataUrl,
+                        contentDescription = "Reel thumbnail",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
-        }
 
-        // Bottom Gradient Scrim for text readability
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.40f),
-                            Color.Black.copy(alpha = 0.86f)
+            if ((isLoading || (isBuffering && isActive)) && !userPaused && !holdPaused) {
+                CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.85f),
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .align(Alignment.Center)
+                )
+            }
+
+            // Play/Pause indicator overlay
+            AnimatedVisibility(
+                visible = userPaused && !isLoading,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f),
+                    modifier = Modifier.size(68.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Paused",
+                            tint = Color.White,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                }
+            }
+
+            // Double-Tap Floating Heart Overlay
+            if (showHeartPop) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = "Liked",
+                        tint = Color.White.copy(alpha = heartAlpha.value),
+                        modifier = Modifier
+                            .size(108.dp)
+                            .scale(heartScale.value)
+                            .graphicsLayer { shadowElevation = 24f }
+                    )
+                }
+            }
+
+            // Bottom Gradient Scrim for text readability
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(310.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.42f),
+                                Color.Black.copy(alpha = 0.88f)
+                            )
                         )
                     )
-                )
-        )
+            )
 
-        // Bottom Left: Author profile, follow button, caption, audio pill
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(0.76f)
-                .navigationBarsPadding()
-                .padding(start = 14.dp, bottom = 22.dp, end = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Bottom Left: Author profile, username, follow button, expandable caption, audio pill
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(0.76f)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, bottom = 22.dp, end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.clickable(onClick = onOpenAuthor)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ProfileAvatarImage(
-                        photoDataUrl = displayAuthorPhoto,
-                        displayName = displayAuthorName,
-                        seed = post.userId,
-                        modifier = Modifier.size(40.dp),
-                        shape = CircleShape,
-                        initialsFontSizeSp = 15
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable(onClick = onOpenAuthor)
+                            .testTag("reel_author_row_${post.id}")
+                    ) {
+                        ProfileAvatarImage(
+                            photoDataUrl = displayAuthorPhoto,
+                            displayName = displayAuthorName,
+                            seed = post.userId,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                            shape = CircleShape,
+                            initialsFontSizeSp = 14
+                        )
+                        Column {
+                            Text(
+                                text = buildString {
+                                    append(displayUsername)
+                                    if (flag.isNotBlank()) append(" $flag")
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (displayAuthorName.isNotBlank()) {
+                                Text(
+                                    text = displayAuthorName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isOwner) {
+                        val label = if (isFollowing) "Following" else "Follow"
+                        OutlinedButton(
+                            onClick = onToggleFollow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFollowing) Color.White.copy(alpha = 0.75f) else CoralRose
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isFollowing) Color.Black.copy(alpha = 0.35f) else CoralRose,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .height(30.dp)
+                                .testTag("reel_follow_btn_${post.id}")
+                        ) {
+                            Text(
+                                text = label,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                if (post.caption.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .clickable { captionExpanded = !captionExpanded }
+                            .testTag("reel_caption_${post.id}")
+                    ) {
+                        Text(
+                            text = post.caption,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp
+                            ),
+                            color = Color.White.copy(alpha = 0.95f),
+                            maxLines = if (captionExpanded) 8 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (post.caption.length > 72 || post.caption.contains('\n')) {
+                            Text(
+                                text = if (captionExpanded) "Show less" else "more",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = buildString {
-                            append(displayAuthorName)
-                            if (flag.isNotBlank()) append(" $flag")
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        text = "$displayUsername • Original audio",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                        color = Color.White.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
 
-                if (!isOwner) {
-                    val label = if (isFollowing) "Following" else "Follow"
-                    OutlinedButton(
-                        onClick = onToggleFollow,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+            // Bottom Right Action Column: Like, Comment, Share, Save, Mute/Unmute, Pause/Play, Delete
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 14.dp, bottom = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Like
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onToggleLike,
                         modifier = Modifier
-                            .height(30.dp)
-                            .testTag("reel_follow_btn_${post.id}")
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("reel_like_btn_${post.id}")
                     ) {
-                        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = "Like reel",
+                            tint = if (isLiked) CoralRose else Color.White,
+                            modifier = Modifier
+                                .size(27.dp)
+                                .scale(likeScale.value)
+                        )
                     }
-                }
-            }
-
-            if (post.caption.isNotBlank()) {
-                Text(
-                    text = post.caption,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.94f),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.38f))
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.MusicNote,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.92f),
-                    modifier = Modifier.size(12.dp)
-                )
-                Text(
-                    text = "$displayAuthorName • Original audio",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                    color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Bottom Right Action Column: Like, Share, Mute/Unmute, Pause/Play, Delete
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 14.dp, bottom = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                IconButton(
-                    onClick = onToggleLike,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = "Like reel",
-                        tint = if (isLiked) CoralRose else Color.White,
-                        modifier = Modifier.size(28.dp)
+                    Text(
+                        text = "${post.likedByUids.size}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                Text(
-                    text = "${post.likedByUids.size}",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Comment
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onOpenComments,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("reel_comment_btn_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ChatBubble,
+                            contentDescription = "Comments",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Text(
+                        text = "${post.commentCount}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Share
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = {
+                            val sendIntent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "Watch $displayAuthorName's Reel on Kindred: ${post.caption}"
+                                )
+                                type = "text/plain"
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Reel"))
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("reel_share_btn_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Share reel",
+                            tint = Color.White,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Text(
+                        text = "Share",
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Save / Bookmark
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onToggleSave,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("reel_save_btn_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isSaved) "Unsave reel" else "Save reel",
+                            tint = if (isSaved) Color(0xFFFFD54F) else Color.White,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isSaved) "Saved" else "Save",
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Mute / Unmute
                 IconButton(
-                    onClick = onOpenComments,
+                    onClick = onToggleMute,
                     modifier = Modifier
                         .size(48.dp)
-                        .background(Color.Black.copy(alpha = 0.35f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                        .testTag("reel_mute_btn_${post.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ChatBubble,
-                        contentDescription = "Comments",
+                        imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        contentDescription = if (isMuted) "Unmute" else "Mute",
                         tint = Color.White,
                         modifier = Modifier.size(24.dp)
                     )
                 }
-                Text(
-                    text = "Comments",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
 
-            IconButton(
-                onClick = {
-                    val sendIntent = Intent().apply {
-                        action = Intent.ACTION_SEND
-                        putExtra(Intent.EXTRA_TEXT, "Watch ${post.authorName}'s Reel on Kindred: ${post.caption}")
-                        type = "text/plain"
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, "Share Reel"))
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Share reel",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onToggleMute,
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-            ) {
-                Icon(
-                    imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                    contentDescription = if (isMuted) "Unmute" else "Mute",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            IconButton(
-                onClick = { userPaused = !userPaused },
-                modifier = Modifier
-                    .size(48.dp)
-                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-            ) {
-                Icon(
-                    imageVector = if (userPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                    contentDescription = if (userPaused) "Play" else "Pause",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            if (isOwner) {
+                // Play / Pause
                 IconButton(
-                    onClick = { showDeleteConfirm = true },
+                    onClick = { userPaused = !userPaused },
                     modifier = Modifier
                         .size(48.dp)
-                        .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-                        .testTag("delete_video_reel_button_${post.id}")
+                        .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                        .testTag("reel_play_pause_btn_${post.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete reel",
+                        imageVector = if (userPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = if (userPaused) "Play" else "Pause",
                         tint = Color.White,
                         modifier = Modifier.size(24.dp)
                     )
                 }
-            } else if (isModerator && onModeratorDelete != null) {
-                IconButton(
-                    onClick = { showModeratorDeleteDialog = true },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-                        .testTag("moderator_delete_video_reel_button_${post.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = "Remove reel (Moderator)",
-                        tint = Color(0xFFFF6B6B),
-                        modifier = Modifier.size(24.dp)
-                    )
+
+                if (isOwner) {
+                    IconButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("delete_video_reel_button_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Delete reel",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                } else if (isModerator && onModeratorDelete != null) {
+                    IconButton(
+                        onClick = { showModeratorDeleteDialog = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("moderator_delete_video_reel_button_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = "Remove reel (Moderator)",
+                            tint = Color(0xFFFF6B6B),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
-        }
 
-        // Thin playback progress bar at the very bottom inside safe area
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .fillMaxWidth()
-                .padding(bottom = 6.dp, start = 14.dp, end = 14.dp)
-                .height(2.5.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color.White.copy(alpha = 0.28f))
-        ) {
+            // Thin playback progress bar at the very bottom inside safe area
             Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(playbackProgress.coerceIn(0f, 1f))
-                    .background(Color.White)
-            )
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp, start = 14.dp, end = 14.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.28f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(playbackProgress.coerceIn(0f, 1f))
+                        .background(Color.White)
+                )
+            }
         }
 
         if (showDeleteConfirm) {

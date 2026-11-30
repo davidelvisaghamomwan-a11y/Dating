@@ -481,6 +481,7 @@ data class VideoPost(
     val mediaByteSize: Long = 0L,
     val chunkCount: Long = 0L,
     val likedByUids: List<String> = emptyList(),
+    val savedByUids: List<String> = emptyList(),
     val commentCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -249,6 +251,7 @@ fun HomeFeedScreen(
     onDeleteFeedPost: (postId: String) -> Unit = {},
     resolveFeedPostVideoFile: suspend (FeedPost) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     onToggleVideoPostLike: (postId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
+    onToggleVideoPostSave: (postId: String, currentlySaved: Boolean) -> Unit = { _, _ -> },
     onDeleteVideoPost: (postId: String) -> Unit = {},
     resolveVideoPostFile: suspend (VideoPost) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     observeVideoComments: (postId: String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
@@ -864,6 +867,9 @@ fun HomeFeedScreen(
                                         onToggleLike = {
                                             onToggleVideoPostLike(reel.id, currentUserId in reel.likedByUids)
                                         },
+                                        onToggleSave = {
+                                            onToggleVideoPostSave(reel.id, currentUserId in reel.savedByUids)
+                                        },
                                         onOpenComments = { activeCommentsReel = reel },
                                         onDeleteReel = { onDeleteVideoPost(reel.id) },
                                         onOpenAuthor = { onOpenUserProfileById(reel.userId) },
@@ -1387,6 +1393,7 @@ private fun HomeReelPostCard(
     onToggleFollow: () -> Unit,
     resolveVideoFile: suspend (VideoPost) -> Result<File>,
     onToggleLike: () -> Unit,
+    onToggleSave: () -> Unit = {},
     onOpenComments: () -> Unit,
     onDeleteReel: () -> Unit,
     onOpenAuthor: () -> Unit,
@@ -1399,6 +1406,7 @@ private fun HomeReelPostCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isLiked = currentUserId in reel.likedByUids
+    val isSaved = currentUserId in reel.savedByUids
     val isOwner = reel.userId == currentUserId
 
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
@@ -1475,9 +1483,13 @@ private fun HomeReelPostCard(
             }
         }
     }
+    val remoteStreamUrl = remember(reel.id, reel.mediaDataUrl) {
+        reel.mediaDataUrl?.trim()?.takeIf { com.example.data.CloudMediaStorageService.isRemoteHttpUrl(it) }
+    }
     var userPaused by remember(reel.id) { mutableStateOf(false) }
     var isMuted by remember(reel.id) { mutableStateOf(false) }
     var resolvedVideoFile by remember(reel.id) { mutableStateOf<File?>(null) }
+    var streamFallbackRequested by remember(reel.id) { mutableStateOf(false) }
     var loadingVideo by remember(reel.id) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(reel.id) { mutableStateOf(false) }
     var playbackProgress by remember(reel.id) { mutableFloatStateOf(0f) }
@@ -1490,8 +1502,9 @@ private fun HomeReelPostCard(
 
     val playVideo = isVisibleForAutoPlay && !userPaused
 
-    LaunchedEffect(reel.id) {
-        if (resolvedVideoFile == null && !loadingVideo) {
+    LaunchedEffect(reel.id, remoteStreamUrl, streamFallbackRequested) {
+        val needsFileResolution = remoteStreamUrl == null || streamFallbackRequested
+        if (needsFileResolution && resolvedVideoFile == null && !loadingVideo) {
             loadingVideo = true
             resolvedVideoFile = resolveVideoFile(reel).getOrNull()
             loadingVideo = false
@@ -1556,24 +1569,32 @@ private fun HomeReelPostCard(
             contentAlignment = Alignment.Center
         ) {
             // Background Video Layer
+            val activeStreamUri = if (streamFallbackRequested) null else remoteStreamUrl
             val file = resolvedVideoFile
-            if (file != null) {
+            val hasMediaSource = file != null || activeStreamUri != null
+            if (hasMediaSource) {
                 com.example.ui.components.LoopingVideoPlayer(
                     videoFile = file,
+                    streamUri = activeStreamUri,
                     shouldPlay = playVideo,
                     isMuted = isMuted,
                     isActiveInViewport = isVisibleForAutoPlay,
                     onFirstFrameRendered = { isFirstFrameRendered = true },
+                    onPlaybackError = {
+                        if (file == null && remoteStreamUrl != null && !streamFallbackRequested) {
+                            streamFallbackRequested = true
+                        }
+                    },
                     onProgress = { playbackProgress = it },
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            if (file == null || !isFirstFrameRendered || (!playVideo && !loadingVideo)) {
+            if (!hasMediaSource || !isFirstFrameRendered || (!playVideo && !loadingVideo)) {
                 val thumb = remember(reel.thumbnailDataUrl) {
                     reel.thumbnailDataUrl?.let { MediaImageHelper.decodeBase64DataUrl(it) }
                 }
-                if ((file == null || !isFirstFrameRendered) && thumb != null) {
+                if ((!hasMediaSource || !isFirstFrameRendered) && thumb != null) {
                     Image(
                         bitmap = thumb,
                         contentDescription = "Reel preview",
@@ -1582,9 +1603,9 @@ private fun HomeReelPostCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (loadingVideo && file == null) {
+                if (loadingVideo && !hasMediaSource) {
                     CircularProgressIndicator(color = CoralRose)
-                } else if (userPaused || file == null) {
+                } else if (userPaused || !hasMediaSource) {
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.45f),
@@ -1954,6 +1975,22 @@ private fun HomeReelPostCard(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Share reel",
                         tint = Color.White,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+
+                // Save button
+                IconButton(
+                    onClick = onToggleSave,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(Color.Black.copy(alpha = 0.40f), CircleShape)
+                        .testTag("home_reel_save_${reel.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = if (isSaved) "Unsave reel" else "Save reel",
+                        tint = if (isSaved) Color(0xFFFFD54F) else Color.White,
                         modifier = Modifier.size(23.dp)
                     )
                 }

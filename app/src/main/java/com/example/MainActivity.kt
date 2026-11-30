@@ -1019,6 +1019,9 @@ private fun MainKindredApp(
                                         onToggleVideoPostLike = { postId, currentlyLiked ->
                                             viewModel.toggleVideoPostLike(postId, currentlyLiked)
                                         },
+                                        onToggleVideoPostSave = { postId, currentlySaved ->
+                                            viewModel.toggleVideoPostSave(postId, currentlySaved)
+                                        },
                                         onDeleteVideoPost = { postId ->
                                             viewModel.deleteVideoPost(postId)
                                         },
@@ -1335,6 +1338,9 @@ private fun MainKindredApp(
                                     val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
                                     }
+                                    val savedReels = remember(videoFeedState, viewModel.currentUserId) {
+                                        videoFeedState.filter { viewModel.currentUserId in it.savedByUids }
+                                    }
                                     val myActiveStories = remember(activeStoriesState, viewModel.currentUserId) {
                                         activeStoriesState.filter { it.userId == viewModel.currentUserId }
                                     }
@@ -1345,6 +1351,7 @@ private fun MainKindredApp(
                                         myProfile = data.myProfile,
                                         myPosts = myFeedPosts,
                                         savedPosts = savedFeedPosts,
+                                        savedReels = savedReels,
                                         profilesByUid = profilesByUid,
                                         myVideos = myShowcaseVideos,
                                         highlights = myHighlights,
@@ -1383,6 +1390,13 @@ private fun MainKindredApp(
                                             }
                                         },
                                         onOpenVideoFeed = {
+                                            initialReelIdForVideoFeed = null
+                                            navController.navigate(ROUTE_VIDEO_FEED) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenReelInVideoFeed = { reelId ->
+                                            initialReelIdForVideoFeed = reelId
                                             navController.navigate(ROUTE_VIDEO_FEED) {
                                                 launchSingleTop = true
                                             }
@@ -1777,6 +1791,9 @@ private fun MainKindredApp(
                                         },
                                         onToggleLike = { postId, currentlyLiked ->
                                             viewModel.toggleVideoPostLike(postId, currentlyLiked)
+                                        },
+                                        onToggleSave = { postId, currentlySaved ->
+                                            viewModel.toggleVideoPostSave(postId, currentlySaved)
                                         },
                                         onDeletePost = { postId ->
                                             viewModel.deleteVideoPost(postId)

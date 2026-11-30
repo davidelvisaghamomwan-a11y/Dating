@@ -106,6 +106,7 @@ import com.example.model.ProfileVideoItem
 import com.example.model.PublicProfile
 import com.example.model.StoryHighlight
 import com.example.model.StoryItem
+import com.example.model.VideoPost
 import com.example.ui.components.CreateHighlightDialog
 import com.example.ui.components.HighlightViewerDialog
 import com.example.ui.components.InstagramFeedPostCard
@@ -137,6 +138,11 @@ private sealed interface ProfileGridEntry {
         override val sortTimestamp: Long = video.createdAt?.toDate()?.time ?: 0L
         override val key: String = "video_${video.id}"
     }
+
+    data class SavedReelEntry(val reel: VideoPost) : ProfileGridEntry {
+        override val sortTimestamp: Long = reel.createdAt?.toDate()?.time ?: 0L
+        override val key: String = "saved_reel_${reel.id}"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,6 +154,7 @@ fun ProfileScreen(
     myProfile: PublicProfile?,
     myPosts: List<FeedPost> = emptyList(),
     savedPosts: List<FeedPost> = emptyList(),
+    savedReels: List<VideoPost> = emptyList(),
     profilesByUid: Map<String, PublicProfile> = emptyMap(),
     myVideos: List<ProfileVideoItem> = emptyList(),
     highlights: List<StoryHighlight> = emptyList(),
@@ -166,6 +173,7 @@ fun ProfileScreen(
     onOpenActivity: () -> Unit = {},
     onOpenAdminDashboard: () -> Unit = {},
     onOpenVideoFeed: () -> Unit = {},
+    onOpenReelInVideoFeed: (String) -> Unit = { onOpenVideoFeed() },
     onOpenCreatePost: () -> Unit = {},
     onOpenCreateStory: () -> Unit = {},
     onOpenUserProfile: (String) -> Unit = {},
@@ -260,9 +268,10 @@ fun ProfileScreen(
             myVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) })
             .sortedByDescending { it.sortTimestamp }
     }
-    val savedEntries = remember(savedPosts) {
-        savedPosts.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-            .map { ProfileGridEntry.PostEntry(it) }
+    val savedEntries = remember(savedPosts, savedReels) {
+        (savedPosts.map { ProfileGridEntry.PostEntry(it) } +
+            savedReels.map { ProfileGridEntry.SavedReelEntry(it) })
+            .sortedByDescending { it.sortTimestamp }
     }
 
     val activeEntries = when (selectedTab) {
@@ -811,6 +820,7 @@ fun ProfileScreen(
                                         when (entry) {
                                             is ProfileGridEntry.PostEntry -> selectedFeedPost = entry.post
                                             is ProfileGridEntry.ShowcaseVideoEntry -> selectedShowcaseVideo = entry.video
+                                            is ProfileGridEntry.SavedReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
@@ -1178,6 +1188,13 @@ private fun ProfileGridTile(
             isCarousel = false
             thumbSource = entry.video.thumbnailDataUrl
             captionFallback = entry.video.caption
+        }
+
+        is ProfileGridEntry.SavedReelEntry -> {
+            isVideo = true
+            isCarousel = false
+            thumbSource = entry.reel.thumbnailDataUrl
+            captionFallback = entry.reel.caption
         }
     }
 

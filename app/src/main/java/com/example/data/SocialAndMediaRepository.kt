@@ -325,6 +325,9 @@ class SocialAndMediaRepository(
             val chunkCount = (d["chunkCount"] as? Number)?.toLong() ?: 0L
             val rawLiked = d["likedByUids"] as? List<*>
             val likedByUids = rawLiked?.mapNotNull { it as? String } ?: emptyList()
+            val rawSaved = d["savedByUids"] as? List<*>
+            val savedByUids = rawSaved?.mapNotNull { it as? String } ?: emptyList()
+            val commentCount = (d["commentCount"] as? Number)?.toLong() ?: 0L
             val createdAt = d["createdAt"] as? Timestamp
             VideoPost(
                 id = resolvedId,
@@ -342,6 +345,8 @@ class SocialAndMediaRepository(
                 mediaByteSize = mediaByteSize,
                 chunkCount = chunkCount,
                 likedByUids = likedByUids,
+                savedByUids = savedByUids,
+                commentCount = commentCount,
                 createdAt = createdAt
             )
         }.onFailure { err ->
@@ -1704,6 +1709,8 @@ class SocialAndMediaRepository(
                     "mediaByteSize" to prepared.sizeBytes.coerceAtLeast(0L),
                     "chunkCount" to resolvedVideo.chunks.size.toLong(),
                     "likedByUids" to emptyList<String>(),
+                    "savedByUids" to emptyList<String>(),
+                    "commentCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 if (!resolvedVideo.inlineMediaUrl.isNullOrBlank()) {
@@ -1749,6 +1756,23 @@ class SocialAndMediaRepository(
             docPath = ref.path
             val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             ref.update("likedByUids", op).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleVideoPostSave(postId: String, currentlySaved: Boolean): Result<Unit> {
+        var docPath = "videoPosts/$postId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("videoPosts").document(postId)
+            docPath = ref.path
+            val op = if (currentlySaved) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
+            ref.update("savedByUids", op).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

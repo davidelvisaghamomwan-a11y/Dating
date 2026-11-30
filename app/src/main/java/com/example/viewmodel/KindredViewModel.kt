@@ -2660,6 +2660,15 @@ class KindredViewModel(
         viewModelScope.launch { socialRepo.toggleVideoPostLike(postId, currentlyLiked) }
     }
 
+    fun toggleVideoPostSave(postId: String, currentlySaved: Boolean) {
+        viewModelScope.launch {
+            socialRepo.toggleVideoPostSave(postId, currentlySaved)
+                .onSuccess {
+                    _actionStatusMessage.value = if (!currentlySaved) "Saved reel" else "Removed from saved"
+                }
+        }
+    }
+
     fun deleteVideoPost(postId: String) {
         val cleanPostId = postId.trim()
         if (cleanPostId.isBlank()) return
