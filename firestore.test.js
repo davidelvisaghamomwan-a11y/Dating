@@ -1448,3 +1448,64 @@ test("Public profile enforces max 3 username changes per month and blocks cleari
     })
   );
 });
+
+test("A realistic full profile save succeeds and a forbidden value is still rejected", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+
+  // Seed the profile the way an older build left it: an avatarSeed longer than the current
+  // 40-character limit. The edit-profile save below never writes avatarSeed, so a stale value in
+  // it must not reject the whole save.
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("publicProfiles").doc(ALICE_UID).set({
+      ...makePublicProfile(ALICE_UID, created),
+      avatarSeed: "a".repeat(64),
+    });
+  });
+
+  const savedAt = pastDate(1000);
+  const fullSave = aliceDb.batch();
+  fullSave.set(aliceDb.collection("usernames").doc("alice_wonder"), {
+    userId: ALICE_UID,
+    username: "alice_wonder",
+    updatedAt: savedAt,
+  });
+  fullSave.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+    displayName: "Alice Wonder",
+    username: "alice_wonder",
+    usernameChangesInMonth: 0,
+    pronouns: "she/her",
+    bio: "Coffee walks, architecture, weekend trail runs, and pottery.",
+    profileLink: "https://example.com/alice",
+    gender: "Non-binary",
+    age: 28,
+    dateOfBirth: "1998-05-04",
+    cityLabel: "San Francisco",
+    country: "United States",
+    interests: ["Coffee", "Hiking", "Pottery"],
+    photoDataUrl:
+      "https://firebasestorage.googleapis.com/v0/b/demo/o/users%2Falice_123%2Fprofile_pictures%2Fphoto_0.jpg?alt=media",
+    photoStoragePath: "users/alice_123/profile_pictures/photo_0.jpg",
+    profilePhotos: [
+      "https://firebasestorage.googleapis.com/v0/b/demo/o/users%2Falice_123%2Fprofile_pictures%2Fphoto_0.jpg?alt=media",
+    ],
+    photoStoragePaths: ["users/alice_123/profile_pictures/photo_0.jpg"],
+    profileCompleted: true,
+    updatedAt: savedAt,
+  });
+  await assertSucceeds(fullSave.commit());
+
+  // Values the rules legitimately forbid are still rejected.
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      gender: "Female",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      bio: "x".repeat(501),
+      updatedAt: pastDate(800),
+    })
+  );
+});

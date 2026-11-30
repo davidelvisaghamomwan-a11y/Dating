@@ -1201,6 +1201,8 @@ class KindredRepository(
                         updatePublic["photoStoragePath"] = FieldValue.delete()
                     }
 
+                    profileFieldError(updatePublic)?.let { throw IllegalArgumentException(it) }
+
                     val geohash = latestPublic.geohash.ifBlank {
                         GeoHashUtils.encode(
                             latestPublic.coarseLatitude,
@@ -1274,7 +1276,11 @@ class KindredRepository(
         } catch (e: IllegalStateException) {
             Result.failure(e)
         } catch (e: Exception) {
-            val msg = CloudMediaStorageService.formatUploadError(e)
+            val msg = CloudMediaStorageService.formatUploadError(
+                e,
+                operation = "profile update",
+                documentPath = docPath
+            )
             Log.e(CloudMediaStorageService.TAG, "updateProfileContent failed for $docPath: $msg", e)
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(IllegalStateException(msg, e))
@@ -2679,6 +2685,76 @@ class KindredRepository(
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Mirrors the Firestore rules for a profile update so a rejected save names the field that is
+     * wrong instead of surfacing a bare permission error.
+     */
+    private fun profileFieldError(payload: Map<String, Any>): String? {
+        payload["displayName"]?.let { v ->
+            if (v !is String || v.length !in 1..40) {
+                return "Display name must be between 1 and 40 characters."
+            }
+        }
+        payload["age"]?.let { v ->
+            val age = v as? Long
+            if (age == null || age !in 18L..99L) return "Age must be between 18 and 99."
+        }
+        payload["gender"]?.let { v ->
+            if (v !is String || v !in KindredConstants.GENDER_OPTIONS) {
+                return "Gender must be one of ${KindredConstants.GENDER_OPTIONS.joinToString(", ")}."
+            }
+        }
+        payload["bio"]?.let { v ->
+            if (v !is String || v.length > 500) return "Bio must be 500 characters or fewer."
+        }
+        payload["cityLabel"]?.let { v ->
+            if (v !is String || v.length > 80) return "City must be 80 characters or fewer."
+        }
+        payload["country"]?.let { v ->
+            if (v !is String || v.length > 80) return "Country must be 80 characters or fewer."
+        }
+        payload["dateOfBirth"]?.let { v ->
+            if (v !is String || v.length > 16) return "Date of birth must be 16 characters or fewer."
+        }
+        payload["pronouns"]?.let { v ->
+            if (v !is String || v.length > 30) return "Pronouns must be 30 characters or fewer."
+        }
+        payload["profileLink"]?.let { v ->
+            if (v !is String || v.length > 200) return "Profile link must be 200 characters or fewer."
+        }
+        payload["pageInfo"]?.let { v ->
+            if (v !is String || v.length > 100) return "Page info must be 100 characters or fewer."
+        }
+        payload["category"]?.let { v ->
+            if (v !is String || v.length > 60) return "Category must be 60 characters or fewer."
+        }
+        (payload["interests"] as? List<*>)?.let { list ->
+            if (list.size > 12) return "Choose up to 12 interests."
+            val first = list.firstOrNull()
+            if (first != null && (first !is String || first.length > 40)) {
+                return "Each interest must be 40 characters or fewer."
+            }
+        }
+        (payload["profilePhotos"] as? List<*>)?.let { list ->
+            if (list.size > KindredConstants.MAX_PROFILE_PHOTOS) {
+                return "You can have at most ${KindredConstants.MAX_PROFILE_PHOTOS} profile photos."
+            }
+            val first = list.firstOrNull()
+            if (first != null && (first !is String || first.length > 500_000)) {
+                return "The first profile photo is too large. Choose a smaller image."
+            }
+        }
+        (payload["photoDataUrl"] as? String)?.let { url ->
+            if (url.length > 500_000) return "The profile photo is too large. Choose a smaller image."
+        }
+        (payload["photoStoragePaths"] as? List<*>)?.let { list ->
+            if (list.size > 12) return "Too many stored photo paths were sent."
+            val first = list.firstOrNull()
+            if (first != null && first !is String) return "A stored photo path is invalid."
+        }
+        return null
     }
 
     private fun buildGeoCellPayload(

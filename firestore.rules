@@ -185,38 +185,38 @@ service cloud.firestore {
              (!('category' in data) || (data.category is string && data.category.size() <= 60));
     }
 
+    // Validates only the fields a profile update actually writes. A stale value sitting in a field
+    // the save does not touch (an old avatarSeed, an over-long legacy interest) must not reject an
+    // otherwise valid save; every field that IS written is still checked against the same limits.
     function isValidPublicProfileUpdateContent(inc, changed) {
-      return (!changed.hasAny(['displayName', 'age', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'dateOfBirth', 'profileCompleted', 'hideOnlineStatus']) ||
-              ((!('displayName' in inc) || (inc.displayName is string && inc.displayName.size() >= 1 && inc.displayName.size() <= 40)) &&
-               (!('age' in inc) || (inc.age is int && inc.age >= 18 && inc.age <= 99)) &&
-               (!('gender' in inc) || (inc.gender in ['Woman', 'Man', 'Non-binary'])) &&
-               (!('bio' in inc) || (inc.bio is string && inc.bio.size() <= 500)) &&
-               (!('cityLabel' in inc) || (inc.cityLabel is string && inc.cityLabel.size() <= 80)) &&
-               (!('country' in inc) || (inc.country is string && inc.country.size() <= 80)) &&
-               (!('coarseLatitude' in inc) || (inc.coarseLatitude is number && inc.coarseLatitude >= -90.0 && inc.coarseLatitude <= 90.0)) &&
-               (!('coarseLongitude' in inc) || (inc.coarseLongitude is number && inc.coarseLongitude >= -180.0 && inc.coarseLongitude <= 180.0)) &&
-               (!('interests' in inc) || (inc.interests is list && inc.interests.size() <= 12 && (inc.interests.size() == 0 || (inc.interests[0] is string && inc.interests[0].size() <= 40)))) &&
-               (!('avatarSeed' in inc) || (inc.avatarSeed is string && inc.avatarSeed.size() <= 40)) &&
-               (!('discoverable' in inc) || inc.discoverable is bool) &&
-               (!('dateOfBirth' in inc) || (inc.dateOfBirth is string && inc.dateOfBirth.size() <= 16)) &&
-               (!('profileCompleted' in inc) || inc.profileCompleted is bool) &&
-               (!('hideOnlineStatus' in inc) || inc.hideOnlineStatus is bool))) &&
-             (!changed.hasAny(['photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths']) ||
-              ((!('photoDataUrl' in inc) || (inc.photoDataUrl is string && inc.photoDataUrl.size() <= 500000)) &&
-               (!('photoStoragePath' in inc) || isValidStoragePath(inc.photoStoragePath)) &&
-               (!('profilePhotos' in inc) || (inc.profilePhotos is list && inc.profilePhotos.size() <= 12 && (inc.profilePhotos.size() == 0 || (inc.profilePhotos[0] is string && inc.profilePhotos[0].size() <= 500000)))) &&
-               (!('photoStoragePaths' in inc) || isValidStoragePathList(inc.photoStoragePaths, 12)))) &&
-             (!changed.hasAny(['photosVisibility', 'videosVisibility', 'infoVisibility', 'geohash', 'geohash3', 'geohash4', 'pronouns', 'profileLink', 'pageInfo', 'category']) ||
-              ((!('photosVisibility' in inc) || isValidVisibility(inc.photosVisibility)) &&
-               (!('videosVisibility' in inc) || isValidVisibility(inc.videosVisibility)) &&
-               (!('infoVisibility' in inc) || isValidVisibility(inc.infoVisibility)) &&
-               (!('geohash' in inc) || isValidGeoHashString(inc.geohash)) &&
-               (!('geohash3' in inc) || (inc.geohash3 is string && inc.geohash3.matches('^[0-9b-hjkmnp-z]{3}$'))) &&
-               (!('geohash4' in inc) || (inc.geohash4 is string && inc.geohash4.matches('^[0-9b-hjkmnp-z]{4}$'))) &&
-               (!('pronouns' in inc) || (inc.pronouns is string && inc.pronouns.size() <= 30)) &&
-               (!('profileLink' in inc) || (inc.profileLink is string && inc.profileLink.size() <= 200)) &&
-               (!('pageInfo' in inc) || (inc.pageInfo is string && inc.pageInfo.size() <= 100)) &&
-               (!('category' in inc) || (inc.category is string && inc.category.size() <= 60))));
+      return (!changed.hasAny(['displayName']) || (!('displayName' in inc) || (inc.displayName is string && inc.displayName.size() >= 1 && inc.displayName.size() <= 40))) &&
+             (!changed.hasAny(['age']) || (!('age' in inc) || (inc.age is int && inc.age >= 18 && inc.age <= 99))) &&
+             (!changed.hasAny(['gender']) || (!('gender' in inc) || inc.gender in ['Woman', 'Man', 'Non-binary'])) &&
+             (!changed.hasAny(['bio']) || (!('bio' in inc) || (inc.bio is string && inc.bio.size() <= 500))) &&
+             (!changed.hasAny(['cityLabel']) || (!('cityLabel' in inc) || (inc.cityLabel is string && inc.cityLabel.size() <= 80))) &&
+             (!changed.hasAny(['country']) || (!('country' in inc) || (inc.country is string && inc.country.size() <= 80))) &&
+             (!changed.hasAny(['coarseLatitude']) || (!('coarseLatitude' in inc) || (inc.coarseLatitude is number && inc.coarseLatitude >= -90.0 && inc.coarseLatitude <= 90.0))) &&
+             (!changed.hasAny(['coarseLongitude']) || (!('coarseLongitude' in inc) || (inc.coarseLongitude is number && inc.coarseLongitude >= -180.0 && inc.coarseLongitude <= 180.0))) &&
+             (!changed.hasAny(['interests']) || (!('interests' in inc) || (inc.interests is list && inc.interests.size() <= 12 && (inc.interests.size() == 0 || (inc.interests[0] is string && inc.interests[0].size() <= 40))))) &&
+             (!changed.hasAny(['avatarSeed']) || (!('avatarSeed' in inc) || (inc.avatarSeed is string && inc.avatarSeed.size() <= 40))) &&
+             (!changed.hasAny(['discoverable']) || (!('discoverable' in inc) || inc.discoverable is bool)) &&
+             (!changed.hasAny(['dateOfBirth']) || (!('dateOfBirth' in inc) || (inc.dateOfBirth is string && inc.dateOfBirth.size() <= 16))) &&
+             (!changed.hasAny(['profileCompleted']) || (!('profileCompleted' in inc) || inc.profileCompleted is bool)) &&
+             (!changed.hasAny(['hideOnlineStatus']) || (!('hideOnlineStatus' in inc) || inc.hideOnlineStatus is bool)) &&
+             (!changed.hasAny(['photoDataUrl']) || (!('photoDataUrl' in inc) || (inc.photoDataUrl is string && inc.photoDataUrl.size() <= 500000))) &&
+             (!changed.hasAny(['photoStoragePath']) || (!('photoStoragePath' in inc) || isValidStoragePath(inc.photoStoragePath))) &&
+             (!changed.hasAny(['profilePhotos']) || (!('profilePhotos' in inc) || (inc.profilePhotos is list && inc.profilePhotos.size() <= 12 && (inc.profilePhotos.size() == 0 || (inc.profilePhotos[0] is string && inc.profilePhotos[0].size() <= 500000))))) &&
+             (!changed.hasAny(['photoStoragePaths']) || (!('photoStoragePaths' in inc) || isValidStoragePathList(inc.photoStoragePaths, 12))) &&
+             (!changed.hasAny(['photosVisibility']) || (!('photosVisibility' in inc) || isValidVisibility(inc.photosVisibility))) &&
+             (!changed.hasAny(['videosVisibility']) || (!('videosVisibility' in inc) || isValidVisibility(inc.videosVisibility))) &&
+             (!changed.hasAny(['infoVisibility']) || (!('infoVisibility' in inc) || isValidVisibility(inc.infoVisibility))) &&
+             (!changed.hasAny(['geohash']) || (!('geohash' in inc) || isValidGeoHashString(inc.geohash))) &&
+             (!changed.hasAny(['geohash3']) || (!('geohash3' in inc) || (inc.geohash3 is string && inc.geohash3.matches('^[0-9b-hjkmnp-z]{3}$')))) &&
+             (!changed.hasAny(['geohash4']) || (!('geohash4' in inc) || (inc.geohash4 is string && inc.geohash4.matches('^[0-9b-hjkmnp-z]{4}$')))) &&
+             (!changed.hasAny(['pronouns']) || (!('pronouns' in inc) || (inc.pronouns is string && inc.pronouns.size() <= 30))) &&
+             (!changed.hasAny(['profileLink']) || (!('profileLink' in inc) || (inc.profileLink is string && inc.profileLink.size() <= 200))) &&
+             (!changed.hasAny(['pageInfo']) || (!('pageInfo' in inc) || (inc.pageInfo is string && inc.pageInfo.size() <= 100))) &&
+             (!changed.hasAny(['category']) || (!('category' in inc) || (inc.category is string && inc.category.size() <= 60)));
     }
 
     function isValidGeoCellProfile(data, cellId) {
