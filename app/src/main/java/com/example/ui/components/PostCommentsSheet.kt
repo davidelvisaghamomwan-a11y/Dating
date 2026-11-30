@@ -403,8 +403,6 @@ fun PostCommentsSheet(
                                 onDelete = onDeleteComment,
                                 onReplyClick = { targetComment, authorName ->
                                     replyingToComment = targetComment.copy(authorName = authorName)
-                                    val mention = "@$authorName "
-                                    commentText = if (commentText.isBlank()) mention else "$mention$commentText"
                                     runCatching { inputFocusRequester.requestFocus() }
                                 }
                             )
@@ -456,8 +454,6 @@ fun PostCommentsSheet(
                                                 onDelete = onDeleteComment,
                                                 onReplyClick = { targetComment, authorName ->
                                                     replyingToComment = targetComment.copy(authorName = authorName)
-                                                    val mention = "@$authorName "
-                                                    commentText = if (commentText.isBlank()) mention else "$mention$commentText"
                                                     runCatching { inputFocusRequester.requestFocus() }
                                                 }
                                             )
@@ -517,7 +513,7 @@ fun PostCommentsSheet(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Replying to ${target.authorName.ifBlank { "Member" }}",
+                                        text = "Replying to @${target.authorName.ifBlank { "Member" }}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = CoralRose,
@@ -537,12 +533,6 @@ fun PostCommentsSheet(
                             }
                             IconButton(
                                 onClick = {
-                                    replyingToComment?.let { t ->
-                                        val mention = "@${t.authorName.ifBlank { "Member" }} "
-                                        if (commentText.startsWith(mention)) {
-                                            commentText = commentText.removePrefix(mention).trimStart()
-                                        }
-                                    }
                                     replyingToComment = null
                                 },
                                 modifier = Modifier
