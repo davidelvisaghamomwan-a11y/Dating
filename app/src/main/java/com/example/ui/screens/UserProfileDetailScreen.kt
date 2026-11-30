@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -40,7 +38,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
@@ -402,7 +399,7 @@ fun UserProfileDetailScreen(
                         }
                     }
 
-                    // Display Name, Category, Bio, Link
+                    // Display Name, Category, Bio
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = profile.displayName,
@@ -430,33 +427,6 @@ fun UserProfileDetailScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-
-                        // Website / Link
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .clickable {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val clip = ClipData.newPlainText("Kindred Link", "https://kindred.app/u/$cleanHandle")
-                                    clipboard?.setPrimaryClip(clip)
-                                    onStatusMessage("Link copied to clipboard")
-                                }
-                                .padding(vertical = 2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Link,
-                                contentDescription = null,
-                                tint = KindredActionBlue,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "kindred.app/$cleanHandle",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = KindredActionBlue
                             )
                         }
 
@@ -918,19 +888,7 @@ fun UserProfileDetailScreen(
                     }
                 )
 
-                // 6. Copy profile URL
-                InstagramActionRow(
-                    text = "Copy profile URL",
-                    onClick = {
-                        showOverflowSheet = false
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        val clip = ClipData.newPlainText("Kindred Profile", "https://kindred.app/u/$cleanHandle")
-                        clipboard?.setPrimaryClip(clip)
-                        onStatusMessage("Profile link copied to clipboard")
-                    }
-                )
-
-                // 7. Show QR code
+                // 6. Show QR code
                 InstagramActionRow(
                     text = "Show QR code",
                     onClick = {
@@ -939,7 +897,7 @@ fun UserProfileDetailScreen(
                     }
                 )
 
-                // 8. Share this profile
+                // 7. Share this profile
                 InstagramActionRow(
                     text = "Share this profile",
                     onClick = {
@@ -948,7 +906,7 @@ fun UserProfileDetailScreen(
                             action = Intent.ACTION_SEND
                             putExtra(
                                 Intent.EXTRA_TEXT,
-                                "Check out ${profile.displayName}'s profile on Kindred: https://kindred.app/u/$cleanHandle"
+                                "Check out ${profile.displayName}'s profile on Kindred (@$cleanHandle)"
                             )
                             type = "text/plain"
                         }
@@ -1098,7 +1056,7 @@ fun UserProfileDetailScreen(
                             showQrCodeDialog = false
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_TEXT, "Scan my Kindred profile: https://kindred.app/u/$cleanHandle")
+                                putExtra(Intent.EXTRA_TEXT, "Check out my Kindred profile (@$cleanHandle)")
                                 type = "text/plain"
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Share QR Nametag"))
