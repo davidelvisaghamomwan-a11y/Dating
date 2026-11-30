@@ -408,13 +408,15 @@ fun UserProfileDetailScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
 
-                        // Category / Subtitle from profile metadata
-                        val profileSubtitle = remember(profile.interests, profile.cityLabel, profile.country) {
-                            profile.interests.take(2).joinToString(" • ").ifBlank { profile.formattedLocation() }
+                        // Location subtitle from profile metadata
+                        val profileLocation = if (profile.cityLabel.isBlank() && profile.country.isBlank()) {
+                            ""
+                        } else {
+                            profile.formattedLocation()
                         }
-                        if (canSeeInfo && profileSubtitle.isNotBlank()) {
+                        if (canSeeInfo && profileLocation.isNotBlank()) {
                             Text(
-                                text = profileSubtitle,
+                                text = profileLocation,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
