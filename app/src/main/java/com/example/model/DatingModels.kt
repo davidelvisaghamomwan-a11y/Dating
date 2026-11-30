@@ -723,13 +723,6 @@ object KindredConstants {
         "Other guideline violation"
     )
 
-    val INTEREST_OPTIONS = listOf(
-        "Coffee", "Hiking", "Architecture", "Live Music",
-        "Cooking", "Photography", "Travel", "Art Museums",
-        "Running", "Vinyl Records", "Cinema", "Bookstores",
-        "Cycling", "Cooking Class", "Design", "Botany"
-    )
-
     val GENDER_OPTIONS = listOf("Woman", "Man", "Non-binary")
     val INTERESTED_IN_OPTIONS = listOf("Everyone", "Women", "Men", "Non-binary")
 
