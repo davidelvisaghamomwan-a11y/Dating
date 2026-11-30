@@ -130,3 +130,21 @@ jobs:
             --latest \
             --title "Kindred APK #${{ github.run_number }}" \
             --notes "Consistently signed release APK (kindred-release.apk) and debug APK for Kindred Build #${{ github.run_number }}."
+
+      - name: Run unit tests
+        run: >
+          gradle :app:testDebugUnitTest
+          --no-daemon --no-configuration-cache
+          -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          -Dorg.gradle.workers.max=2
+          --console=plain --stacktrace
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kindred-unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
