@@ -2431,6 +2431,54 @@ class SocialAndMediaRepository(
         }
     }
 
+    fun observeDismissedActivityIds(userId: String): Flow<Set<String>> {
+        if (userId.isBlank()) return flowOf(emptySet())
+        val path = "users/$userId/dismissedActivity"
+        return flow {
+            emitAll(
+                db.collection("users")
+                    .document(userId)
+                    .collection("dismissedActivity")
+                    .snapshots()
+                    .map { snap -> snap.documents.map { it.id }.toSet() }
+                    .catch { handleStreamError(it, OperationType.LIST, path, userId) }
+            )
+        }
+    }
+
+    suspend fun dismissActivity(userId: String, activityId: String): Result<Unit> {
+        val cleanUid = userId.trim()
+        val cleanActivityId = activityId.trim()
+        if (cleanUid.isBlank() || cleanActivityId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "users/$cleanUid/dismissedActivity/$cleanActivityId"
+        return try {
+            val uid = requireUserId()
+            if (uid != cleanUid) {
+                return Result.failure(SecurityException("Cannot dismiss another user's activity."))
+            }
+            val ref = db.collection("users")
+                .document(cleanUid)
+                .collection("dismissedActivity")
+                .document(cleanActivityId)
+            docPath = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to cleanUid,
+                    "activityId" to cleanActivityId,
+                    "dismissedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun markModerationNoticeRead(userId: String, noticeId: String): Result<Unit> {
         val cleanUid = userId.trim()
         val cleanNoticeId = noticeId.trim()

@@ -443,6 +443,23 @@ service cloud.firestore {
 
         allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(noticeId);
       }
+
+      // 2e. Owner-only dismissed Activity notifications (/users/{userId}/dismissedActivity/{activityId})
+      // The activity id doubles as the document id, so a tap is an idempotent set().
+      match /dismissedActivity/{activityId} {
+        allow get, list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 activityId is string && activityId.matches('^[^/]{1,200}$') &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().activityId == activityId &&
+                                 incoming().keys().hasAll(['userId', 'activityId', 'dismissedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'activityId', 'dismissedAt']) &&
+                                 isValidTimestamp(incoming().dismissedAt);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && activityId is string && activityId.matches('^[^/]{1,200}$');
+      }
     }
 
     function isValidOwnerPublicProfileUpdate(userId) {

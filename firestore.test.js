@@ -1251,6 +1251,53 @@ test("Moderator can delete violating user posts and send moderation notices to t
   );
 });
 
+test("Dismissed activity ids are owner-only and validated", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const dismissedRef = (db, uid, activityId) =>
+    db.collection("users").doc(uid).collection("dismissedActivity").doc(activityId);
+
+  const validDismissal = (uid, activityId) => ({
+    userId: uid,
+    activityId,
+    dismissedAt: pastDate(1000),
+  });
+
+  // Alice dismisses her own like notification; repeating it is idempotent
+  await assertSucceeds(
+    dismissedRef(aliceDb, ALICE_UID, "postlike_post_1_uid_b").set(
+      validDismissal(ALICE_UID, "postlike_post_1_uid_b")
+    )
+  );
+  await assertSucceeds(
+    dismissedRef(aliceDb, ALICE_UID, "postlike_post_1_uid_b").set(
+      validDismissal(ALICE_UID, "postlike_post_1_uid_b")
+    )
+  );
+
+  // Alice can list her own dismissals, Bob cannot read or write them
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("dismissedActivity").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("dismissedActivity").get());
+  await assertFails(
+    dismissedRef(bobDb, ALICE_UID, "follow_1").set(validDismissal(ALICE_UID, "follow_1"))
+  );
+
+  // Alice cannot forge another user's id or add unexpected fields
+  await assertFails(
+    dismissedRef(aliceDb, ALICE_UID, "follow_1").set(validDismissal(BOB_UID, "follow_1"))
+  );
+  await assertFails(
+    dismissedRef(aliceDb, ALICE_UID, "follow_2").set({
+      ...validDismissal(ALICE_UID, "follow_2"),
+      read: true,
+    })
+  );
+
+  // Alice can clear a dismissal, Bob cannot clear hers
+  await assertSucceeds(dismissedRef(aliceDb, ALICE_UID, "postlike_post_1_uid_b").delete());
+  await assertFails(dismissedRef(bobDb, ALICE_UID, "postlike_post_1_uid_b").delete());
+});
+
 test("Unique username registry prevents duplicate claims and enforces valid format", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
