@@ -373,6 +373,18 @@ sealed interface SocialActivityItem {
     ) : SocialActivityItem
 }
 
+/**
+ * Drops activity rows the user has already dismissed, so a tapped notification stays gone
+ * after the list is rebuilt from Firestore. Moderation notices are never dropped: they are
+ * safety information the user may need to re-read.
+ */
+fun List<SocialActivityItem>.filterOutDismissedActivity(dismissedIds: Set<String>): List<SocialActivityItem> {
+    if (dismissedIds.isEmpty()) return this
+    return filterNot { item ->
+        item !is SocialActivityItem.ModerationRemoval && item.id in dismissedIds
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class ProfileViewRecord(

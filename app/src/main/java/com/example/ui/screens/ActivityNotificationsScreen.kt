@@ -97,6 +97,7 @@ fun ActivityNotificationsScreen(
     onOpenReels: (String) -> Unit,
     onOpenExplore: () -> Unit,
     onMarkModerationNoticeRead: (String) -> Unit = {},
+    onDismissActivity: (String) -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -279,6 +280,11 @@ fun ActivityNotificationsScreen(
                                 if (!notice.read) {
                                     onMarkModerationNoticeRead(notice.id)
                                 }
+                            },
+                            onDismissActivity = {
+                                if (item !is SocialActivityItem.ModerationRemoval) {
+                                    onDismissActivity(item.id)
+                                }
                             }
                         )
                     }
@@ -361,7 +367,8 @@ private fun ActivityNotificationRow(
     onOpenProfile: () -> Unit,
     onOpenReel: (String) -> Unit,
     onOpenPostOwner: (FeedPost) -> Unit,
-    onOpenModerationNotice: (ModerationNoticeRecord) -> Unit
+    onOpenModerationNotice: (ModerationNoticeRecord) -> Unit,
+    onDismissActivity: () -> Unit
 ) {
     val avatarPhoto = actorProfile?.allProfilePhotos()?.firstOrNull() ?: item.actorPhoto
     val timeAgo = remember(item.timestampMs) {
@@ -394,7 +401,11 @@ private fun ActivityNotificationRow(
                 if (isUnreadModNotice) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
                 else Color.Transparent
             )
-            .clickable(onClick = onRowClick)
+            .clickable {
+                // Tapping reads the notification: it is dismissed and the tap still opens its target.
+                onDismissActivity()
+                onRowClick()
+            }
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag("activity_item_${item.id}"),
         verticalAlignment = Alignment.CenterVertically

@@ -1190,6 +1190,9 @@ private fun MainKindredApp(
                                         onMarkModerationNoticeRead = { noticeId ->
                                             viewModel.markModerationNoticeRead(noticeId)
                                         },
+                                        onDismissActivity = { activityId ->
+                                            viewModel.dismissActivity(activityId)
+                                        },
                                         onBack = {
                                             if (!navController.popBackStack()) {
                                                 navigateToTab(ROUTE_HOME)

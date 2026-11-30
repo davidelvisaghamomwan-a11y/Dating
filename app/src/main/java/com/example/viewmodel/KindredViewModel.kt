@@ -38,6 +38,7 @@ import com.example.model.TypingStatus
 import com.example.model.UiState
 import com.example.model.UserPresence
 import com.example.model.VideoPost
+import com.example.model.filterOutDismissedActivity
 import com.example.service.GeoHashMatchingService
 import com.example.service.GeoHashSpatialSnapshot
 import com.example.util.GeoHashUtils
@@ -944,6 +945,17 @@ class KindredViewModel(
             initialValue = emptyList()
         )
 
+    private val locallyDismissedActivityIds = MutableStateFlow<Set<String>>(emptySet())
+
+    private val dismissedActivityIdsFlow: Flow<Set<String>> = combine(
+        socialRepo.observeDismissedActivityIds(currentUserId),
+        locallyDismissedActivityIds
+    ) { serverIds, localIds -> serverIds + localIds }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptySet())
+        }
+
     val socialActivityState: StateFlow<List<SocialActivityItem>> = combine(
         allFollowsState,
         feedPostsState,
@@ -952,7 +964,8 @@ class KindredViewModel(
         myReelCommentsActivityFlow,
         allProfilesFlow,
         blockingStateFlow,
-        moderationNoticesState
+        moderationNoticesState,
+        dismissedActivityIdsFlow
     ) { values ->
         runCatching {
             @Suppress("UNCHECKED_CAST")
@@ -970,6 +983,8 @@ class KindredViewModel(
             val blocking = values[6] as BlockingSnapshot
             @Suppress("UNCHECKED_CAST")
             val modNotices = values[7] as List<ModerationNoticeRecord>
+            @Suppress("UNCHECKED_CAST")
+            val dismissedActivityIds = values[8] as Set<String>
 
             val blocked = blocking.allBlockedIds
             val profileMap = profiles.associateBy { it.userId }
@@ -1071,7 +1086,7 @@ class KindredViewModel(
                 )
             }
 
-            items.sortedByDescending { it.timestampMs }
+            items.filterOutDismissedActivity(dismissedActivityIds).sortedByDescending { it.timestampMs }
         }.getOrDefault(emptyList())
     }
         .catch { error ->
@@ -2962,6 +2977,14 @@ class KindredViewModel(
         if (noticeId.isBlank()) return
         viewModelScope.launch {
             socialRepo.markModerationNoticeRead(currentUserId, noticeId)
+        }
+    }
+
+    fun dismissActivity(activityId: String) {
+        if (activityId.isBlank()) return
+        locallyDismissedActivityIds.update { it + activityId }
+        viewModelScope.launch {
+            socialRepo.dismissActivity(currentUserId, activityId)
         }
     }
 
