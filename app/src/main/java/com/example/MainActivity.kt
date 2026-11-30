@@ -1335,6 +1335,9 @@ private fun MainKindredApp(
                                     val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
                                     }
+                                    val myActiveStories = remember(activeStoriesState, viewModel.currentUserId) {
+                                        activeStoriesState.filter { it.userId == viewModel.currentUserId }
+                                    }
                                     ProfileScreen(
                                         currentUserId = viewModel.currentUserId,
                                         userEmail = viewModel.userEmail,
@@ -1346,6 +1349,7 @@ private fun MainKindredApp(
                                         myVideos = myShowcaseVideos,
                                         highlights = myHighlights,
                                         archivedStories = myStoryArchive,
+                                        myActiveStories = myActiveStories,
                                         followersCount = followerIdsState.size,
                                         followingCount = followingIdsState.size,
                                         profileViewCount = profileViewsState.size,
@@ -1415,6 +1419,18 @@ private fun MainKindredApp(
                                         },
                                         resolveProfileVideoFile = { videoItem ->
                                             viewModel.resolveProfileVideoFile(context, viewModel.currentUserId, videoItem)
+                                        },
+                                        resolveStoryVideoFile = { story ->
+                                            viewModel.resolveStoryVideoFile(context, story)
+                                        },
+                                        onMarkStoryViewed = { storyId ->
+                                            viewModel.markStoryViewed(storyId)
+                                        },
+                                        onDeleteStory = { storyId ->
+                                            viewModel.deleteStory(storyId)
+                                        },
+                                        onReplyToStory = { authorUid, replyText ->
+                                            viewModel.replyToStory(authorUid, replyText)
                                         },
                                         onDeleteVideo = { videoId ->
                                             viewModel.deleteProfileVideo(viewModel.currentUserId, videoId)
@@ -1714,6 +1730,12 @@ private fun MainKindredApp(
                                             viewModel.unblockUser(targetUid)
                                         },
                                         highlights = targetHighlights,
+                                        resolveStoryVideoFile = { story ->
+                                            viewModel.resolveStoryVideoFile(context, story)
+                                        },
+                                        onDeleteHighlight = { highlightId ->
+                                            viewModel.deleteStoryHighlight(highlightId)
+                                        },
                                         userPosts = targetUserPosts,
                                         userReels = targetUserReels,
                                         onStatusMessage = { msg -> viewModel.postStatusMessage(msg) }

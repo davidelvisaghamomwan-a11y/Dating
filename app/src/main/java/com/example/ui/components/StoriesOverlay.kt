@@ -105,6 +105,12 @@ import java.io.File
 import kotlin.math.sin
 import kotlin.random.Random
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+
 private val InstagramStoryGradient = Brush.sweepGradient(
     listOf(
         Color(0xFFFBAA47),
@@ -118,10 +124,64 @@ private val InstagramStoryGradient = Brush.sweepGradient(
 
 private val ViewedStoryGrayBrush = Brush.linearGradient(
     listOf(
-        Color(0xFF8E8E93),
-        Color(0xFF8E8E93)
+        Color(0xFFC7C7CC),
+        Color(0xFFC7C7CC)
     )
 )
+
+fun orderStoriesGroupedByAuthor(
+    stories: List<StoryItem>,
+    currentUserId: String,
+    nowMs: Long = System.currentTimeMillis()
+): List<StoryItem> {
+    if (stories.isEmpty()) return emptyList()
+    val nonExpired = stories.filter { !it.isExpiredAt(nowMs) }
+    if (nonExpired.isEmpty()) return emptyList()
+
+    fun storyChronoKey(story: StoryItem): Long =
+        story.createdAt?.toDate()?.time
+            ?: story.expiresAtMs.takeIf { it > StoryItem.STORY_TTL_MS }?.minus(StoryItem.STORY_TTL_MS)
+            ?: 0L
+
+    val grouped = nonExpired.groupBy { it.userId }
+    val ordered = mutableListOf<StoryItem>()
+
+    grouped[currentUserId]?.let { mine ->
+        ordered.addAll(mine.sortedBy(::storyChronoKey))
+    }
+
+    val otherEntries = grouped.entries
+        .filter { it.key != currentUserId }
+        .sortedWith(
+            compareBy<Map.Entry<String, List<StoryItem>>> { (_, items) ->
+                items.all { currentUserId in it.viewerUids }
+            }.thenByDescending { (_, items) ->
+                items.maxOfOrNull(::storyChronoKey) ?: 0L
+            }
+        )
+
+    otherEntries.forEach { (_, items) ->
+        ordered.addAll(items.sortedBy(::storyChronoKey))
+    }
+    return ordered
+}
+
+internal fun formatStoryAgeLabel(
+    story: StoryItem,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    val createdMs = story.createdAt?.toDate()?.time?.takeIf { it > 0L }
+        ?: story.expiresAtMs.takeIf { it > StoryItem.STORY_TTL_MS }?.minus(StoryItem.STORY_TTL_MS)
+        ?: return ""
+    val elapsedMs = (nowMs - createdMs).coerceAtLeast(0L)
+    val mins = elapsedMs / 60_000L
+    val hours = elapsedMs / 3_600_000L
+    return when {
+        mins < 1L -> "Just now"
+        hours < 1L -> "${mins}m"
+        else -> "${hours.coerceAtMost(23L)}h"
+    }
+}
 
 private data class StoryAuthorTrayItem(
     val authorId: String,
@@ -150,8 +210,11 @@ fun StoriesTrayRow(
     var showCreateStoryStudio by remember { mutableStateOf(false) }
 
     val myStories = remember(stories, currentUserId) { stories.filter { it.userId == currentUserId } }
-    val myFirstStoryIndex = remember(stories, currentUserId) { stories.indexOfFirst { it.userId == currentUserId } }
-    val hasMyStory = myFirstStoryIndex >= 0
+    val myTargetStoryIndex = remember(stories, currentUserId) {
+        val unviewedMine = stories.indexOfFirst { it.userId == currentUserId && currentUserId !in it.viewerUids }
+        if (unviewedMine >= 0) unviewedMine else stories.indexOfFirst { it.userId == currentUserId }
+    }
+    val hasMyStory = myTargetStoryIndex >= 0
     val isMyStoryAllViewed = hasMyStory && myStories.all { currentUserId in it.viewerUids }
 
     val otherStoryAuthors = remember(stories, currentUserId) {
@@ -174,7 +237,7 @@ fun StoriesTrayRow(
                 allViewed = allViewed,
                 representativeStoryId = repStory.id
             )
-        }
+        }.sortedBy { it.allViewed }
     }
 
     LazyRow(
@@ -193,7 +256,7 @@ fun StoriesTrayRow(
                     .width(74.dp)
                     .clickable {
                         if (hasMyStory) {
-                            onOpenStory(myFirstStoryIndex)
+                            onOpenStory(myTargetStoryIndex)
                         } else {
                             showCreateStoryStudio = true
                         }
@@ -357,16 +420,27 @@ fun StoryViewerDialog(
     if (stories.isEmpty()) {
         return
     }
-    var activeIndex by remember(stories.size, initialIndex) {
+    var activeIndex by remember(initialIndex) {
         mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex))
     }
     val safeActiveIndex = activeIndex.coerceIn(0, stories.lastIndex)
     val story = stories[safeActiveIndex]
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
 
+    // Determine contiguous author story block for clean Instagram-style segmented progress bars
+    var authorBlockStart = safeActiveIndex
+    while (authorBlockStart > 0 && stories[authorBlockStart - 1].userId == story.userId) {
+        authorBlockStart--
+    }
+    var authorBlockEnd = safeActiveIndex
+    while (authorBlockEnd < stories.lastIndex && stories[authorBlockEnd + 1].userId == story.userId) {
+        authorBlockEnd++
+    }
+
     var resolvedVideo by remember(story.id) { mutableStateOf<File?>(null) }
     var isLoadingVideo by remember(story.id) { mutableStateOf(false) }
     var activeVideoView by remember { mutableStateOf<VideoView?>(null) }
+    var videoProgress by remember(story.id, safeActiveIndex) { mutableFloatStateOf(0f) }
 
     var isHeldPaused by remember { mutableStateOf(false) }
     var isReplyFocused by remember(story.id) { mutableStateOf(false) }
@@ -375,6 +449,8 @@ fun StoryViewerDialog(
     var showViewerListSheet by remember { mutableStateOf(false) }
     var replyDraft by remember(story.id) { mutableStateOf("") }
     var isSendingReply by remember(story.id) { mutableStateOf(false) }
+    var selectedReactionEmoji by remember(story.id) { mutableStateOf<String?>(null) }
+    var feedbackPillMessage by remember(story.id) { mutableStateOf<String?>(null) }
     val isStoryPaused = isHeldPaused ||
         isReplyFocused ||
         replyDraft.isNotBlank() ||
@@ -382,11 +458,25 @@ fun StoryViewerDialog(
         showModeratorDeleteDialog ||
         showViewerListSheet
 
+    val latestSafeIndex by rememberUpdatedState(safeActiveIndex)
+    val latestLastIndex by rememberUpdatedState(stories.lastIndex)
+    val latestIsPaused by rememberUpdatedState(isStoryPaused)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+
     val scope = rememberCoroutineScope()
     var floatingReactions by remember { mutableStateOf<List<FloatingStoryReaction>>(emptyList()) }
     val quickReactionEmojis = remember { listOf("❤️", "🔥", "😂", "😮", "😢", "👏") }
 
+    LaunchedEffect(feedbackPillMessage) {
+        if (feedbackPillMessage != null) {
+            delay(1600L)
+            feedbackPillMessage = null
+        }
+    }
+
     fun triggerQuickReaction(emoji: String) {
+        selectedReactionEmoji = emoji
+        feedbackPillMessage = "Reacted $emoji"
         onReplyToStory?.invoke(story.userId, emoji)
         val newParticles = (0 until 8).map { index ->
             FloatingStoryReaction(
@@ -417,10 +507,11 @@ fun StoryViewerDialog(
 
     val storyDurationMs = 5000L
     val timerStepMs = 50L
-    var elapsedMs by remember(story.id) { mutableLongStateOf(0L) }
+    var elapsedMs by remember(story.id, safeActiveIndex) { mutableLongStateOf(0L) }
 
-    LaunchedEffect(story.id) {
+    LaunchedEffect(story.id, safeActiveIndex) {
         elapsedMs = 0L
+        videoProgress = 0f
         if (story.id.isNotBlank() && currentUserId.isNotBlank() && currentUserId !in story.viewerUids) {
             onMarkViewed(story.id)
         }
@@ -428,12 +519,16 @@ fun StoryViewerDialog(
             isLoadingVideo = true
             resolvedVideo = resolveVideoFile(story).getOrNull()
             isLoadingVideo = false
+        } else {
+            resolvedVideo = null
+            isLoadingVideo = false
         }
     }
 
-    // Photo story timer loop that pauses when user holds down, types a reply, or confirms delete
-    LaunchedEffect(story.id, isStoryPaused) {
-        if (story.mediaType != "VIDEO" && !isStoryPaused) {
+    // Photo story (or unavailable-video fallback) timer loop that pauses on hold/reply/dialog
+    LaunchedEffect(story.id, safeActiveIndex, isStoryPaused, isLoadingVideo, resolvedVideo) {
+        val shouldRunFallbackTimer = story.mediaType != "VIDEO" || (!isLoadingVideo && resolvedVideo == null)
+        if (shouldRunFallbackTimer && !isStoryPaused) {
             while (elapsedMs < storyDurationMs) {
                 delay(timerStepMs)
                 if (!isStoryPaused) {
@@ -448,13 +543,22 @@ fun StoryViewerDialog(
         }
     }
 
-    // Pause/Resume video playback when user holds down, types a reply, or confirms delete
-    LaunchedEffect(isStoryPaused) {
-        activeVideoView?.let { vv ->
+    // Video story progress bar ticker & pause/resume sync
+    LaunchedEffect(story.id, safeActiveIndex, isStoryPaused, activeVideoView) {
+        val vv = activeVideoView
+        if (story.mediaType == "VIDEO" && vv != null) {
             if (isStoryPaused) {
                 runCatching { vv.pause() }
             } else {
                 runCatching { vv.start() }
+                while (!isStoryPaused) {
+                    val dur = runCatching { vv.duration }.getOrDefault(0)
+                    val pos = runCatching { vv.currentPosition }.getOrDefault(0)
+                    if (dur > 0) {
+                        videoProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    }
+                    delay(50L)
+                }
             }
         }
     }
@@ -483,17 +587,20 @@ fun StoryViewerDialog(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Segmented Progress Bar
+                // Segmented Progress Bar for the current author's story block
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    stories.indices.forEach { idx ->
+                    (authorBlockStart..authorBlockEnd).forEach { idx ->
                         val pVal = when {
                             idx < safeActiveIndex -> 1f
                             idx == safeActiveIndex -> {
-                                if (story.mediaType == "VIDEO") 1f
-                                else (elapsedMs.toFloat() / storyDurationMs.toFloat()).coerceIn(0f, 1f)
+                                if (story.mediaType == "VIDEO" && resolvedVideo != null) {
+                                    videoProgress
+                                } else {
+                                    (elapsedMs.toFloat() / storyDurationMs.toFloat()).coerceIn(0f, 1f)
+                                }
                             }
                             else -> 0f
                         }
@@ -510,6 +617,9 @@ fun StoryViewerDialog(
                 }
 
                 // Author Header Row
+                val ageLabel = remember(story.id, story.createdAt, story.expiresAtMs) {
+                    formatStoryAgeLabel(story)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -533,12 +643,24 @@ fun StoryViewerDialog(
                             initialsFontSizeSp = 15
                         )
                         Column {
-                            Text(
-                                text = story.authorName.ifBlank { "Member" },
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = story.authorName.ifBlank { "Member" },
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (ageLabel.isNotBlank()) {
+                                    Text(
+                                        text = ageLabel,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
                             if (isOwner) {
                                 Text(
                                     text = "${story.viewerUids.size} ${if (story.viewerUids.size == 1) "view" else "views"}",
@@ -593,34 +715,64 @@ fun StoryViewerDialog(
                 if (story.mediaType == "VIDEO") {
                     val vidFile = resolvedVideo
                     if (vidFile != null) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    setVideoURI(Uri.fromFile(vidFile))
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = false
-                                        activeVideoView = this
-                                        if (!isStoryPaused) start()
+                        androidx.compose.runtime.key(story.id, vidFile.absolutePath) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        setVideoURI(Uri.fromFile(vidFile))
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = false
+                                            activeVideoView = this
+                                            if (!latestIsPaused) start()
+                                        }
+                                        setOnCompletionListener {
+                                            if (latestSafeIndex < latestLastIndex) {
+                                                activeIndex = latestSafeIndex + 1
+                                            } else {
+                                                latestOnDismiss()
+                                            }
+                                        }
                                     }
-                                    setOnCompletionListener {
-                                        if (safeActiveIndex < stories.lastIndex) activeIndex = safeActiveIndex + 1 else onDismiss()
-                                    }
-                                }
-                            },
-                            onRelease = {
-                                activeVideoView = null
-                                runCatching { it.stopPlayback() }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                },
+                                onRelease = {
+                                    if (activeVideoView == it) activeVideoView = null
+                                    runCatching { it.stopPlayback() }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     } else {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (isLoadingVideo) CircularProgressIndicator(color = CoralRose)
-                            else Text("Video unavailable", color = Color.White)
+                            val thumbBitmap = remember(story.thumbnailDataUrl) {
+                                story.thumbnailDataUrl?.let { MediaImageHelper.decodeBase64DataUrl(it) }
+                            }
+                            if (thumbBitmap != null) {
+                                Image(
+                                    bitmap = thumbBitmap,
+                                    contentDescription = "Story video preview by ${story.authorName}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else if (!story.thumbnailDataUrl.isNullOrBlank() &&
+                                (story.thumbnailDataUrl.startsWith("http://", true) ||
+                                    story.thumbnailDataUrl.startsWith("https://", true))
+                            ) {
+                                AsyncImage(
+                                    model = story.thumbnailDataUrl,
+                                    contentDescription = "Story video preview by ${story.authorName}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (isLoadingVideo) {
+                                CircularProgressIndicator(color = CoralRose)
+                            } else if (story.thumbnailDataUrl.isNullOrBlank()) {
+                                Text("Video unavailable", color = Color.White)
+                            }
                         }
                     }
                 } else {
@@ -728,6 +880,29 @@ fun StoryViewerDialog(
                             )
                         }
                     }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = feedbackPillMessage != null,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 16.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.Black.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier.testTag("story_reply_feedback_pill")
+                        ) {
+                            Text(
+                                text = feedbackPillMessage.orEmpty(),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -789,10 +964,14 @@ fun StoryViewerDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             quickReactionEmojis.forEach { emoji ->
+                                val isSelectedReaction = selectedReactionEmoji == emoji
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    color = if (isSelectedReaction) CoralRose.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f),
+                                    border = BorderStroke(
+                                        width = if (isSelectedReaction) 1.5.dp else 1.dp,
+                                        color = if (isSelectedReaction) CoralRose else Color.White.copy(alpha = 0.22f)
+                                    ),
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clickable { triggerQuickReaction(emoji) }
@@ -844,6 +1023,7 @@ fun StoryViewerDialog(
                                         onReplyToStory?.invoke(story.userId, text)
                                         replyDraft = ""
                                         isSendingReply = false
+                                        feedbackPillMessage = "Reply sent"
                                     }
                                 },
                                 enabled = replyDraft.isNotBlank() && !isSendingReply,

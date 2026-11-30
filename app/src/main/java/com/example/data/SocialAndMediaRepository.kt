@@ -1548,6 +1548,7 @@ class SocialAndMediaRepository(
                             "mediaDurationSec" to s.mediaDurationSec.coerceAtLeast(0L),
                             "expiresAtMs" to s.expiresAtMs.coerceAtLeast(0L)
                         )
+                        if (s.chunkCount > 0L) itemMap["chunkCount"] = s.chunkCount
                         if (safeMediaPath.startsWith("users/")) itemMap["mediaStoragePath"] = safeMediaPath
                         if (safeThumbPath.startsWith("users/")) itemMap["thumbnailStoragePath"] = safeThumbPath
                         compactedItems += itemMap

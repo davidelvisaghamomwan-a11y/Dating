@@ -148,6 +148,7 @@ import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.StoriesTrayRow
 import com.example.ui.components.StoryViewerDialog
+import com.example.ui.components.orderStoriesGroupedByAuthor
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
 import com.example.ui.theme.GrandHotelFamily
@@ -278,6 +279,9 @@ fun HomeFeedScreen(
     var dismissedSuggestedPostIds by remember { mutableStateOf(emptySet<String>()) }
     var showFeedFilterMenu by remember { mutableStateOf(false) }
     var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
+    val orderedStories = remember(stories, currentUserId) {
+        orderStoriesGroupedByAuthor(stories = stories, currentUserId = currentUserId)
+    }
     var showPostComposerSheet by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<FeedPost?>(null) }
     var activeCommentsReel by remember { mutableStateOf<VideoPost?>(null) }
@@ -715,7 +719,7 @@ fun HomeFeedScreen(
                     item(key = "stories_section") {
                         StoriesTrayRow(
                             myProfile = myProfile,
-                            stories = stories,
+                            stories = orderedStories,
                             currentUserId = currentUserId,
                             onOpenStory = { idx -> activeStoryIndex = idx },
                             onPostPhotoStory = onPostPhotoStory,
@@ -991,10 +995,10 @@ fun HomeFeedScreen(
         }
     }
 
-    activeStoryIndex?.takeIf { stories.isNotEmpty() }?.let { storyIdx ->
+    activeStoryIndex?.takeIf { orderedStories.isNotEmpty() }?.let { storyIdx ->
         StoryViewerDialog(
-            stories = stories,
-            initialIndex = storyIdx.coerceIn(0, stories.lastIndex),
+            stories = orderedStories,
+            initialIndex = storyIdx.coerceIn(0, orderedStories.lastIndex),
             currentUserId = currentUserId,
             profilesByUid = profilesByUid,
             resolveVideoFile = resolveStoryVideoFile,

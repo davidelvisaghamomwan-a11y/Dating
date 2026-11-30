@@ -101,6 +101,7 @@ import com.example.model.FeedPost
 import com.example.model.ProfileVideoItem
 import com.example.model.PublicProfile
 import com.example.model.StoryHighlight
+import com.example.model.StoryItem
 import com.example.model.UserPresence
 import com.example.model.VideoPost
 import com.example.model.VisibilityLevel
@@ -182,6 +183,8 @@ fun UserProfileDetailScreen(
     onBlockUser: () -> Unit,
     onUnblockUser: () -> Unit = {},
     highlights: List<StoryHighlight> = emptyList(),
+    resolveStoryVideoFile: (suspend (StoryItem) -> Result<File>)? = null,
+    onDeleteHighlight: (String) -> Unit = {},
     userPosts: List<FeedPost> = emptyList(),
     userReels: List<VideoPost> = emptyList(),
     onStatusMessage: (String) -> Unit = {}
@@ -1163,7 +1166,9 @@ fun UserProfileDetailScreen(
         HighlightViewerDialog(
             highlight = highlight,
             isOwner = isOwner,
-            onDismiss = { activeHighlightViewer = null }
+            onDismiss = { activeHighlightViewer = null },
+            onDeleteHighlight = onDeleteHighlight,
+            resolveVideoFile = resolveStoryVideoFile
         )
     }
 }

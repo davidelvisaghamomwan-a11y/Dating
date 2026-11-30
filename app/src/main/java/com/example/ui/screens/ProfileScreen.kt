@@ -7,6 +7,7 @@ import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,6 +112,8 @@ import com.example.ui.components.InstagramFeedPostCard
 import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.StoryHighlightsSection
+import com.example.ui.components.StoryViewerDialog
+import com.example.ui.components.orderStoriesGroupedByAuthor
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
 import com.example.util.MediaImageHelper
@@ -149,6 +152,7 @@ fun ProfileScreen(
     myVideos: List<ProfileVideoItem> = emptyList(),
     highlights: List<StoryHighlight> = emptyList(),
     archivedStories: List<StoryItem> = emptyList(),
+    myActiveStories: List<StoryItem> = emptyList(),
     followersCount: Int = 0,
     followingCount: Int = 0,
     profileViewCount: Int = 0,
@@ -173,6 +177,10 @@ fun ProfileScreen(
     onDeleteFeedPost: (postId: String) -> Unit = {},
     resolveFeedPostVideoFile: suspend (FeedPost) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     resolveProfileVideoFile: suspend (ProfileVideoItem) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
+    resolveStoryVideoFile: suspend (StoryItem) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
+    onMarkStoryViewed: (String) -> Unit = {},
+    onDeleteStory: (String) -> Unit = {},
+    onReplyToStory: (authorUid: String, replyText: String) -> Unit = { _, _ -> },
     onDeleteVideo: (String) -> Unit = {},
     onCreateHighlight: (title: String, coverUrl: String, items: List<StoryItem>, onComplete: (Boolean) -> Unit) -> Unit = { _, _, _, cb -> cb(true) },
     onCreateHighlightWithResult: ((title: String, coverUrl: String, items: List<StoryItem>, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
@@ -218,6 +226,10 @@ fun ProfileScreen(
     var showCreateSheet by remember { mutableStateOf(false) }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
     var showCreateHighlightDialog by remember { mutableStateOf(false) }
+    var showMyStoryViewer by remember { mutableStateOf(false) }
+    val orderedMyStories = remember(myActiveStories, currentUserId) {
+        orderStoriesGroupedByAuthor(stories = myActiveStories, currentUserId = currentUserId)
+    }
     var selectedFeedPost by remember { mutableStateOf<FeedPost?>(null) }
     var activeCommentsPost by remember { mutableStateOf<FeedPost?>(null) }
     var selectedShowcaseVideo by remember { mutableStateOf<ProfileVideoItem?>(null) }
@@ -416,18 +428,62 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    ProfileAvatarImage(
-                        photoDataUrl = primaryPhoto,
-                        displayName = displayName,
-                        seed = avatarSeed,
+                    val hasActiveStories = orderedMyStories.isNotEmpty()
+                    val allMyStoriesViewed = hasActiveStories && orderedMyStories.all { currentUserId in it.viewerUids }
+                    val storyRingBrush = remember {
+                        androidx.compose.ui.graphics.Brush.sweepGradient(
+                            listOf(
+                                Color(0xFFFBAA47),
+                                Color(0xFFD91A46),
+                                Color(0xFFA60F93),
+                                Color(0xFF833AB4),
+                                Color(0xFF4F5BD5),
+                                Color(0xFFFBAA47)
+                            )
+                        )
+                    }
+                    Box(
                         modifier = Modifier
-                            .size(86.dp)
+                            .size(92.dp)
+                            .then(
+                                if (hasActiveStories) {
+                                    Modifier
+                                        .border(
+                                            width = if (allMyStoriesViewed) 1.5.dp else 2.5.dp,
+                                            brush = if (allMyStoriesViewed) {
+                                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                                    listOf(Color(0xFFC7C7CC), Color(0xFFC7C7CC))
+                                                )
+                                            } else {
+                                                storyRingBrush
+                                            },
+                                            shape = CircleShape
+                                        )
+                                        .padding(4.dp)
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clip(CircleShape)
-                            .clickable(onClick = onEditProfile)
+                            .clickable {
+                                if (hasActiveStories) {
+                                    showMyStoryViewer = true
+                                } else {
+                                    onEditProfile()
+                                }
+                            }
                             .testTag("profile_avatar_image"),
-                        shape = CircleShape,
-                        initialsFontSizeSp = 30
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ProfileAvatarImage(
+                            photoDataUrl = primaryPhoto,
+                            displayName = displayName,
+                            seed = avatarSeed,
+                            modifier = Modifier.fillMaxSize(),
+                            shape = CircleShape,
+                            initialsFontSizeSp = 30
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.weight(1f),
@@ -948,7 +1004,23 @@ fun ProfileScreen(
             highlight = highlight,
             isOwner = true,
             onDismiss = { activeHighlightViewer = null },
-            onDeleteHighlight = onDeleteHighlight
+            onDeleteHighlight = onDeleteHighlight,
+            resolveVideoFile = resolveStoryVideoFile
+        )
+    }
+
+    if (showMyStoryViewer && orderedMyStories.isNotEmpty()) {
+        StoryViewerDialog(
+            stories = orderedMyStories,
+            initialIndex = 0,
+            currentUserId = currentUserId,
+            profilesByUid = profilesByUid,
+            resolveVideoFile = resolveStoryVideoFile,
+            onMarkViewed = onMarkStoryViewed,
+            onDeleteStory = onDeleteStory,
+            onOpenAuthorProfile = onOpenUserProfile,
+            onReplyToStory = onReplyToStory,
+            onDismiss = { showMyStoryViewer = false }
         )
     }
 
@@ -958,7 +1030,11 @@ fun ProfileScreen(
             uploadProgress = uploadProgress,
             onDismiss = { showCreateHighlightDialog = false },
             onSaveHighlight = onCreateHighlight,
-            onSaveHighlightWithResult = onCreateHighlightWithResult
+            onSaveHighlightWithResult = onCreateHighlightWithResult,
+            onCreateStoryClick = {
+                showCreateHighlightDialog = false
+                onOpenCreateStory()
+            }
         )
     }
 }

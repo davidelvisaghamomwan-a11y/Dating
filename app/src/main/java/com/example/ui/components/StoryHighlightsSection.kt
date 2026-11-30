@@ -1,11 +1,14 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +19,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
@@ -53,11 +58,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -80,9 +91,11 @@ import com.example.model.StoryItem
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CoralRose
 import com.example.util.MediaImageHelper
+import com.example.util.VideoClipHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun StoryHighlightsSection(
@@ -338,7 +351,8 @@ fun CreateHighlightDialog(
     uploadProgress: Float? = null,
     onDismiss: () -> Unit,
     onSaveHighlight: (title: String, coverUrl: String, items: List<StoryItem>, onComplete: (Boolean) -> Unit) -> Unit,
-    onSaveHighlightWithResult: ((title: String, coverUrl: String, items: List<StoryItem>, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null
+    onSaveHighlightWithResult: ((title: String, coverUrl: String, items: List<StoryItem>, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
+    onCreateStoryClick: (() -> Unit)? = null
 ) {
     var title by remember { mutableStateOf("") }
     val selectedKeys = remember { mutableStateListOf<String>() }
@@ -514,16 +528,25 @@ fun CreateHighlightDialog(
                         Column(
                             modifier = Modifier.padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = CoralRose, modifier = Modifier.size(36.dp))
-                            Text("No Past Stories in Archive", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("No Stories Available Yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "Stories you post on Kindred will automatically be saved to your private archive so you can curate them into highlights anytime.",
+                                "Share a photo or video story first so you can curate it into a profile Story Highlight.",
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (onCreateStoryClick != null) {
+                                Button(
+                                    onClick = onCreateStoryClick,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0095F6)),
+                                    modifier = Modifier.testTag("create_highlight_empty_create_story_btn")
+                                ) {
+                                    Text("Create a Story")
+                                }
+                            }
                         }
                     }
                 } else {
@@ -620,7 +643,57 @@ fun CreateHighlightDialog(
                                     }
                                 }
 
+                                if (story.mediaType == "VIDEO") {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color.Black.copy(alpha = 0.65f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = "Video story",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            if (story.mediaDurationSec > 0L) {
+                                                Text(
+                                                    text = VideoClipHelper.formatDurationLabel(story.mediaDurationSec),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if (isSelected) {
+                                    val isCurrentCover = previewSource != null && previewSource == selectedCoverUrl
+                                    if (previewSource != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isCurrentCover) CoralRose else Color.Black.copy(alpha = 0.7f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(6.dp)
+                                                .clickable(enabled = !isSaving) {
+                                                    selectedCoverUrl = previewSource
+                                                }
+                                        ) {
+                                            Text(
+                                                text = if (isCurrentCover) "Cover" else "Set cover",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .size(26.dp)
@@ -647,7 +720,8 @@ fun HighlightViewerDialog(
     highlight: StoryHighlight,
     isOwner: Boolean,
     onDismiss: () -> Unit,
-    onDeleteHighlight: (String) -> Unit = {}
+    onDeleteHighlight: (String) -> Unit = {},
+    resolveVideoFile: (suspend (StoryItem) -> Result<File>)? = null
 ) {
     val stories = highlight.storyItems
     LaunchedEffect(stories.isEmpty()) {
@@ -662,12 +736,47 @@ fun HighlightViewerDialog(
     var activeIndex by remember(highlight.id, stories.size) { mutableIntStateOf(0) }
     val safeIndex = activeIndex.coerceIn(0, stories.lastIndex)
     val currentStory = stories[safeIndex]
-    var isPaused by remember { mutableStateOf(false) }
+    var isHeldPaused by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember(highlight.id) { mutableStateOf(false) }
+    val isPaused = isHeldPaused || showDeleteConfirm
 
-    LaunchedEffect(highlight.id, safeIndex, isPaused, showDeleteConfirm) {
-        if (!isPaused && !showDeleteConfirm) {
-            delay(5_000L)
+    var resolvedVideo by remember(highlight.id, safeIndex, currentStory.id) { mutableStateOf<File?>(null) }
+    var isLoadingVideo by remember(highlight.id, safeIndex, currentStory.id) { mutableStateOf(false) }
+    var activeVideoView by remember { mutableStateOf<VideoView?>(null) }
+    var videoProgress by remember(highlight.id, safeIndex, currentStory.id) { mutableFloatStateOf(0f) }
+
+    val storyDurationMs = 5_000L
+    val timerStepMs = 50L
+    var elapsedMs by remember(highlight.id, safeIndex, currentStory.id) { mutableLongStateOf(0L) }
+
+    val latestSafeIndex by rememberUpdatedState(safeIndex)
+    val latestLastIndex by rememberUpdatedState(stories.lastIndex)
+    val latestIsPaused by rememberUpdatedState(isPaused)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+
+    LaunchedEffect(highlight.id, safeIndex, currentStory.id) {
+        elapsedMs = 0L
+        videoProgress = 0f
+        if (currentStory.mediaType == "VIDEO" && resolveVideoFile != null) {
+            isLoadingVideo = true
+            resolvedVideo = resolveVideoFile(currentStory).getOrNull()
+            isLoadingVideo = false
+        } else {
+            resolvedVideo = null
+            isLoadingVideo = false
+        }
+    }
+
+    // Smooth timer loop for photos (or video thumbnail fallback)
+    LaunchedEffect(highlight.id, safeIndex, currentStory.id, isPaused, isLoadingVideo, resolvedVideo) {
+        val shouldRunTimer = currentStory.mediaType != "VIDEO" || (!isLoadingVideo && resolvedVideo == null)
+        if (shouldRunTimer && !isPaused) {
+            while (elapsedMs < storyDurationMs) {
+                delay(timerStepMs)
+                if (!isPaused) {
+                    elapsedMs += timerStepMs
+                }
+            }
             if (safeIndex < stories.lastIndex) {
                 activeIndex = safeIndex + 1
             } else {
@@ -676,19 +785,164 @@ fun HighlightViewerDialog(
         }
     }
 
+    // Video progress ticker & pause/resume sync
+    LaunchedEffect(highlight.id, safeIndex, currentStory.id, isPaused, activeVideoView) {
+        val vv = activeVideoView
+        if (currentStory.mediaType == "VIDEO" && vv != null) {
+            if (isPaused) {
+                runCatching { vv.pause() }
+            } else {
+                runCatching { vv.start() }
+                while (!isPaused) {
+                    val dur = runCatching { vv.duration }.getOrDefault(0)
+                    val pos = runCatching { vv.currentPosition }.getOrDefault(0)
+                    if (dur > 0) {
+                        videoProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    }
+                    delay(50L)
+                }
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(14.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .testTag("highlight_viewer_dialog")
         ) {
-            // Media Display
+            // Top Header: Segmented Progress Bars + Highlight Title + Delete/Close
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    stories.indices.forEach { index ->
+                        val pVal = when {
+                            index < safeIndex -> 1f
+                            index == safeIndex -> {
+                                if (currentStory.mediaType == "VIDEO" && resolvedVideo != null) {
+                                    videoProgress
+                                } else {
+                                    (elapsedMs.toFloat() / storyDurationMs.toFloat()).coerceIn(0f, 1f)
+                                }
+                            }
+                            else -> 0f
+                        }
+                        LinearProgressIndicator(
+                            progress = { pVal },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(2.5.dp)
+                                .clip(CircleShape),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.35f)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val coverBitmap by produceState<ImageBitmap?>(
+                            initialValue = null,
+                            key1 = highlight.coverUrl
+                        ) {
+                            value = if (highlight.coverUrl.startsWith("data:image", ignoreCase = true)) {
+                                withContext(Dispatchers.Default) {
+                                    MediaImageHelper.decodeBase64DataUrl(highlight.coverUrl)
+                                }
+                            } else {
+                                null
+                            }
+                        }
+                        val isRemoteCover = highlight.coverUrl.startsWith("http://", ignoreCase = true) ||
+                            highlight.coverUrl.startsWith("https://", ignoreCase = true)
+
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(CoralRose),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                coverBitmap != null -> Image(
+                                    bitmap = coverBitmap!!,
+                                    contentDescription = highlight.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                isRemoteCover -> AsyncImage(
+                                    model = highlight.coverUrl,
+                                    contentDescription = highlight.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                else -> Icon(
+                                    Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = highlight.title,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${safeIndex + 1} of ${stories.size}",
+                                color = Color.White.copy(alpha = 0.75f),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isOwner) {
+                            IconButton(
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier.testTag("delete_highlight_button")
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Highlight", tint = Color.White)
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("close_highlight_viewer_button")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+                }
+            }
+
+            // Media Area
             val displayImageSource = if (currentStory.mediaType == "VIDEO") {
                 currentStory.thumbnailDataUrl
                     ?.takeIf { it.startsWith("data:image", ignoreCase = true) || it.startsWith("http", ignoreCase = true) }
@@ -716,18 +970,53 @@ fun HighlightViewerDialog(
 
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(20.dp))
+                    .weight(1f)
+                    .fillMaxWidth()
                     .background(Color(0xFF14101A)),
                 contentAlignment = Alignment.Center
             ) {
-                if (imageBitmap != null) {
+                val vidFile = resolvedVideo
+                if (currentStory.mediaType == "VIDEO" && vidFile != null) {
+                    key(highlight.id, safeIndex, vidFile.absolutePath) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    setVideoURI(Uri.fromFile(vidFile))
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = false
+                                        activeVideoView = this
+                                        if (!latestIsPaused) start()
+                                    }
+                                    setOnCompletionListener {
+                                        if (latestSafeIndex < latestLastIndex) {
+                                            activeIndex = latestSafeIndex + 1
+                                        } else {
+                                            latestOnDismiss()
+                                        }
+                                    }
+                                }
+                            },
+                            onRelease = {
+                                if (activeVideoView == it) activeVideoView = null
+                                runCatching { it.stopPlayback() }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else if (imageBitmap != null) {
                     Image(
                         bitmap = imageBitmap!!,
                         contentDescription = currentStory.caption ?: "Highlight story",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (isLoadingVideo) {
+                        CircularProgressIndicator(color = CoralRose)
+                    }
                 } else if (isRemoteImage) {
                     AsyncImage(
                         model = displayImageSource,
@@ -735,6 +1024,11 @@ fun HighlightViewerDialog(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (isLoadingVideo) {
+                        CircularProgressIndicator(color = CoralRose)
+                    }
+                } else if (isLoadingVideo) {
+                    CircularProgressIndicator(color = CoralRose)
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -758,121 +1052,52 @@ fun HighlightViewerDialog(
                     }
                 }
 
-                // Left/Right Tap Areas for Navigation
-                Row(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .clickable {
-                                if (safeIndex > 0) activeIndex = safeIndex - 1
-                            }
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .clickable {
-                                if (safeIndex < stories.lastIndex) {
-                                    activeIndex = safeIndex + 1
-                                } else {
-                                    onDismiss()
-                                }
-                            }
-                    )
-                }
-            }
-
-            // Top Header: Progress bars + Title + Delete/Close
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    stories.indices.forEach { index ->
-                        val progress by animateFloatAsState(
-                            targetValue = if (index <= safeIndex) 1f else 0f,
-                            label = "highlight_progress"
-                        )
-                        LinearProgressIndicator(
-                            progress = { if (index < safeIndex) 1f else if (index == safeIndex) progress else 0f },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp)),
-                            color = Color.White,
-                            trackColor = Color.White.copy(alpha = 0.35f)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(CoralRose),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                        Column {
-                            Text(
-                                text = highlight.title,
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${safeIndex + 1} of ${stories.size}",
-                                color = Color.White.copy(alpha = 0.75f),
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isOwner) {
-                            IconButton(onClick = { showDeleteConfirm = true }) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Highlight", tint = Color.White)
-                            }
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
-                        }
-                    }
-                }
-            }
-
-            // Bottom Caption
-            if (!currentStory.caption.isNullOrBlank()) {
+                // Touch navigation: tap left to go back, tap right to advance, hold to pause
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-                        .padding(14.dp)
-                ) {
-                    Text(
-                        text = currentStory.caption,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        .fillMaxSize()
+                        .pointerInput(highlight.id, safeIndex) {
+                            detectTapGestures(
+                                onPress = {
+                                    isHeldPaused = true
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        isHeldPaused = false
+                                    }
+                                },
+                                onTap = { offset ->
+                                    if (offset.x < size.width * 0.35f) {
+                                        if (safeIndex > 0) activeIndex = safeIndex - 1
+                                    } else {
+                                        if (safeIndex < stories.lastIndex) {
+                                            activeIndex = safeIndex + 1
+                                        } else {
+                                            onDismiss()
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                )
+
+                if (!currentStory.caption.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = currentStory.caption,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
