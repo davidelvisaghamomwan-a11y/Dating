@@ -34,15 +34,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -375,7 +378,12 @@ fun CreateStoryStudioDialog(
 
     Dialog(
         onDismissRequest = { if (!isPublishing) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            // The dialog window must not consume the system bar insets itself, otherwise the
+            // Compose insets read as 0 and the bottom controls end up under the navigation bar.
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -473,8 +481,10 @@ fun CreateStoryStudioDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 28.dp),
+                            // Navigation bar / IME inset comes from the system, so 3-button,
+                            // gesture nav and cutout devices all reserve the right space.
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                            .padding(bottom = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
@@ -516,10 +526,10 @@ fun CreateStoryStudioDialog(
                                     )
                                 },
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(48.dp)
                                     .background(Color.White.copy(alpha = 0.2f), CircleShape)
                             ) {
-                                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Gallery", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Add photo or video from gallery", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
 
                             Surface(
@@ -750,8 +760,7 @@ fun CreateStoryStudioDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .imePadding()
+                                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                                 .padding(16.dp)
                         ) {
                             OutlinedTextField(
