@@ -1149,6 +1149,19 @@ private fun MainKindredApp(
                                         },
                                         onRefreshExplore = {
                                             viewModel.refreshFeed()
+                                        },
+                                        isFollowerUid = { uid -> uid in followerIdsState },
+                                        onToggleVideoPostSave = { postId, currentlySaved ->
+                                            viewModel.toggleVideoPostSave(postId, currentlySaved)
+                                        },
+                                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleCommentLike(postId, commentId, currentlyLiked)
+                                        },
+                                        onOpenReelInVideoFeed = { reelId ->
+                                            initialReelIdForVideoFeed = reelId
+                                            navController.navigate(ROUTE_VIDEO_FEED) {
+                                                launchSingleTop = true
+                                            }
                                         }
                                     )
                                 }
