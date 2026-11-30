@@ -123,7 +123,8 @@ fun SingleCommentItem(
     onOpenProfile: (String) -> Unit,
     onToggleLike: (String, String, Boolean) -> Unit,
     onDelete: (String, String) -> Unit,
-    onReplyClick: (FeedComment, String) -> Unit
+    onReplyClick: (FeedComment, String) -> Unit,
+    replyTargetUid: String? = null
 ) {
     val resolvedProfile = profilesByUid[comment.userId]
     val displayPhoto = comment.authorPhoto ?: resolvedProfile?.allProfilePhotos()?.firstOrNull()
@@ -189,23 +190,31 @@ fun SingleCommentItem(
                         text = displayAuthorName,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { onOpenProfile(comment.userId) }
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable { onOpenProfile(comment.userId) }
                     )
                     Text(
                         text = timeStr,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                     Text(
                         text = "·",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                     Text(
                         text = "Reply",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clickable { onReplyClick(comment, displayAuthorName) }
                             .padding(2.dp)
@@ -219,7 +228,14 @@ fun SingleCommentItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = CoralRose,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(top = 1.dp)
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .then(
+                                replyTargetUid?.let { targetUid ->
+                                    Modifier.clickable { onOpenProfile(targetUid) }
+                                } ?: Modifier
+                            )
+                            .testTag("comment_reply_target_${comment.id}")
                     )
                 }
 
@@ -288,6 +304,29 @@ fun PostCommentsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val comments by observeComments(post.id).collectAsStateWithLifecycle(initialValue = emptyList())
     val commentThreads = remember(comments) { buildCommentThreads(comments) }
+    // FeedComment stores no uid for the reply target, so resolve it from the loaded comments:
+    // first by replyToCommentId, then by a display name that maps to exactly one author.
+    val replyTargetUids = remember(comments) {
+        val uidByCommentId = comments.mapNotNull { comment ->
+            val uid = comment.userId.ifBlank { comment.authorId }
+            if (comment.id.isNotBlank() && uid.isNotBlank()) comment.id to uid else null
+        }.toMap()
+        val uidByAuthorName = comments.mapNotNull { comment ->
+            val uid = comment.userId.ifBlank { comment.authorId }
+            val name = comment.authorName.trim().lowercase()
+            if (name.isNotBlank() && uid.isNotBlank()) name to uid else null
+        }
+            .groupBy({ it.first }, { it.second })
+            .mapNotNull { (name, uids) -> uids.distinct().singleOrNull()?.let { name to it } }
+            .toMap()
+        comments.associate { comment ->
+            val byId = comment.replyToCommentId?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { uidByCommentId[it] }
+            val byName = comment.replyToAuthorName?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                ?.let { uidByAuthorName[it] }
+            comment.id to (byId ?: byName)
+        }
+    }
     var commentText by remember { mutableStateOf("") }
     var replyingToComment by remember { mutableStateOf<FeedComment?>(null) }
     var expandedRootIds by remember { mutableStateOf(setOf<String>()) }
@@ -401,6 +440,7 @@ fun PostCommentsSheet(
                                 onOpenProfile = onOpenProfile,
                                 onToggleLike = onToggleCommentLike,
                                 onDelete = onDeleteComment,
+                                replyTargetUid = replyTargetUids[thread.rootComment.id],
                                 onReplyClick = { targetComment, authorName ->
                                     replyingToComment = targetComment.copy(authorName = authorName)
                                     runCatching { inputFocusRequester.requestFocus() }
@@ -452,6 +492,7 @@ fun PostCommentsSheet(
                                                 onOpenProfile = onOpenProfile,
                                                 onToggleLike = onToggleCommentLike,
                                                 onDelete = onDeleteComment,
+                                                replyTargetUid = replyTargetUids[reply.id],
                                                 onReplyClick = { targetComment, authorName ->
                                                     replyingToComment = targetComment.copy(authorName = authorName)
                                                     runCatching { inputFocusRequester.requestFocus() }
