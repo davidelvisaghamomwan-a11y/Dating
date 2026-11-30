@@ -33,11 +33,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -219,7 +222,12 @@ internal fun FullscreenIncomingCallDialog(
 
     Dialog(
         onDismissRequest = {},
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            // Let Compose receive the real insets so nothing sits under the system bars.
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
@@ -229,7 +237,8 @@ internal fun FullscreenIncomingCallDialog(
                         listOf(Color(0xFF14111D), Color(0xFF28162C), Color(0xFF12101A))
                     )
                 )
-                .padding(horizontal = 24.dp, vertical = 36.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 16.dp)
                 .testTag("incoming_call_banner")
         ) {
             Column(
@@ -536,7 +545,12 @@ internal fun InAppCallOverlay(
 
     Dialog(
         onDismissRequest = {},
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            // Let Compose receive the real insets so nothing sits under the system bars.
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
@@ -546,6 +560,7 @@ internal fun InAppCallOverlay(
                         listOf(Color(0xFF14111D), Color(0xFF211728), Color(0xFF12101A))
                     )
                 )
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(20.dp)
                 .testTag("in_app_call_overlay")
         ) {

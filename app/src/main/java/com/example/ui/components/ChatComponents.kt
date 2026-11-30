@@ -1385,7 +1385,12 @@ internal fun PartnerPhotoGalleryDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            // The dialog decor must not consume the insets, or the safeDrawing padding below
+            // measures 0 and the content sits under the system bars.
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
