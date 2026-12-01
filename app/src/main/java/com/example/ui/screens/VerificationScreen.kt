@@ -154,7 +154,8 @@ fun VerificationScreen(
     ) -> Unit,
     onStatusMessage: (String) -> Unit = {},
     enableBillingClient: Boolean = true,
-    initialLinkedAccountPhone: String? = null
+    initialLinkedAccountPhone: String? = null,
+    isModerator: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -888,26 +889,53 @@ fun VerificationScreen(
                             }
                         }
 
-                        Text(
-                            text = "Choose a subscription plan processed through Google Play Billing to activate your Blue Tick badge.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        BlueTickPlan.entries.forEach { plan ->
-                            val offer = billingState.offers[plan]
-                            val priceDisplay = offer?.formattedPrice ?: plan.defaultPriceDisplay
-                            val isSelected = selectedPlan == plan
-                            BlueTickPlanCard(
-                                plan = plan,
-                                priceDisplay = priceDisplay,
-                                selected = isSelected,
-                                onSelect = { selectedPlan = plan }
+                        if (isModerator) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = KindredVerifiedBlue.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Verified,
+                                        contentDescription = null,
+                                        tint = KindredVerifiedBlue
+                                    )
+                                    Text(
+                                        text = "Moderator Account: Blue Tick verification is granted automatically and free of charge.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = KindredVerifiedBlue,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Choose a subscription plan processed through Google Play Billing (€1.99) to activate your Blue Tick badge.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            BlueTickPlan.entries.forEach { plan ->
+                                val offer = billingState.offers[plan]
+                                val priceDisplay = offer?.formattedPrice ?: plan.defaultPriceDisplay
+                                val isSelected = selectedPlan == plan
+                                BlueTickPlanCard(
+                                    plan = plan,
+                                    priceDisplay = priceDisplay,
+                                    selected = isSelected,
+                                    onSelect = { selectedPlan = plan }
+                                )
+                            }
                         }
 
                         val billingInfoMessage = billingState.lastError ?: billingState.storeAvailabilityMessage
-                        if (!billingInfoMessage.isNullOrBlank()) {
+                        if (!isModerator && !billingInfoMessage.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
@@ -938,7 +966,7 @@ fun VerificationScreen(
 
                         if (!isPhoneVerified || !isSelfieCaptured) {
                             Text(
-                                text = "Complete Step 1 (Phone OTP) and Step 2 (Live Selfie) above to unlock subscription activation.",
+                                text = "Complete Step 1 (Phone OTP) and Step 2 (Live Selfie) above to unlock verification activation.",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("verification_prerequisites_hint")
@@ -947,12 +975,25 @@ fun VerificationScreen(
 
                         Button(
                             onClick = {
-                                val hostActivity = activity
-                                if (hostActivity == null || billingManager == null) {
-                                    onStatusMessage("Google Play Billing requires an active Android device session.")
+                                if (isModerator) {
+                                    onActivateSubscription(
+                                        selectedPlan,
+                                        "Free",
+                                        "MODERATOR_AUTO_VERIFIED",
+                                        "MODERATOR_FREE"
+                                    ) { success, err ->
+                                        if (!success && !err.isNullOrBlank()) {
+                                            onStatusMessage(err)
+                                        }
+                                    }
                                 } else {
-                                    billingManager.clearError()
-                                    billingManager.launchSubscriptionPurchase(hostActivity, selectedPlan)
+                                    val hostActivity = activity
+                                    if (hostActivity == null || billingManager == null) {
+                                        onStatusMessage("Google Play Billing requires an active Android device session.")
+                                    } else {
+                                        billingManager.clearError()
+                                        billingManager.launchSubscriptionPurchase(hostActivity, selectedPlan)
+                                    }
                                 }
                             },
                             enabled = isPhoneVerified &&
@@ -980,6 +1021,8 @@ fun VerificationScreen(
                             Text(
                                 text = if (isFullyVerified) {
                                     "Blue Tick Active (${verification?.planTitle?.ifBlank { selectedPlan.title } ?: selectedPlan.title})"
+                                } else if (isModerator) {
+                                    "Activate Moderator Blue Tick (Free)"
                                 } else {
                                     val price = billingState.offers[selectedPlan]?.formattedPrice ?: selectedPlan.defaultPriceDisplay
                                     "${stringResource(R.string.verification_subscribe_cta)} • $price"
@@ -988,21 +1031,23 @@ fun VerificationScreen(
                             )
                         }
 
-                        OutlinedButton(
-                            onClick = { billingManager?.restoreSubscriptions() },
-                            enabled = billingManager != null && !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("verification_restore_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.verification_restore_cta))
+                        if (!isModerator) {
+                            OutlinedButton(
+                                onClick = { billingManager?.restoreSubscriptions() },
+                                enabled = billingManager != null && !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("verification_restore_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.verification_restore_cta))
+                            }
                         }
                     }
                 }

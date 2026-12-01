@@ -1971,6 +1971,7 @@ private fun MainKindredApp(
                                         isBusy = isBusy,
                                         isUploadingMedia = isUploadingMedia,
                                         onBack = { navController.popBackStack() },
+                                        isModerator = isAdminUser,
                                         onPhoneVerified = { rawPhoneE164, onDone ->
                                             viewModel.markPhoneVerified(rawPhoneE164, onDone)
                                         },

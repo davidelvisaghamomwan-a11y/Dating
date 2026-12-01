@@ -3058,6 +3058,10 @@ class SocialAndMediaRepository(
             if (uid != cleanUid) {
                 return Result.failure(SecurityException("Cannot activate verification for another user."))
             }
+            val isAdmin = checkIsAdmin(auth.currentUser?.email)
+            if (!isAdmin && (purchaseToken.isBlank() || orderId.isBlank())) {
+                return Result.failure(IllegalArgumentException("Google Play purchase token is required for subscription activation."))
+            }
             val verifRef = verificationDocRef(uid)
             val existingSnap = runCatching { verifRef.get(Source.SERVER).await() }
                 .getOrElse { verifRef.get(Source.DEFAULT).await() }
@@ -3080,12 +3084,12 @@ class SocialAndMediaRepository(
             val nowMs = System.currentTimeMillis()
             val paidUntil = nowMs + plan.durationMs
             payload["planId"] = plan.planId
-            payload["planTitle"] = plan.title.take(60)
-            payload["planPriceDisplay"] = priceDisplay.ifBlank { plan.defaultPriceDisplay }.take(40)
-            payload["billingProductId"] = plan.productId.take(80)
-            payload["billingPurchaseToken"] = purchaseToken.take(512)
-            payload["billingOrderId"] = orderId.take(128)
-            payload["paymentStatus"] = "ACTIVE"
+            payload["planTitle"] = if (isAdmin) "Moderator Verified (Free)" else plan.title.take(60)
+            payload["planPriceDisplay"] = if (isAdmin) "Free" else priceDisplay.ifBlank { plan.defaultPriceDisplay }.take(40)
+            payload["billingProductId"] = if (isAdmin) "moderator_free" else plan.productId.take(80)
+            payload["billingPurchaseToken"] = if (isAdmin) "MODERATOR_AUTO_VERIFIED" else purchaseToken.take(512)
+            payload["billingOrderId"] = if (isAdmin) "MODERATOR_FREE" else orderId.take(128)
+            payload["paymentStatus"] = if (isAdmin) "MODERATOR_VERIFIED" else "ACTIVE"
             payload["verificationStatus"] = "VERIFIED"
             payload["paidUntilMs"] = paidUntil
             payload["updatedAt"] = FieldValue.serverTimestamp()

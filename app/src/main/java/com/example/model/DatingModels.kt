@@ -842,6 +842,21 @@ enum class BlueTickPlan(
             "Highest impersonation protection & support priority",
             "Lowest monthly rate across Kindred"
         )
+    ),
+    STARTER_EUR199(
+        planId = "starter_eur199",
+        productId = "kindred_verified_eur199",
+        tier = "BLUE_STARTER",
+        title = "Blue Tick Creator",
+        defaultPriceDisplay = "€1.99",
+        billingPeriodLabel = "Billed monthly",
+        savingsBadge = "€1.99",
+        durationMs = 31L * 24L * 60L * 60L * 1000L,
+        features = listOf(
+            "Verified Blue Tick across profile, posts, reels & DMs",
+            "Verified phone + live selfie authenticity seal",
+            "Priority creator discovery placement"
+        )
     );
 
     companion object {
