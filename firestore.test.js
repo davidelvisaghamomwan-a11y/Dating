@@ -1784,3 +1784,108 @@ test("Reel comment likes use per-viewer subcollections on videoPosts and reject 
   });
   assert.strictEqual(finalComment.data().likeCount, 0);
 });
+
+test("Legacy account documents without userId or createdAt can still save profile preferences", async () => {
+  const legacyPrivate = (extra = {}) => ({
+    email: "legacy@example.com",
+    interestedIn: "Everyone",
+    minAgePref: 21,
+    maxAgePref: 38,
+    maxDistanceKm: 50,
+    exactLatitude: 37.7749,
+    exactLongitude: -122.4194,
+    updatedAt: pastDate(5000),
+    ...extra,
+  });
+
+  // Simulate accounts created by older builds: the rules used to read existing().userId and
+  // existing().createdAt unconditionally, so these documents could never be saved again.
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("users").doc(ALICE_UID).set(legacyPrivate());
+    await adminDb.collection("users").doc(BOB_UID).set(legacyPrivate({ userId: BOB_UID }));
+    await adminDb.collection("users").doc(CHARLIE_UID).set(legacyPrivate({ createdAt: pastDate(9000) }));
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      maxDistanceKm: 80,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      hideOnlineStatus: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("users").doc(CHARLIE_UID).update({
+      minAgePref: 25,
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Legacy public profiles without userId or createdAt can be updated without granting ownership", async () => {
+  const created = pastDate(10000);
+  const withoutIdentity = (uid) => {
+    const profile = makePublicProfile(uid, created);
+    delete profile.userId;
+    delete profile.createdAt;
+    return profile;
+  };
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    // Neither field, and one document for each individual missing field.
+    await adminDb.collection("publicProfiles").doc(ALICE_UID).set(withoutIdentity(ALICE_UID));
+    const bobProfile = makePublicProfile(BOB_UID, created);
+    delete bobProfile.createdAt;
+    await adminDb.collection("publicProfiles").doc(BOB_UID).set(bobProfile);
+    const charlieProfile = makePublicProfile(CHARLIE_UID, created);
+    delete charlieProfile.userId;
+    await adminDb.collection("publicProfiles").doc(CHARLIE_UID).set(charlieProfile);
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      bio: "Updated after the legacy-document fix.",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("publicProfiles").doc(BOB_UID).update({
+      displayName: "Bob Legacy",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("publicProfiles").doc(CHARLIE_UID).update({
+      cityLabel: "Oakland",
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Tolerating missing identity fields must not let anyone claim another account's document.
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(ALICE_UID).update({
+      bio: "Hijacked legacy profile",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      userId: BOB_UID,
+      updatedAt: pastDate(900),
+    })
+  );
+});

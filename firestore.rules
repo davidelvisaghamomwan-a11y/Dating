@@ -92,9 +92,8 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Helpers ---
-    function isValidPrivateUser(data) {
-      return data.userId is string && isValidId(data.userId) &&
-             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+    function isValidPrivatePreferences(data) {
+      return (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
              data.interestedIn in ['Everyone', 'Women', 'Men', 'Non-binary'] &&
              data.minAgePref is int && data.minAgePref >= 18 && data.minAgePref <= 99 &&
              data.maxAgePref is int && data.maxAgePref >= data.minAgePref && data.maxAgePref <= 99 &&
@@ -102,6 +101,11 @@ service cloud.firestore {
              (!('hideOnlineStatus' in data) || data.hideOnlineStatus is bool) &&
              (!('exactLatitude' in data) || (data.exactLatitude is number && data.exactLatitude >= -90.0 && data.exactLatitude <= 90.0)) &&
              (!('exactLongitude' in data) || (data.exactLongitude is number && data.exactLongitude >= -180.0 && data.exactLongitude <= 180.0));
+    }
+
+    function isValidPrivateUser(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             isValidPrivatePreferences(data);
     }
 
     function isValidSharedProfileFields(data) {
@@ -388,9 +392,13 @@ service cloud.firestore {
 
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
-                       isValidPrivateUser(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       isValidPrivatePreferences(incoming()) &&
+                       // Accounts created by older builds may lack userId/createdAt. Treat a
+                       // missing identity field as legacy rather than failing every future save,
+                       // while still pinning the document to its owner and creation time.
+                       incoming().get('userId', request.auth.uid) == existing().get('userId', request.auth.uid) &&
+                       (!('userId' in existing()) || 'userId' in incoming()) &&
+                       (!('createdAt' in existing()) || incoming().get('createdAt', null) == existing().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'interestedIn', 'minAgePref', 'maxAgePref', 'maxDistanceKm', 'hideOnlineStatus', 'exactLatitude', 'exactLongitude', 'updatedAt']);
 
@@ -530,7 +538,11 @@ service cloud.firestore {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       return isOwner(userId) &&
              isValidId(userId) &&
-             request.resource.data.userId == resource.data.userId &&
+             // Legacy profiles may predate userId/createdAt. Missing values must not deny the
+             // owner's save, while a supplied userId still has to be their own.
+             request.resource.data.get('userId', request.auth.uid) == resource.data.get('userId', request.auth.uid) &&
+             (!('userId' in resource.data) || 'userId' in request.resource.data) &&
+             (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
              (!('createdAt' in resource.data) || !('createdAt' in request.resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
              request.resource.data.get('suspended', false) == resource.data.get('suspended', false) &&
              isValidTimestamp(request.resource.data.updatedAt) &&
@@ -542,7 +554,7 @@ service cloud.firestore {
     // 3. Public Discovery Profiles (Coarse coordinates, GeoHash index, up to 12 photos)
     match /publicProfiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && (existing().discoverable == true || isAdmin());
+      allow list: if isSignedIn() && (existing().get('discoverable', false) == true || isAdmin());
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
