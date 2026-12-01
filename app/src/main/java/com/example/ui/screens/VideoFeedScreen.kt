@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -329,7 +330,8 @@ fun VideoFeedScreen(
                         isModerator = isModerator,
                         onModeratorDelete = onModeratorDeletePost?.let { cb ->
                             { reason, details -> cb(post, reason, details) }
-                        }
+                        },
+                        onStatusMessage = onStatusMessage
                     )
                 }
             }
@@ -620,7 +622,8 @@ private fun ReelPageItem(
     onToggleFollow: () -> Unit,
     onOpenComments: () -> Unit,
     isModerator: Boolean = false,
-    onModeratorDelete: ((reason: String, details: String) -> Unit)? = null
+    onModeratorDelete: ((reason: String, details: String) -> Unit)? = null,
+    onStatusMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -926,9 +929,9 @@ private fun ReelPageItem(
                             }
                             if (displayAuthorName.isNotBlank()) {
                                 Text(
-                                    text = displayAuthorName,
+                                    text = if (post.isSponsored) "Sponsored • Paid partnership" else displayAuthorName,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.78f),
+                                    color = if (post.isSponsored) Color(0xFF8E8E93) else Color.White.copy(alpha = 0.78f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -985,6 +988,47 @@ private fun ReelPageItem(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
+                }
+
+                if (post.isSponsored) {
+                    Button(
+                        onClick = {
+                            val targetUrl = post.sponsorUrl.takeIf { it.isNotBlank() } ?: "https://www.kindredapp.example"
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+                                context.startActivity(intent)
+                            }.onFailure {
+                                onStatusMessage("Opening sponsored link...")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0095F6), // Instagram Blue Ad CTA
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 4.dp)
+                            .testTag("reel_ad_cta_button_${post.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = post.sponsorCtaLabel.ifBlank { "Shop Now" },
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

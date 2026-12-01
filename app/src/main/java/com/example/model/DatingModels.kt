@@ -513,6 +513,10 @@ data class VideoPost(
     val likedByUids: List<String> = emptyList(),
     val savedByUids: List<String> = emptyList(),
     val commentCount: Long = 0L,
+    val isSponsored: Boolean = false,
+    val sponsorCtaLabel: String = "Shop Now",
+    val sponsorUrl: String = "",
+    val sponsorBrandName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
