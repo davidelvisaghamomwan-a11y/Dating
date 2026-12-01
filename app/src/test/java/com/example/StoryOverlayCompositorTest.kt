@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.util.StoryCropRect
 import com.example.util.StoryFilterPreset
 import com.example.util.StoryOverlayCompositor
 import org.junit.Assert.assertEquals
@@ -59,5 +60,51 @@ class StoryOverlayCompositorTest {
             assertEquals("${preset.label} alpha scale", 1f, values[18])
             assertEquals("${preset.label} alpha offset", 0f, values[19])
         }
+    }
+
+    @Test
+    fun centeredCropKeepsTheWholeFrameWhenTheAspectMatches() {
+        val crop = StoryOverlayCompositor.centeredCrop(1080, 1920, 1080f / 1920f)
+        assertEquals(StoryCropRect(0, 0, 1080, 1920), crop)
+    }
+
+    @Test
+    fun centeredCropTrimsTheSidesOfALandscapeFrame() {
+        // A 4:3 photo filling a 9:16 canvas loses its sides and keeps its full height.
+        val crop = StoryOverlayCompositor.centeredCrop(1600, 1200, 9f / 16f)
+        assertEquals(0, crop.top)
+        assertEquals(1200, crop.height)
+        assertEquals(675, crop.width)
+        assertEquals((1600 - 675) / 2, crop.left)
+    }
+
+    @Test
+    fun centeredCropTrimsTheTopAndBottomOfAVeryTallFrame() {
+        // A 1:3 strip filling a 9:16 canvas keeps its full width.
+        val crop = StoryOverlayCompositor.centeredCrop(1080, 3240, 9f / 16f)
+        assertEquals(0, crop.left)
+        assertEquals(1080, crop.width)
+        assertEquals(1920, crop.height)
+        assertEquals((3240 - 1920) / 2, crop.top)
+    }
+
+    @Test
+    fun centeredCropFallsBackToTheWholeFrameWithoutAUsableAspect() {
+        assertEquals(
+            StoryCropRect(0, 0, 640, 480),
+            StoryOverlayCompositor.centeredCrop(640, 480, null)
+        )
+        assertEquals(
+            StoryCropRect(0, 0, 640, 480),
+            StoryOverlayCompositor.centeredCrop(640, 480, 0f)
+        )
+    }
+
+    @Test
+    fun centeredCropAlwaysStaysInsideTheFrame() {
+        val crop = StoryOverlayCompositor.centeredCrop(3, 2, 100f)
+        assertTrue(crop.left >= 0 && crop.top >= 0)
+        assertTrue(crop.left + crop.width <= 3)
+        assertTrue(crop.top + crop.height <= 2)
     }
 }

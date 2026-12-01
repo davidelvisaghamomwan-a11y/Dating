@@ -6,20 +6,14 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.Typeface
+import kotlin.math.roundToInt
 
-/** One emoji placed on the story canvas, positioned as a fraction of the frame. */
+/** One emoji placed on the story canvas, positioned as a fraction of the visible frame. */
 data class StoryEmojiPlacement(
     val emoji: String,
     val xFraction: Float,
     val yFraction: Float
-)
-
-/** A track shown on the story's music sticker. Audio itself is not attached. */
-data class StoryMusicTrack(
-    val title: String,
-    val artist: String
 )
 
 /**
@@ -33,15 +27,22 @@ class StoryFilterPreset(
     val isOriginal: Boolean = false
 )
 
+/** Region of the source frame that the composer preview actually shows. */
+data class StoryCropRect(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int
+)
+
 /**
- * Draws a story frame the way the editor preview shows it: filtered media plus emoji
- * stickers and a music sticker, flattened into one bitmap so the story document keeps
- * uploading a single image and the Firestore rules stay untouched.
+ * Draws a story frame the way the editor preview shows it: the media cropped to the preview's
+ * aspect ratio, the chosen filter, then the emoji stickers, flattened into one bitmap so the
+ * story document keeps uploading a single image and the Firestore rules stay untouched.
  */
 object StoryOverlayCompositor {
 
     const val EMOJI_SIZE_FRACTION = 0.16f
-    const val MUSIC_CENTER_Y_FRACTION = 0.84f
 
     private fun identity(): FloatArray = floatArrayOf(
         1f, 0f, 0f, 0f, 0f,
@@ -134,14 +135,53 @@ object StoryOverlayCompositor {
         return ColorMatrix(scaled)
     }
 
+    /**
+     * The part of a [width] x [height] frame that the preview shows when it fills the canvas
+     * with ContentScale.Crop: centred, keeping the full height or width and trimming the long
+     * side. Passing a null or invalid aspect keeps the whole frame.
+     */
+    fun centeredCrop(width: Int, height: Int, targetAspectFraction: Float?): StoryCropRect {
+        val frame = StoryCropRect(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
+        if (targetAspectFraction == null || targetAspectFraction <= 0f) return frame
+        val sourceAspect = frame.width.toFloat() / frame.height.toFloat()
+        return when {
+            sourceAspect > targetAspectFraction -> {
+                // Wider than the preview: trim the sides.
+                val croppedWidth = (frame.height * targetAspectFraction).roundToInt()
+                    .coerceIn(1, frame.width)
+                frame.copy(left = (frame.width - croppedWidth) / 2, width = croppedWidth)
+            }
+
+            sourceAspect < targetAspectFraction -> {
+                // Taller than the preview: trim the top and bottom.
+                val croppedHeight = (frame.width / targetAspectFraction).roundToInt()
+                    .coerceIn(1, frame.height)
+                frame.copy(top = (frame.height - croppedHeight) / 2, height = croppedHeight)
+            }
+
+            else -> frame
+        }
+    }
+
     fun compose(
         source: Bitmap,
         filterIndex: Int,
         emojis: List<StoryEmojiPlacement>,
-        music: StoryMusicTrack?
+        targetAspectFraction: Float? = null
     ): Bitmap {
-        val width = source.width.coerceAtLeast(1)
-        val height = source.height.coerceAtLeast(1)
+        val crop = centeredCrop(source.width, source.height, targetAspectFraction)
+        val isWholeFrame = crop.left == 0 &&
+            crop.top == 0 &&
+            crop.width == source.width &&
+            crop.height == source.height
+        val visible = if (isWholeFrame) {
+            source
+        } else {
+            Bitmap.createBitmap(source, crop.left, crop.top, crop.width, crop.height)
+        }
+
+        val width = visible.width.coerceAtLeast(1)
+        val height = visible.height.coerceAtLeast(1)
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
 
@@ -150,7 +190,7 @@ object StoryOverlayCompositor {
         if (filter != null && !filter.isOriginal) {
             imagePaint.colorFilter = ColorMatrixColorFilter(toAndroidColorMatrix(filter.values))
         }
-        canvas.drawBitmap(source, 0f, 0f, imagePaint)
+        canvas.drawBitmap(visible, 0f, 0f, imagePaint)
 
         if (emojis.isNotEmpty()) {
             val textSize = width * EMOJI_SIZE_FRACTION
@@ -167,72 +207,7 @@ object StoryOverlayCompositor {
             }
         }
 
-        if (music != null) {
-            drawMusicSticker(canvas, width, height, music)
-        }
-
+        if (visible !== source && !visible.isRecycled) visible.recycle()
         return output
-    }
-
-    private fun drawMusicSticker(
-        canvas: Canvas,
-        width: Int,
-        height: Int,
-        music: StoryMusicTrack
-    ) {
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = width * 0.040f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = Color.WHITE
-        }
-        val artistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = width * 0.032f
-            typeface = Typeface.DEFAULT
-            color = Color.argb(210, 255, 255, 255)
-        }
-        val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = width * 0.050f
-            typeface = Typeface.DEFAULT
-            color = Color.WHITE
-        }
-
-        val horizontalPadding = width * 0.032f
-        val gap = width * 0.014f
-        val noteWidth = notePaint.measureText("♫")
-        val textWidth = maxOf(
-            titlePaint.measureText(music.title),
-            artistPaint.measureText(music.artist)
-        )
-        val pillHeight = width * 0.13f
-        val pillWidth = horizontalPadding * 2f + noteWidth + gap + textWidth
-        val centerX = width * 0.5f
-        val centerY = height * MUSIC_CENTER_Y_FRACTION
-        val pill = RectF(
-            centerX - pillWidth / 2f,
-            centerY - pillHeight / 2f,
-            centerX + pillWidth / 2f,
-            centerY + pillHeight / 2f
-        )
-        canvas.drawRoundRect(
-            pill,
-            pillHeight / 2f,
-            pillHeight / 2f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 0, 0, 0) }
-        )
-        canvas.drawText(
-            "♫",
-            pill.left + horizontalPadding,
-            centerY + notePaint.textSize * 0.35f,
-            notePaint
-        )
-        val textLeft = pill.left + horizontalPadding + noteWidth + gap
-        val titleBaseline = centerY - gap * 0.2f
-        canvas.drawText(music.title, textLeft, titleBaseline, titlePaint)
-        canvas.drawText(
-            music.artist,
-            textLeft,
-            titleBaseline + artistPaint.textSize * 1.35f,
-            artistPaint
-        )
     }
 }

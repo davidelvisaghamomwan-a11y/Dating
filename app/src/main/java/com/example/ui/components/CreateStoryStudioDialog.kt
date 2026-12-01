@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.util.Size
 import android.view.ViewGroup
 import android.widget.VideoView
@@ -69,7 +68,6 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Tune
@@ -128,9 +126,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.model.PublicProfile
 import com.example.util.PreparedVideoUpload
-import com.example.util.StoryAudioMuxer
 import com.example.util.StoryEmojiPlacement
-import com.example.util.StoryMusicTrack
 import com.example.util.StoryOverlayCompositor
 import com.example.util.MediaImageHelper
 import com.example.util.VideoClipHelper
@@ -165,8 +161,7 @@ private const val MAX_STORY_FRAMES = 10
 private enum class StoryEditorTool {
     NONE,
     FILTERS,
-    EMOJI,
-    MUSIC
+    EMOJI
 }
 
 /** One emoji sticker placed on the story frame, positioned as a fraction of the canvas. */
@@ -181,16 +176,6 @@ private val storyEmojiPalette = listOf(
     "😭", "😮", "😴", "🔥", "✨", "💯",
     "❤️", "💔", "🎉", "🎵", "🌈", "☀️",
     "🌙", "⭐", "🍕", "☕", "🐶", "👑"
-)
-
-/** Fictional tracks for the music sticker; no licensed audio is bundled. */
-private val storyMusicCatalog = listOf(
-    StoryMusicTrack("Golden Hour", "Kindred Sessions"),
-    StoryMusicTrack("Late Drive", "Neon Coast"),
-    StoryMusicTrack("Soft Focus", "Mellow Fields"),
-    StoryMusicTrack("City Lights", "Avenue 12"),
-    StoryMusicTrack("Sunday Morning", "Paper Planes"),
-    StoryMusicTrack("Afterglow", "Harbour Line")
 )
 
 private fun storyMediaPermissions(): Array<String> =
@@ -765,40 +750,6 @@ private fun StoryEmojiStickerOverlay(
     }
 }
 
-/** Music sticker drawn on the frame; the same pill is baked in by the compositor. */
-@Composable
-private fun StoryMusicStickerOverlay(track: StoryMusicTrack, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.45f))
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .testTag("story_music_sticker"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.MusicNote,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-        )
-        Column {
-            Text(
-                text = track.title,
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = track.artist,
-                color = Color.White.copy(alpha = 0.8f),
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-    }
-}
-
 @Composable
 private fun StoryToolPill(
     label: String,
@@ -945,102 +896,6 @@ private fun StoryEmojiPanel(
 }
 
 @Composable
-private fun StoryMusicPanel(
-    selected: StoryMusicTrack?,
-    onSelect: (StoryMusicTrack?) -> Unit,
-    audioLabel: String?,
-    showStickerCatalog: Boolean,
-    audioHint: String,
-    onPickAudio: () -> Unit,
-    onClearAudio: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("story_music_panel"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = if (showStickerCatalog) "Music sticker" else "Audio",
-            color = Color.White.copy(alpha = 0.85f),
-            style = MaterialTheme.typography.labelSmall
-        )
-        if (showStickerCatalog) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    StoryMusicChip(
-                        label = "No music",
-                        selected = selected == null,
-                        onClick = { onSelect(null) }
-                    )
-                }
-                items(count = storyMusicCatalog.size) { index ->
-                    val track = storyMusicCatalog[index]
-                    StoryMusicChip(
-                        label = "${track.title} · ${track.artist}",
-                        selected = selected == track,
-                        onClick = { onSelect(track) }
-                    )
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StoryMusicChip(
-                label = audioLabel?.let { "Audio: $it" } ?: "Add audio from device",
-                selected = audioLabel != null,
-                onClick = onPickAudio,
-                tag = "story_audio_pick"
-            )
-            if (audioLabel != null) {
-                IconButton(onClick = onClearAudio, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Remove audio",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-        Text(
-            text = audioHint,
-            color = Color.White.copy(alpha = 0.6f),
-            style = MaterialTheme.typography.labelSmall
-        )
-    }
-}
-
-@Composable
-private fun StoryMusicChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    tag: String = "story_music_option"
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Color.White else Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.Black else Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-        )
-    }
-}
-
-@Composable
 fun CreateStoryStudioDialog(
     myProfile: PublicProfile?,
     currentUserId: String,
@@ -1082,30 +937,27 @@ fun CreateStoryStudioDialog(
     var previewError by remember { mutableStateOf<String?>(null) }
     var publishLabel by remember { mutableStateOf<String?>(null) }
 
-    // Story editor: filter, emoji stickers and a music sticker, baked into the frame on share.
+    // Story editor: filter and emoji stickers, baked into the frame on share.
     var editorTool by remember { mutableStateOf(StoryEditorTool.NONE) }
     var storyFilterIndex by remember { mutableStateOf(0) }
     var storyEmojis by remember { mutableStateOf<List<StoryEmojiSticker>>(emptyList()) }
-    var storyMusic by remember { mutableStateOf<StoryMusicTrack?>(null) }
     // Frames queued by Select mode; they are posted together from the editor preview.
     var batchFrames by remember { mutableStateOf<List<StoryGalleryItem>>(emptyList()) }
-    var storyAudioUri by remember { mutableStateOf<Uri?>(null) }
-    var storyAudioLabel by remember { mutableStateOf<String?>(null) }
-    // Set while the share waits for the user to choose what to do about failed audio.
-    var audioFailure by remember { mutableStateOf<String?>(null) }
-    var audioDecision by remember {
-        mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null)
-    }
     var photoCanvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     fun resetStoryEdits() {
         editorTool = StoryEditorTool.NONE
         storyFilterIndex = 0
         storyEmojis = emptyList()
-        storyMusic = null
-        storyAudioUri = null
-        storyAudioLabel = null
     }
+
+    /** Aspect the preview shows, so a baked frame is cropped exactly like the canvas. */
+    fun previewAspectFraction(): Float? =
+        if (photoCanvasSize.width > 0 && photoCanvasSize.height > 0) {
+            photoCanvasSize.width.toFloat() / photoCanvasSize.height.toFloat()
+        } else {
+            null
+        }
 
     // The composer opens on the camera roll, like tapping + -> Story.
     var startScreen by remember { mutableStateOf(StoryStartScreen.GALLERY) }
@@ -1279,26 +1131,6 @@ fun CreateStoryStudioDialog(
             } else {
                 processPhotoUri(uri)
             }
-        }
-    }
-
-    // Real audio for video frames: the picked file replaces the clip's own sound track.
-    val storyAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            storyAudioUri = uri
-            storyAudioLabel = runCatching {
-                context.contentResolver
-                    .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            }.getOrNull() ?: uri.lastPathSegment ?: "Selected audio"
         }
     }
 
@@ -1494,7 +1326,7 @@ fun CreateStoryStudioDialog(
                         source = base,
                         filterIndex = filterIndex,
                         emojis = emojis,
-                        music = null
+                        targetAspectFraction = previewAspectFraction()
                     )
                     MediaImageHelper.compressBitmapToDataUrl(
                         composed,
@@ -1986,14 +1818,6 @@ fun CreateStoryStudioDialog(
                                             }
                                         )
                                     }
-                                    storyMusic?.let { track ->
-                                        StoryMusicStickerOverlay(
-                                            track = track,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .padding(bottom = 120.dp)
-                                        )
-                                    }
                                 }
                             }
                         } else if (vidUpload != null) {
@@ -2091,12 +1915,12 @@ fun CreateStoryStudioDialog(
                                     val photo = capturedPhotoDataUrl
                                     val vid = capturedVideo
                                     val hasStoryEdits = storyFilterIndex != 0 ||
-                                        storyEmojis.isNotEmpty() ||
-                                        storyMusic != null
+                                        storyEmojis.isNotEmpty()
                                      scope.launch {
                                          try {
-                                             // Bake the filter, emoji stickers and music sticker into the
-                                             // image so a story still uploads one photo document.
+                                             // Bake the filter and emoji stickers into the image,
+                                             // cropped like the preview, so a story still uploads
+                                             // one photo document.
                                              val photoPayload = if (photo != null && hasStoryEdits) {
                                                  kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                                                      runCatching {
@@ -2108,7 +1932,7 @@ fun CreateStoryStudioDialog(
                                                              emojis = storyEmojis.map {
                                                                  StoryEmojiPlacement(it.emoji, it.x, it.y)
                                                              },
-                                                             music = storyMusic
+                                                             targetAspectFraction = previewAspectFraction()
                                                          )
                                                          MediaImageHelper.compressBitmapToDataUrl(
                                                              composed,
@@ -2124,52 +1948,6 @@ fun CreateStoryStudioDialog(
                                                  previewError = "Could not apply your story edits. Try again."
                                                  isPublishing = false
                                                  return@launch
-                                             }
-                                             // Real audio: swap the clip's sound for the picked track. Picture
-                                             // samples are copied, not re-encoded, so this stays lossless.
-                                             // A failure here must never throw the story away: the share
-                                             // pauses and asks whether to post with the original sound.
-                                             val audioUri = storyAudioUri
-                                             var uploadVid = vid
-                                             if (vid != null && audioUri != null) {
-                                                 val muxResult = StoryAudioMuxer.attachAudio(
-                                                     context = context,
-                                                     videoFile = vid.localCachedFile,
-                                                     audioUri = audioUri
-                                                 )
-                                                 var audioError = muxResult.exceptionOrNull()
-                                                     ?.localizedMessage
-                                                     ?.takeIf { it.isNotBlank() }
-                                                 muxResult.getOrNull()?.let { muxedFile ->
-                                                     VideoClipHelper.prepareVideoForUpload(
-                                                         context = context,
-                                                         uri = Uri.fromFile(muxedFile),
-                                                         cacheKey = "story_audio_${System.currentTimeMillis()}"
-                                                     ).onSuccess { prepared -> uploadVid = prepared }
-                                                         .onFailure { err ->
-                                                             audioError = err.localizedMessage
-                                                                 ?.takeIf { it.isNotBlank() }
-                                                                 ?: "This video could not be prepared with the new audio."
-                                                         }
-                                                     com.example.data.CloudMediaStorageService
-                                                         .cleanupTempFileBestEffort(muxedFile)
-                                                 }
-                                                 if (uploadVid === vid) {
-                                                     val message = audioError
-                                                         ?: "This video could not be prepared with the new audio."
-                                                     isPublishing = false
-                                                     val decision = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                                                     audioDecision = decision
-                                                     audioFailure = message
-                                                     val shareWithoutAudio = decision.await()
-                                                     audioDecision = null
-                                                     audioFailure = null
-                                                     if (!shareWithoutAudio) return@launch
-                                                     // Post the clip as recorded, without the audio.
-                                                     storyAudioUri = null
-                                                     storyAudioLabel = null
-                                                     isPublishing = true
-                                                 }
                                              }
                                              kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
                                                  if (photoPayload != null) {
@@ -2192,11 +1970,10 @@ fun CreateStoryStudioDialog(
                                                      }
                                                      while (!done) { kotlinx.coroutines.delay(100L) }
                                                  } else if (vid != null) {
-                                                     val videoToPost = uploadVid ?: vid
                                                      var done = false
                                                      val vidWithRes = onPostVideoStoryWithResult
                                                      if (vidWithRes != null) {
-                                                         vidWithRes(videoToPost, cap) { success, errMsg ->
+                                                         vidWithRes(vid, cap) { success, errMsg ->
                                                              done = true
                                                              isPublishing = false
                                                              if (success) {
@@ -2209,7 +1986,7 @@ fun CreateStoryStudioDialog(
                                                              }
                                                          }
                                                      } else {
-                                                         onPostVideoStory(videoToPost, cap) { success ->
+                                                         onPostVideoStory(vid, cap) { success ->
                                                              done = true
                                                              isPublishing = false
                                                              if (success) {
@@ -2223,9 +2000,6 @@ fun CreateStoryStudioDialog(
                                                          }
                                                      }
                                                      while (!done) { kotlinx.coroutines.delay(100L) }
-                                                     if (videoToPost !== vid) {
-                                                         VideoClipHelper.cleanupPreparedUpload(videoToPost)
-                                                     }
                                                  } else {
                                                      isPublishing = false
                                                  }
@@ -2305,25 +2079,6 @@ fun CreateStoryStudioDialog(
                                         )
                                     },
                                     onClear = { storyEmojis = emptyList() }
-                                )
-                            }
-
-                            if (editorTool == StoryEditorTool.MUSIC) {
-                                StoryMusicPanel(
-                                    selected = storyMusic,
-                                    onSelect = { storyMusic = it },
-                                    audioLabel = storyAudioLabel,
-                                    showStickerCatalog = photoData != null,
-                                    audioHint = if (photoData != null) {
-                                        "Audio plays on video frames; a photo frame keeps the sticker only."
-                                    } else {
-                                        "Replaces your video's own sound when you share; the preview still plays the original."
-                                    },
-                                    onPickAudio = { storyAudioLauncher.launch(arrayOf("audio/*")) },
-                                    onClearAudio = {
-                                        storyAudioUri = null
-                                        storyAudioLabel = null
-                                    }
                                 )
                             }
 
@@ -2448,44 +2203,6 @@ fun CreateStoryStudioDialog(
                             }
                         }
                     }
-                }
-
-                audioFailure?.let { message ->
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { audioDecision?.complete(false) },
-                        title = { Text("Couldn't add this audio") },
-                        text = {
-                            Text(
-                                "$message\n\nYou can share the clip with its own sound, or pick a different " +
-                                    "audio file. Your story stays here until you choose."
-                            )
-                        },
-                        confirmButton = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                androidx.compose.material3.TextButton(
-                                    onClick = {
-                                        audioDecision?.complete(false)
-                                        storyAudioLauncher.launch(arrayOf("audio/*"))
-                                    }
-                                ) {
-                                    Text("Pick another file")
-                                }
-                                androidx.compose.material3.TextButton(
-                                    onClick = { audioDecision?.complete(true) },
-                                    modifier = Modifier.testTag("story_audio_share_without")
-                                ) {
-                                    Text("Share without audio")
-                                }
-                            }
-                        },
-                        dismissButton = {
-                            androidx.compose.material3.TextButton(
-                                onClick = { audioDecision?.complete(false) }
-                            ) {
-                                Text("Cancel")
-                            }
-                        }
-                    )
                 }
 
                 previewError?.let { errText ->
