@@ -1,11 +1,14 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import android.util.Size
 import android.view.ViewGroup
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +33,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,12 +51,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -74,14 +83,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -94,11 +106,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
 import com.example.model.PublicProfile
-import com.example.ui.theme.CoralRose
 import com.example.util.PreparedVideoUpload
 import com.example.util.MediaImageHelper
 import com.example.util.VideoClipHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -110,12 +123,425 @@ private enum class StoryCaptureMode {
     VIDEO
 }
 
+/** Which screen the composer opens on: the camera roll grid or the live camera. */
+private enum class StoryStartScreen {
+    GALLERY,
+    CAMERA
+}
+
+private data class StoryGalleryItem(
+    val uri: Uri,
+    val isVideo: Boolean,
+    val durationMs: Long,
+    val dateAddedSeconds: Long
+)
+
+private const val MAX_STORY_FRAMES = 10
+
+private fun storyMediaPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        )
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+private fun hasStoryMediaPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val imagesGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_MEDIA_IMAGES
+        ) == PackageManager.PERMISSION_GRANTED
+        val videosGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_MEDIA_VIDEO
+        ) == PackageManager.PERMISSION_GRANTED
+        // Android 14+ lets the user share only selected items; that still gives us a grid.
+        val partialGranted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            ) == PackageManager.PERMISSION_GRANTED
+        // Either grant is enough: the grid simply shows the media types the user allowed.
+        return imagesGranted || videosGranted || partialGranted
+    }
+    return ContextCompat.checkSelfPermission(
+        context, Manifest.permission.READ_EXTERNAL_STORAGE
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+/** Recent camera-roll photos and videos, newest first, for the story gallery grid. */
+private fun loadRecentStoryMedia(context: Context, limit: Int): List<StoryGalleryItem> {
+    val items = ArrayList<StoryGalleryItem>(limit)
+    runCatching {
+        context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_ADDED),
+            null,
+            null,
+            "${MediaStore.Images.Media.DATE_ADDED} DESC"
+        )?.use { cursor ->
+            while (items.size < limit && cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                items += StoryGalleryItem(
+                    uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
+                    isVideo = false,
+                    durationMs = 0L,
+                    dateAddedSeconds = cursor.getLong(1)
+                )
+            }
+        }
+    }
+    runCatching {
+        context.contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DATE_ADDED,
+                MediaStore.Video.Media.DURATION
+            ),
+            null,
+            null,
+            "${MediaStore.Video.Media.DATE_ADDED} DESC"
+        )?.use { cursor ->
+            while (items.size < limit * 2 && cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                items += StoryGalleryItem(
+                    uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id),
+                    isVideo = true,
+                    durationMs = cursor.getLong(2),
+                    dateAddedSeconds = cursor.getLong(1)
+                )
+            }
+        }
+    }
+    return items.sortedByDescending { it.dateAddedSeconds }.take(limit)
+}
+
+private fun formatStoryDuration(durationMs: Long): String {
+    val totalSeconds = (durationMs / 1_000L).coerceAtLeast(0L)
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
 private class CaptureStoryVideoContract : ActivityResultContracts.CaptureVideo() {
     override fun createIntent(context: Context, input: Uri): Intent {
         return super.createIntent(context, input).apply {
             putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1)
             putExtra(MediaStore.EXTRA_DURATION_LIMIT, MAX_STORY_VIDEO_SECONDS)
         }
+    }
+}
+
+/** Instagram-style segmented control for the capture mode. */
+@Composable
+private fun StoryModePill(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = when {
+            selected -> Color.Black
+            enabled -> Color.White.copy(alpha = 0.85f)
+            else -> Color.White.copy(alpha = 0.4f)
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Color.White else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .testTag("story_mode_${label.lowercase()}")
+    )
+}
+
+/** Camera-roll first screen: recent photos/videos, a Camera tile and multi-frame selection. */
+@Composable
+private fun StoryGalleryScreen(
+    items: List<StoryGalleryItem>,
+    isLoading: Boolean,
+    hasAccess: Boolean,
+    selectionMode: Boolean,
+    selected: List<StoryGalleryItem>,
+    onClose: () -> Unit,
+    onToggleSelectionMode: () -> Unit,
+    onCamera: () -> Unit,
+    onItemClick: (StoryGalleryItem) -> Unit,
+    onToggleItem: (StoryGalleryItem) -> Unit,
+    onRequestAccess: () -> Unit,
+    onOpenSystemPicker: () -> Unit,
+    onPostSelected: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = "Close story composer", tint = Color.White)
+            }
+            Text(
+                text = "New story",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (selectionMode) "Cancel" else "Select",
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clickable(onClick = onToggleSelectionMode)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("story_select_toggle")
+            )
+        }
+
+        when {
+            !hasAccess -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Allow access to your photos and videos to pick a story frame",
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = onRequestAccess,
+                        colors = ButtonDefaults.buttonColors(containerColor = StoryInstagramBlue)
+                    ) {
+                        Text("Allow access")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onOpenSystemPicker) {
+                        Text("Choose from Gallery", color = Color.White)
+                    }
+                }
+            }
+
+            isLoading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = StoryInstagramBlue)
+                }
+            }
+
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    item(key = "camera_tile") {
+                        StoryCameraTile(onClick = onCamera)
+                    }
+                    items(items, key = { it.uri.toString() }) { item ->
+                        val selectedIndex = selected.indexOfFirst { it.uri == item.uri }
+                        StoryGalleryTile(
+                            item = item,
+                            selectionIndex = if (selectedIndex >= 0) selectedIndex + 1 else null,
+                            selectionMode = selectionMode,
+                            onClick = { if (selectionMode) onToggleItem(item) else onItemClick(item) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectionMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (selected.isEmpty()) "Select frames" else "${selected.size} selected",
+                    color = Color.White.copy(alpha = 0.8f),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = onPostSelected,
+                    enabled = selected.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = StoryInstagramBlue, contentColor = Color.White)
+                ) {
+                    Text(
+                        text = if (selected.isEmpty()) "Add to story" else "Add to story (${selected.size})",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryCameraTile(onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .background(Color(0xFF262626))
+            .clickable(onClick = onClick)
+            .testTag("story_camera_tile"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            Icons.Filled.PhotoCamera,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(30.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Camera",
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun StoryGalleryTile(
+    item: StoryGalleryItem,
+    selectionIndex: Int?,
+    selectionMode: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .background(Color(0xFF1C1C1E))
+            .clickable(onClick = onClick)
+    ) {
+        StoryMediaThumbnail(
+            uri = item.uri,
+            isVideo = item.isVideo,
+            modifier = Modifier.fillMaxSize()
+        )
+        if (item.isVideo) {
+            Text(
+                text = formatStoryDuration(item.durationMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+        if (selectionMode) {
+            if (selectionIndex != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .border(3.dp, StoryInstagramBlue)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (selectionIndex != null) StoryInstagramBlue else Color.Black.copy(alpha = 0.35f))
+                    .border(1.5.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selectionIndex != null) {
+                    Text(
+                        text = selectionIndex.toString(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryMediaThumbnail(uri: Uri, isVideo: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    if (isVideo) {
+        val frame by produceState<android.graphics.Bitmap?>(initialValue = null, uri) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    runCatching {
+                        context.contentResolver.loadThumbnail(uri, Size(240, 240), null)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+            }
+        }
+        val bitmap = frame
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = modifier
+            )
+        } else {
+            Box(
+                modifier = modifier.background(Color(0xFF2A2A2A)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.Videocam,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    } else {
+        AsyncImage(
+            model = uri,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
     }
 }
 
@@ -159,6 +585,16 @@ fun CreateStoryStudioDialog(
     var capturedVideo by remember { mutableStateOf<PreparedVideoUpload?>(null) }
     var captionDraft by remember { mutableStateOf("") }
     var previewError by remember { mutableStateOf<String?>(null) }
+    var publishLabel by remember { mutableStateOf<String?>(null) }
+
+    // The composer opens on the camera roll, like tapping + -> Story.
+    var startScreen by remember { mutableStateOf(StoryStartScreen.GALLERY) }
+    var hasMediaAccess by remember { mutableStateOf(hasStoryMediaPermission(context)) }
+    var mediaPermissionRequested by remember { mutableStateOf(false) }
+    var galleryItems by remember { mutableStateOf<List<StoryGalleryItem>>(emptyList()) }
+    var isLoadingGallery by remember { mutableStateOf(true) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedItems by remember { mutableStateOf<List<StoryGalleryItem>>(emptyList()) }
 
     var pendingSystemPhotoFile by remember { mutableStateOf<File?>(null) }
     var pendingSystemVideoFile by remember { mutableStateOf<File?>(null) }
@@ -167,6 +603,7 @@ fun CreateStoryStudioDialog(
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var isRecordingVideo by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableStateOf(0) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
@@ -179,12 +616,37 @@ fun CreateStoryStudioDialog(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    LaunchedEffect(Unit) {
+    val mediaPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        mediaPermissionRequested = true
+        hasMediaAccess = hasStoryMediaPermission(context)
+    }
+
+    LaunchedEffect(startScreen) {
+        if (startScreen != StoryStartScreen.CAMERA) return@LaunchedEffect
         if (!hasCameraPermission && !permissionRequestedOnce) {
             permissionsLauncher.launch(
                 arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
             )
         }
+    }
+
+    LaunchedEffect(startScreen, hasMediaAccess) {
+        if (startScreen != StoryStartScreen.GALLERY) return@LaunchedEffect
+        if (!hasMediaAccess) {
+            isLoadingGallery = false
+            if (!mediaPermissionRequested) {
+                mediaPermissionRequested = true
+                mediaPermissionsLauncher.launch(storyMediaPermissions())
+            }
+            return@LaunchedEffect
+        }
+        isLoadingGallery = true
+        galleryItems = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            loadRecentStoryMedia(context, 60)
+        }
+        isLoadingGallery = false
     }
 
     DisposableEffect(Unit) {
@@ -281,7 +743,12 @@ fun CreateStoryStudioDialog(
         }
     }
 
-    LaunchedEffect(hasCameraPermission, useFrontCamera, captureMode) {
+    LaunchedEffect(hasCameraPermission, useFrontCamera, captureMode, startScreen) {
+        if (startScreen != StoryStartScreen.CAMERA) {
+            // Release the camera while the gallery is showing.
+            runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+            return@LaunchedEffect
+        }
         if (!hasCameraPermission) return@LaunchedEffect
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         try {
@@ -314,6 +781,16 @@ fun CreateStoryStudioDialog(
             }
         } catch (e: Exception) {
             previewError = "Camera setup failed: ${e.localizedMessage}"
+        }
+    }
+
+    // Drives the Instagram-style recording timer; the loop stops when recording stops.
+    LaunchedEffect(isRecordingVideo) {
+        recordingSeconds = 0
+        if (!isRecordingVideo) return@LaunchedEffect
+        while (true) {
+            delay(1_000L)
+            recordingSeconds++
         }
     }
 
@@ -376,6 +853,113 @@ fun CreateStoryStudioDialog(
             }
     }
 
+    suspend fun publishGalleryPhotoFrame(dataUrl: String, caption: String): String? =
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            var finished = false
+            fun finish(error: String?) {
+                if (finished) return
+                finished = true
+                if (continuation.isActive) continuation.resumeWith(Result.success(error))
+            }
+            val withResult = onPostPhotoStoryWithResult
+            if (withResult != null) {
+                withResult(dataUrl, caption) { success, message ->
+                    finish(if (success) null else (message ?: "Failed to upload photo story"))
+                }
+            } else {
+                onPostPhotoStory(dataUrl, caption) { success ->
+                    finish(if (success) null else "Failed to upload photo story")
+                }
+            }
+        }
+
+    suspend fun publishGalleryVideoFrame(prepared: PreparedVideoUpload, caption: String): String? =
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            var finished = false
+            fun finish(error: String?) {
+                if (finished) return
+                finished = true
+                if (continuation.isActive) continuation.resumeWith(Result.success(error))
+            }
+            val withResult = onPostVideoStoryWithResult
+            if (withResult != null) {
+                withResult(prepared, caption) { success, message ->
+                    finish(if (success) null else (message ?: "Failed to upload video story"))
+                }
+            } else {
+                onPostVideoStory(prepared, caption) { success ->
+                    finish(if (success) null else "Failed to upload video story")
+                }
+            }
+        }
+
+    /** Prepares one selected camera-roll item and posts it as a story frame. Returns an error message or null. */
+    suspend fun publishOneGalleryFrame(item: StoryGalleryItem): String? {
+        if (item.isVideo) {
+            val prepared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                VideoClipHelper.prepareVideoForUpload(
+                    context = context,
+                    uri = item.uri,
+                    cacheKey = "story_frame_${System.currentTimeMillis()}"
+                )
+            }.getOrElse { err -> return err.localizedMessage ?: "Could not prepare story video." }
+            return try {
+                kotlinx.coroutines.withTimeout(
+                    com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L
+                ) {
+                    publishGalleryVideoFrame(prepared, "")
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                "Upload timed out. Check network connection."
+            } finally {
+                VideoClipHelper.cleanupPreparedUpload(prepared)
+            }
+        }
+        val dataUrl = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            MediaImageHelper.compressUriForFeedPostDataUrl(context, item.uri, 1080, 220_000)
+        } ?: return "Could not load selected photo."
+        return try {
+            kotlinx.coroutines.withTimeout(
+                com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L
+            ) {
+                publishGalleryPhotoFrame(dataUrl, "")
+            }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            "Upload timed out. Check network connection."
+        }
+    }
+
+    fun publishSelectedFrames() {
+        if (selectedItems.isEmpty() || isPublishing) return
+        val frames = selectedItems.toList()
+        isPublishing = true
+        previewError = null
+        publishLabel = "Uploading frame 1 of ${frames.size}..."
+        scope.launch {
+            var failure: String? = null
+            var uploaded = 0
+            try {
+                for ((index, frame) in frames.withIndex()) {
+                    publishLabel = "Uploading frame ${index + 1} of ${frames.size}..."
+                    failure = publishOneGalleryFrame(frame)
+                    if (failure != null) break
+                    uploaded++
+                }
+            } finally {
+                isPublishing = false
+                publishLabel = null
+            }
+            if (failure == null) {
+                onDismiss()
+            } else {
+                previewError = failure
+                if (uploaded > 0) {
+                    onStatusMessage("$uploaded of ${frames.size} story frames posted.")
+                }
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = { if (!isPublishing) onDismiss() },
         properties = DialogProperties(
@@ -394,6 +978,60 @@ fun CreateStoryStudioDialog(
                 val vidUpload = capturedVideo
 
                 if (photoData == null && vidUpload == null) {
+                    if (startScreen == StoryStartScreen.GALLERY) {
+                        StoryGalleryScreen(
+                            items = galleryItems,
+                            isLoading = isLoadingGallery,
+                            hasAccess = hasMediaAccess,
+                            selectionMode = selectionMode,
+                            selected = selectedItems,
+                            onClose = onDismiss,
+                            onToggleSelectionMode = {
+                                selectionMode = !selectionMode
+                                if (!selectionMode) selectedItems = emptyList()
+                            },
+                            onCamera = {
+                                selectionMode = false
+                                selectedItems = emptyList()
+                                startScreen = StoryStartScreen.CAMERA
+                            },
+                            onItemClick = { item ->
+                                if (item.isVideo) processVideoUri(item.uri) else processPhotoUri(item.uri)
+                            },
+                            onToggleItem = { item ->
+                                val existingIndex = selectedItems.indexOfFirst { it.uri == item.uri }
+                                selectedItems = when {
+                                    existingIndex >= 0 ->
+                                        selectedItems.filterIndexed { index, _ -> index != existingIndex }
+                                    selectedItems.size >= MAX_STORY_FRAMES -> {
+                                        onStatusMessage("You can add up to $MAX_STORY_FRAMES frames to one story.")
+                                        selectedItems
+                                    }
+                                    else -> selectedItems + item
+                                }
+                            },
+                            onRequestAccess = {
+                                mediaPermissionRequested = true
+                                mediaPermissionsLauncher.launch(storyMediaPermissions())
+                            },
+                            onOpenSystemPicker = {
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            onPostSelected = {
+                                val single = selectedItems.singleOrNull()
+                                if (single != null) {
+                                    // One frame goes through the normal preview so it can get a caption.
+                                    selectedItems = emptyList()
+                                    selectionMode = false
+                                    if (single.isVideo) processVideoUri(single.uri) else processPhotoUri(single.uri)
+                                } else {
+                                    publishSelectedFrames()
+                                }
+                            }
+                        )
+                    } else {
                     if (hasCameraPermission) {
                         AndroidView(
                             factory = { ctx ->
@@ -444,35 +1082,124 @@ fun CreateStoryStudioDialog(
                         }
                     }
 
-                    Row(
+                    // Instagram-style scrims: the camera stays edge-to-edge while the controls
+                    // remain readable over bright or busy frames.
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(28.dp))
-                        }
-                        if (captureMode == StoryCaptureMode.PHOTO && hasCameraPermission) {
-                            IconButton(onClick = { flashEnabled = !flashEnabled }) {
-                                Icon(
-                                    imageVector = if (flashEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                                    contentDescription = "Flash",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
+                            .height(170.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)
                                 )
-                            }
-                        }
-                        if (hasCameraPermission) {
-                            IconButton(onClick = { useFrontCamera = !useFrontCamera }) {
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))
+                                )
+                            )
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.3f))
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Cameraswitch,
-                                    contentDescription = "Switch camera",
+                                    Icons.Filled.Close,
+                                    contentDescription = "Close story composer",
                                     tint = Color.White,
                                     modifier = Modifier.size(26.dp)
                                 )
+                            }
+                            if (captureMode == StoryCaptureMode.PHOTO && hasCameraPermission) {
+                                IconButton(
+                                    onClick = { flashEnabled = !flashEnabled },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.3f))
+                                        .testTag("story_flash_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (flashEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                                        contentDescription = if (flashEnabled) "Turn flash off" else "Turn flash on",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isRecordingVideo) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = 10.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(Color(0xFFFF3B30), CircleShape)
+                                )
+                                Text(
+                                    text = "0:${recordingSeconds.coerceAtMost(MAX_STORY_VIDEO_SECONDS).toString().padStart(2, '0')} / 0:30",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("story_recording_timer")
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.4f),
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Your story",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Icon(
+                                        Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -489,26 +1216,24 @@ fun CreateStoryStudioDialog(
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "PHOTO",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (captureMode == StoryCaptureMode.PHOTO) Color.White else Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier
-                                    .clickable { if (!isRecordingVideo) captureMode = StoryCaptureMode.PHOTO }
-                                    .padding(6.dp)
+                            StoryModePill(
+                                label = "PHOTO",
+                                selected = captureMode == StoryCaptureMode.PHOTO,
+                                enabled = !isRecordingVideo,
+                                onClick = { captureMode = StoryCaptureMode.PHOTO }
                             )
-                            Text(
-                                text = "VIDEO",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (captureMode == StoryCaptureMode.VIDEO) Color.White else Color.White.copy(alpha = 0.5f),
-                                modifier = Modifier
-                                    .clickable { captureMode = StoryCaptureMode.VIDEO }
-                                    .padding(6.dp)
+                            StoryModePill(
+                                label = "VIDEO",
+                                selected = captureMode == StoryCaptureMode.VIDEO,
+                                enabled = !isRecordingVideo,
+                                onClick = { captureMode = StoryCaptureMode.VIDEO }
                             )
                         }
 
@@ -521,23 +1246,27 @@ fun CreateStoryStudioDialog(
                         ) {
                             IconButton(
                                 onClick = {
-                                    galleryLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                    )
+                                    selectionMode = false
+                                    selectedItems = emptyList()
+                                    startScreen = StoryStartScreen.GALLERY
                                 },
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .background(Color.White.copy(alpha = 0.2f), CircleShape)
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.18f))
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                                    .testTag("story_gallery_button")
                             ) {
-                                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Add photo or video from gallery", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = "Open camera roll", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
 
                             Surface(
                                 shape = CircleShape,
-                                color = if (isRecordingVideo) CoralRose else Color.White,
+                                color = Color.Transparent,
                                 modifier = Modifier
-                                    .size(76.dp)
-                                    .border(4.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                                    .size(88.dp)
+                                    .border(4.dp, Color.White, CircleShape)
+                                    .testTag("story_shutter")
                                     .clickable {
                                         if (captureMode == StoryCaptureMode.PHOTO) {
                                             if (hasCameraPermission) capturePhotoX()
@@ -561,44 +1290,35 @@ fun CreateStoryStudioDialog(
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    if (isRecordingVideo) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .background(Color.White, RoundedCornerShape(4.dp))
-                                        )
-                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (isRecordingVideo) 30.dp else 72.dp)
+                                            .background(
+                                                color = if (isRecordingVideo) Color(0xFFFF3B30) else Color.White,
+                                                shape = if (isRecordingVideo) RoundedCornerShape(7.dp) else CircleShape
+                                            )
+                                    )
                                 }
                             }
 
                             IconButton(
-                                onClick = {
-                                    if (captureMode == StoryCaptureMode.PHOTO) {
-                                        runCatching {
-                                            val (file, uri) = VideoClipHelper.createCaptureStoryPhotoUri(context)
-                                            pendingSystemPhotoFile = file
-                                            takeSystemPhotoLauncher.launch(uri)
-                                        }
-                                    } else {
-                                        runCatching {
-                                            val (file, uri) = VideoClipHelper.createCaptureStoryVideoUri(context)
-                                            pendingSystemVideoFile = file
-                                            captureSystemVideoLauncher.launch(uri)
-                                        }
-                                    }
-                                },
+                                onClick = { useFrontCamera = !useFrontCamera },
+                                enabled = hasCameraPermission,
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .background(Color.White.copy(alpha = 0.2f), CircleShape)
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (hasCameraPermission) 0.18f else 0.08f))
+                                    .testTag("story_flip_camera")
                             ) {
                                 Icon(
-                                    imageVector = if (captureMode == StoryCaptureMode.PHOTO) Icons.Filled.PhotoCamera else Icons.Filled.Videocam,
-                                    contentDescription = "System Camera",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    imageVector = Icons.Filled.Cameraswitch,
+                                    contentDescription = "Switch camera",
+                                    tint = Color.White.copy(alpha = if (hasCameraPermission) 1f else 0.4f),
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                         }
+                    }
                     }
 
                 } else {
@@ -633,6 +1353,29 @@ fun CreateStoryStudioDialog(
                             )
                         }
 
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))
+                                    )
+                                )
+                        )
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -652,12 +1395,18 @@ fun CreateStoryStudioDialog(
                                 Icon(Icons.Filled.Close, contentDescription = "Discard", tint = Color.White, modifier = Modifier.size(28.dp))
                             }
 
-                            Text(
-                                text = "Add to story",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.4f)
+                            ) {
+                                Text(
+                                    text = "Your story",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
 
                             Button(
                                 onClick = {
@@ -766,11 +1515,21 @@ fun CreateStoryStudioDialog(
                             OutlinedTextField(
                                 value = captionDraft,
                                 onValueChange = { if (it.length <= 150) captionDraft = it },
-                                placeholder = { Text("Add a caption to your story...", color = Color.White.copy(alpha = 0.7f)) },
+                                placeholder = { Text("Add a caption...", color = Color.White.copy(alpha = 0.7f)) },
+                                leadingIcon = {
+                                    Text(
+                                        text = "Aa",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color.White,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
+                                    focusedBorderColor = Color.White.copy(alpha = 0.35f),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                                    focusedContainerColor = Color.Black.copy(alpha = 0.4f),
+                                    unfocusedContainerColor = Color.Black.copy(alpha = 0.4f),
                                     focusedTextColor = Color.White,
                                     unfocusedTextColor = Color.White,
                                     cursorColor = Color.White
@@ -825,7 +1584,7 @@ fun CreateStoryStudioDialog(
                                 modifier = Modifier.size(56.dp)
                             )
                             Text(
-                                text = if (pct > 0) "Uploading... $pct%" else "Uploading...",
+                                text = publishLabel ?: if (pct > 0) "Uploading... $pct%" else "Uploading...",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleLarge
