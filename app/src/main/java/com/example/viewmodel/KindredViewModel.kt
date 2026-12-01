@@ -805,6 +805,15 @@ class KindredViewModel(
         initialValue = emptyList()
     )
 
+    /** The signed-in member's own reels, so their profile grid mirrors what they publish to Reels. */
+    val myReelsState: StateFlow<List<VideoPost>> = videoFeedState
+        .map { reels -> reels.filter { it.userId == currentUserId } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
     // --- Social Timeline Feed Posts & Comments ---
 
     private val _isFeedRefreshing = MutableStateFlow(false)

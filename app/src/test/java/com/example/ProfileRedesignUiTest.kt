@@ -99,6 +99,47 @@ class ProfileRedesignUiTest {
     }
 
     @Test
+    fun profileScreen_ownPublishedReelAppearsInReelsTabAndOpensInReelsFeed() {
+        val myProfile = PublicProfile(userId = "me_1", displayName = "Alex Morgan")
+        val myReel = VideoPost(
+            id = "reel_mine",
+            userId = "me_1",
+            authorName = "Alex Morgan",
+            caption = "My new reel",
+            mediaDurationSec = 12L,
+            thumbnailDataUrl = "https://example.com/reel_thumb.jpg",
+            createdAt = Timestamp(500L, 0)
+        )
+        var openedReelId: String? = null
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    ProfileScreen(
+                        currentUserId = "me_1",
+                        userEmail = null,
+                        defaultDisplayName = "Alex",
+                        myProfile = myProfile,
+                        myReels = listOf(myReel),
+                        onOpenReelInVideoFeed = { openedReelId = it }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("profile_tab_reels", useUnmergedTree = true).performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("profile_grid_tile_reel_reel_mine", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals("reel_mine", openedReelId)
+    }
+
+    @Test
     fun userProfileDetailScreen_otherUserDisplaysFollowMessageAndShareButtons() {
         val targetProfile = PublicProfile(
             userId = "u_target",

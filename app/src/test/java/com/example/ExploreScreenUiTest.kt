@@ -140,6 +140,10 @@ class ExploreScreenUiTest {
         composeTestRule.waitForIdle()
         assertTrue(publicCreator.userId in followingSet.value)
 
+        // Following an account removes it from recommendations instead of offering it again.
+        composeTestRule.onNodeWithTag("explore_recommended_card_${publicCreator.userId}")
+            .assertDoesNotExist()
+
         // Private post from unfollowed private creator is hidden from public discovery
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_pub_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_grid_tile_reel_reel_pub_1").assertIsDisplayed()

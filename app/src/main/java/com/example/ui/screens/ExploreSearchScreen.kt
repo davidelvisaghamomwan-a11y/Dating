@@ -180,7 +180,6 @@ fun ExploreSearchScreen(
     var selectedExploreIndex by remember { mutableStateOf<Int?>(null) }
     var activeCommentsItem by remember { mutableStateOf<ExplorePostItem?>(null) }
     var dismissedRecommendedUids by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var sessionInteractedRecUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val query = searchQuery.trim()
     val cleanQuery = query.removePrefix("@").trim()
@@ -221,34 +220,27 @@ fun ExploreSearchScreen(
         }
     }
 
-    val recommendedAccounts = remember(
-        searchableProfiles,
-        currentUserId,
-        dismissedRecommendedUids,
-        sessionInteractedRecUids,
-        postCountByUid,
-        isFollowingUid,
-        isFollowerUid
-    ) {
-        searchableProfiles
-            .asSequence()
-            .filter { candidate ->
-                val p = candidate.profile
-                p.userId != currentUserId &&
-                    p.discoverable &&
-                    !p.suspended &&
-                    p.userId !in dismissedRecommendedUids &&
-                    (!isFollowingUid(p.userId) || p.userId in sessionInteractedRecUids)
-            }
-            .sortedWith(
-                compareByDescending<DiscoveryCandidate> { isFollowerUid(it.profile.userId) }
-                    .thenByDescending { it.sharedInterests.size }
-                    .thenByDescending { postCountByUid[it.profile.userId] ?: 0 }
-                    .thenByDescending { !it.profile.photoDataUrl.isNullOrBlank() || it.profile.profilePhotos.isNotEmpty() }
-                    .thenBy { it.distanceKm }
-            )
-            .toList()
-    }
+    // Recomputed on every composition (not remembered) because it reads live follow state: the
+    // moment a member is followed they must leave the recommendations instead of being offered
+    // again. If you cache this behind remember(...), a memoized lambda hides follow changes.
+    val recommendedAccounts = searchableProfiles
+        .asSequence()
+        .filter { candidate ->
+            val p = candidate.profile
+            p.userId != currentUserId &&
+                p.discoverable &&
+                !p.suspended &&
+                p.userId !in dismissedRecommendedUids &&
+                !isFollowingUid(p.userId)
+        }
+        .sortedWith(
+            compareByDescending<DiscoveryCandidate> { isFollowerUid(it.profile.userId) }
+                .thenByDescending { it.sharedInterests.size }
+                .thenByDescending { postCountByUid[it.profile.userId] ?: 0 }
+                .thenByDescending { !it.profile.photoDataUrl.isNullOrBlank() || it.profile.profilePhotos.isNotEmpty() }
+                .thenBy { it.distanceKm }
+        )
+        .toList()
 
     // Discover public content: filter by author visibility, prioritize unfollowed public creators, and support shuffle
     val allExplorePosts = remember(feedPosts, videoPosts, profilesByUid, currentUserId, shuffleSeed, isFollowingUid) {
@@ -676,10 +668,7 @@ fun ExploreSearchScreen(
                                         followsYou = followsYou,
                                         postCount = postCountByUid[profile.userId] ?: 0,
                                         onOpenProfile = { onOpenUserProfile(profile.userId) },
-                                        onToggleFollow = {
-                                            sessionInteractedRecUids = sessionInteractedRecUids + profile.userId
-                                            onToggleFollow(profile)
-                                        },
+                                        onToggleFollow = { onToggleFollow(profile) },
                                         onDismiss = {
                                             dismissedRecommendedUids = dismissedRecommendedUids + profile.userId
                                         }
@@ -874,10 +863,7 @@ fun ExploreSearchScreen(
                             candidate = candidate,
                             isFollowing = isFollowingUid(candidate.profile.userId),
                             followsYou = isFollowerUid(candidate.profile.userId),
-                            onToggleFollow = {
-                                sessionInteractedRecUids = sessionInteractedRecUids + candidate.profile.userId
-                                onToggleFollow(candidate.profile)
-                            },
+                            onToggleFollow = { onToggleFollow(candidate.profile) },
                             onClick = {
                                 showAllRecommendedSheet = false
                                 onOpenUserProfile(candidate.profile.userId)

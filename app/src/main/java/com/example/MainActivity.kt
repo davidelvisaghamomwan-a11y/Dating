@@ -393,6 +393,7 @@ private fun MainKindredApp(
     val followingIdsState by viewModel.followingIdsState.collectAsStateWithLifecycle()
     val followerIdsState by viewModel.followerIdsState.collectAsStateWithLifecycle()
     val suggestedProfilesState by viewModel.suggestedProfilesState.collectAsStateWithLifecycle()
+    val myReels by viewModel.myReelsState.collectAsStateWithLifecycle()
     val socialActivityState by viewModel.socialActivityState.collectAsStateWithLifecycle()
     val profileViewsState by viewModel.profileViewsState.collectAsStateWithLifecycle()
     val profileLikesState by viewModel.profileLikesState.collectAsStateWithLifecycle()
@@ -1391,6 +1392,7 @@ private fun MainKindredApp(
                                         savedReels = savedReels,
                                         profilesByUid = profilesByUid,
                                         myVideos = myShowcaseVideos,
+                                        myReels = myReels,
                                         highlights = myHighlights,
                                         archivedStories = myStoryArchive,
                                         myActiveStories = myActiveStories,
