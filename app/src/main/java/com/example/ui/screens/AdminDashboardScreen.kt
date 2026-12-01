@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -138,7 +139,8 @@ fun AdminDashboardScreen(
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
     onModeratorDeleteFeedPost: (post: FeedPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
-    onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> }
+    onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
+    onOpenStorage: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<AdminDeleteTarget?>(null) }
@@ -169,6 +171,14 @@ fun AdminDashboardScreen(
                         modifier = Modifier.testTag("admin_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = onOpenStorage,
+                        modifier = Modifier.testTag("admin_open_storage")
+                    ) {
+                        Icon(Icons.Filled.Storage, contentDescription = "Storage usage")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)

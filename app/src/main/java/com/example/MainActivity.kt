@@ -129,6 +129,7 @@ import com.example.ui.components.ProfileSearchSheet
 import com.example.ui.screens.ActiveUsersScreen
 import com.example.ui.screens.ActivityNotificationsScreen
 import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AdminStorageScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EditProfileScreen
 import com.example.ui.screens.ExploreSearchScreen
@@ -152,6 +153,7 @@ import com.example.viewmodel.KindredViewModel
 import com.google.firebase.Firebase
 import com.example.util.ActivityBadge
 import com.example.util.KindredTelemetry
+import com.example.util.buildStorageInventory
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -181,6 +183,7 @@ const val ROUTE_VIDEO_FEED = "video_feed"
 const val ROUTE_FRIENDS_HUB_BASE = "friends_hub"
 const val ROUTE_FRIENDS_HUB = "friends_hub?tab={tab}"
 const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
+const val ROUTE_ADMIN_STORAGE = "admin_storage"
 
 private data class NavTabItem(
     val route: String,
@@ -1934,7 +1937,36 @@ private fun MainKindredApp(
                                             },
                                             onModeratorDeleteVideoPost = { reel, reason, details, relatedReportId ->
                                                 viewModel.moderatorDeleteVideoPost(reel, reason, details, relatedReportId)
+                                            },
+                                            onOpenStorage = {
+                                                navController.navigate(ROUTE_ADMIN_STORAGE) {
+                                                    launchSingleTop = true
+                                                }
                                             }
+                                        )
+                                    } else {
+                                        LaunchedEffect(Unit) {
+                                            navController.popBackStack()
+                                        }
+                                    }
+                                }
+
+                                composable(ROUTE_ADMIN_STORAGE) {
+                                    if (isAdminUser) {
+                                        val storageInventory = remember(
+                                            feedPostsState,
+                                            videoFeedState,
+                                            profilesByUid
+                                        ) {
+                                            buildStorageInventory(
+                                                feedPosts = feedPostsState,
+                                                videoPosts = videoFeedState,
+                                                profilesByUid = profilesByUid
+                                            )
+                                        }
+                                        AdminStorageScreen(
+                                            inventory = storageInventory,
+                                            onBack = { navController.popBackStack() }
                                         )
                                     } else {
                                         LaunchedEffect(Unit) {
