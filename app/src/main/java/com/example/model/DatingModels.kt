@@ -61,6 +61,8 @@ data class PublicProfile(
     val profileLink: String = "",
     val pageInfo: String = "",
     val category: String = "",
+    val isVerified: Boolean = false,
+    val verifiedTier: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -783,4 +785,103 @@ object KindredConstants {
         "Underage or misleading age",
         "Safety concern outside Kindred"
     )
+}
+
+enum class BlueTickPlan(
+    val planId: String,
+    val productId: String,
+    val tier: String,
+    val title: String,
+    val defaultPriceDisplay: String,
+    val billingPeriodLabel: String,
+    val savingsBadge: String,
+    val durationMs: Long,
+    val features: List<String>
+) {
+    MONTHLY_BLUE(
+        planId = "monthly_blue",
+        productId = "kindred_verified_monthly",
+        tier = "BLUE_MONTHLY",
+        title = "Monthly Blue",
+        defaultPriceDisplay = "$9.99 / mo",
+        billingPeriodLabel = "Billed monthly",
+        savingsBadge = "Flexible",
+        durationMs = 31L * 24L * 60L * 60L * 1000L,
+        features = listOf(
+            "Verified Blue Tick across your profile, posts, reels & DMs",
+            "Verified phone + live selfie authenticity seal",
+            "Priority creator discovery placement"
+        )
+    ),
+    QUARTERLY_BLUE(
+        planId = "quarterly_blue",
+        productId = "kindred_verified_quarterly",
+        tier = "BLUE_QUARTERLY",
+        title = "Quarterly Plus",
+        defaultPriceDisplay = "$24.99 / 3 mo",
+        billingPeriodLabel = "Billed every 3 months",
+        savingsBadge = "Save 17%",
+        durationMs = 93L * 24L * 60L * 60L * 1000L,
+        features = listOf(
+            "Everything in Monthly Blue for 3 months",
+            "Verified creator trust signal in Explore & messages",
+            "Proactive impersonation monitoring"
+        )
+    ),
+    ANNUAL_BLUE(
+        planId = "annual_blue",
+        productId = "kindred_verified_annual",
+        tier = "BLUE_ANNUAL",
+        title = "Annual Creator",
+        defaultPriceDisplay = "$79.99 / yr",
+        billingPeriodLabel = "Billed yearly",
+        savingsBadge = "Best Value • Save 33%",
+        durationMs = 366L * 24L * 60L * 60L * 1000L,
+        features = listOf(
+            "Full year of Blue Tick creator verification",
+            "Highest impersonation protection & support priority",
+            "Lowest monthly rate across Kindred"
+        )
+    );
+
+    companion object {
+        fun fromPlanId(planId: String?): BlueTickPlan =
+            entries.firstOrNull { it.planId.equals(planId?.trim(), ignoreCase = true) } ?: MONTHLY_BLUE
+
+        fun fromProductId(productId: String?): BlueTickPlan? =
+            entries.firstOrNull { it.productId.equals(productId?.trim(), ignoreCase = true) }
+
+        fun fromTier(tier: String?): BlueTickPlan =
+            entries.firstOrNull { it.tier.equals(tier?.trim(), ignoreCase = true) } ?: MONTHLY_BLUE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProfileVerificationRecord(
+    @DocumentId val id: String = "current",
+    val userId: String = "",
+    val phoneNumberMasked: String = "",
+    val phoneVerified: Boolean = false,
+    val phoneVerifiedAt: Timestamp? = null,
+    val selfieDataUrl: String? = null,
+    val selfieStoragePath: String? = null,
+    val selfieCaptured: Boolean = false,
+    val selfieCapturedAt: Timestamp? = null,
+    val planId: String = "",
+    val planTitle: String = "",
+    val planPriceDisplay: String = "",
+    val billingProductId: String = "",
+    val billingPurchaseToken: String = "",
+    val billingOrderId: String = "",
+    val paymentStatus: String = "NONE",
+    val verificationStatus: String = "UNVERIFIED",
+    val paidUntilMs: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val isFullyVerified: Boolean
+        get() = verificationStatus == "VERIFIED" &&
+            phoneVerified &&
+            selfieCaptured &&
+            paymentStatus == "ACTIVE"
 }

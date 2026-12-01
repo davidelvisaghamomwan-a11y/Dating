@@ -79,4 +79,17 @@
     <string name="btn_delete_account">Delete Account &amp; Data</string>
     <string name="chat_search_messages_cd">Search messages in chat</string>
     <string name="download_media_cd">Download media</string>
+    <string name="verified_badge_cd">Verified badge</string>
+    <string name="nav_verification">Blue Tick Verification</string>
+    <string name="verification_title">Get Verified</string>
+    <string name="verification_subtitle">Verify your phone number, capture a live selfie, and activate a Blue Tick plan.</string>
+    <string name="verification_step_phone">1. Phone Number</string>
+    <string name="verification_step_selfie">2. Live Selfie</string>
+    <string name="verification_step_plan">3. Blue Tick Plan</string>
+    <string name="verification_send_code">Send SMS Code</string>
+    <string name="verification_verify_code">Verify Code</string>
+    <string name="verification_take_selfie">Capture Live Selfie</string>
+    <string name="verification_retake_selfie">Retake Selfie</string>
+    <string name="verification_subscribe_cta">Subscribe &amp; Activate Blue Tick</string>
+    <string name="verification_restore_cta">Restore Subscription</string>
 </resources>

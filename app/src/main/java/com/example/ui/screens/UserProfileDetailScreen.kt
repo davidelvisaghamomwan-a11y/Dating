@@ -106,6 +106,7 @@ import com.example.ui.components.HighlightViewerDialog
 import com.example.ui.components.PartnerPhotoGalleryDialog
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.ReportUserDialog
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.CoralRose
 import com.example.util.CountryFlagHelper
 import com.example.util.PresenceUtils
@@ -303,8 +304,15 @@ fun UserProfileDetailScreen(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (profile.isVerified) {
+                            VerifiedBadgeIcon(
+                                size = 18.dp,
+                                modifier = Modifier.testTag("user_detail_header_verified_badge")
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -401,12 +409,23 @@ fun UserProfileDetailScreen(
 
                     // Display Name, Category, Bio
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = profile.displayName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = profile.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            if (profile.isVerified) {
+                                VerifiedBadgeIcon(
+                                    size = 16.dp,
+                                    modifier = Modifier.testTag("user_detail_name_verified_badge")
+                                )
+                            }
+                        }
 
                         // Location subtitle from profile metadata
                         val profileLocation = if (profile.cityLabel.isBlank() && profile.country.isBlank()) {

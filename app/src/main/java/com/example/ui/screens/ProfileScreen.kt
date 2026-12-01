@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -114,6 +115,7 @@ import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.StoryHighlightsSection
 import com.example.ui.components.StoryViewerDialog
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.orderStoriesGroupedByAuthor
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
@@ -169,6 +171,7 @@ fun ProfileScreen(
     onToggleFollow: (PublicProfile) -> Unit = {},
     onEditProfile: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenVerification: () -> Unit = {},
     onOpenFollowersFollowing: (Int) -> Unit = {},
     onOpenActivity: () -> Unit = {},
     onOpenAdminDashboard: () -> Unit = {},
@@ -325,6 +328,13 @@ fun ProfileScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (myProfile?.isVerified == true) {
+                                Spacer(modifier = Modifier.width(5.dp))
+                                VerifiedBadgeIcon(
+                                    size = 18.dp,
+                                    modifier = Modifier.testTag("profile_header_verified_badge")
+                                )
+                            }
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Account menu",
@@ -337,6 +347,26 @@ fun ProfileScreen(
                             expanded = showAccountQuickMenu,
                             onDismissRequest = { showAccountQuickMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (myProfile?.isVerified == true) "Blue Tick Verified ✓"
+                                        else "Get Verified (Blue Tick)"
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Verified,
+                                        contentDescription = null,
+                                        tint = KindredActionBlue
+                                    )
+                                },
+                                onClick = {
+                                    showAccountQuickMenu = false
+                                    onOpenVerification()
+                                },
+                                modifier = Modifier.testTag("profile_menu_verification")
+                            )
                             DropdownMenuItem(
                                 text = { Text("Followers & Following (${followersCount + followingCount})") },
                                 leadingIcon = {
@@ -542,6 +572,12 @@ fun ProfileScreen(
                             ),
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (myProfile?.isVerified == true) {
+                            VerifiedBadgeIcon(
+                                size = 15.dp,
+                                modifier = Modifier.testTag("profile_bio_verified_badge")
+                            )
+                        }
                         if (pronouns.isNotBlank()) {
                             Text(
                                 text = pronouns,

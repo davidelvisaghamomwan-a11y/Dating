@@ -156,6 +156,7 @@ fun EditProfileScreen(
         ) -> Unit
     )? = null,
     onUploadProfilePicture: ((photoDataUrl: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
+    onOpenVerification: () -> Unit = {},
     onStatusMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -779,6 +780,15 @@ fun EditProfileScreen(
                     onClick = { showGenderDialog = true },
                     showChevron = true,
                     testTag = "edit_gender_row"
+                )
+
+                // Verified Blue Tick
+                CleanProfileClickableRow(
+                    label = "Blue Tick verification",
+                    value = if (myProfile?.isVerified == true) "Verified" else "Get verified",
+                    onClick = onOpenVerification,
+                    showChevron = true,
+                    testTag = "edit_verification_row"
                 )
 
                 // Showcase Videos (if any)

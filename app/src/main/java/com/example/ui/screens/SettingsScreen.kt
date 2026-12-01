@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -115,6 +116,7 @@ fun SettingsScreen(
     isAdmin: Boolean = false,
     onBack: () -> Unit,
     onOpenEditProfile: () -> Unit = {},
+    onOpenVerification: () -> Unit = {},
     onOpenFollowersFollowing: () -> Unit = {},
     onOpenActivity: () -> Unit = {},
     onOpenAdminDashboard: () -> Unit = {},
@@ -285,16 +287,29 @@ fun SettingsScreen(
                 }
 
                 // Section 1: Your account
-                val showAccountSection = matches("account", "edit profile", "bio", "photos")
+                val showAccountSection = matches("account", "edit profile", "bio", "photos", "verified", "blue tick", "verification", "badge")
                 if (showAccountSection) {
                     SettingsSectionHeader("Your account")
-                    InstagramSettingsRow(
-                        icon = Icons.Outlined.AccountCircle,
-                        title = "Accounts Center & Edit profile",
-                        subtitle = myProfile?.displayName?.takeIf { it.isNotBlank() } ?: "Name, bio, photos, location",
-                        onClick = onOpenEditProfile,
-                        testTag = "settings_row_edit_profile"
-                    )
+                    if (matches("account", "edit profile", "bio", "photos")) {
+                        InstagramSettingsRow(
+                            icon = Icons.Outlined.AccountCircle,
+                            title = "Accounts Center & Edit profile",
+                            subtitle = myProfile?.displayName?.takeIf { it.isNotBlank() } ?: "Name, bio, photos, location",
+                            onClick = onOpenEditProfile,
+                            testTag = "settings_row_edit_profile"
+                        )
+                    }
+                    if (matches("verified", "blue tick", "verification", "badge", "account")) {
+                        InstagramSettingsRow(
+                            icon = Icons.Outlined.Verified,
+                            title = "Blue Tick Verification",
+                            subtitle = if (myProfile?.isVerified == true) "Verified badge active" else "Phone OTP, live selfie & payment plan",
+                            trailingValue = if (myProfile?.isVerified == true) "Active" else "Verify",
+                            trailingValueColor = if (myProfile?.isVerified == true) InstagramBlueLink else MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = onOpenVerification,
+                            testTag = "settings_row_verification"
+                        )
+                    }
                     SettingsSectionDivider()
                 }
 

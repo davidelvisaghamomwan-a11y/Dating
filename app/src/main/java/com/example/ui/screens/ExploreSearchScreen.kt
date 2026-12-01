@@ -83,6 +83,7 @@ import com.example.model.PublicProfile
 import com.example.model.VideoPost
 import com.example.ui.components.ExploreFullScreenViewerDialog
 import com.example.ui.components.ExplorePostItem
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.theme.EmeraldMint
@@ -1116,16 +1117,25 @@ private fun ExploreRecommendedAccountCard(
                     initialsFontSizeSp = 19
                 )
 
-                Text(
-                    text = buildString {
-                        append(profile.displayName.ifBlank { "Member" })
-                        if (flag.isNotBlank()) append(" $flag")
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = buildString {
+                            append(profile.displayName.ifBlank { "Member" })
+                            if (flag.isNotBlank()) append(" $flag")
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (profile.isVerified) {
+                        VerifiedBadgeIcon(size = 14.dp)
+                    }
+                }
 
                 Text(
                     text = subtitle,
@@ -1232,6 +1242,9 @@ private fun ExploreSearchUserRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (profile.isVerified) {
+                    VerifiedBadgeIcon(size = 15.dp)
+                }
                 if (flag.isNotBlank()) {
                     Text(text = flag, style = MaterialTheme.typography.bodySmall)
                 }

@@ -2872,6 +2872,8 @@ class KindredRepository(
             "photosVisibility" to (existingPublic?.photosVisibility ?: VisibilityLevel.EVERYONE),
             "videosVisibility" to (existingPublic?.videosVisibility ?: VisibilityLevel.EVERYONE),
             "infoVisibility" to (existingPublic?.infoVisibility ?: VisibilityLevel.EVERYONE),
+            "isVerified" to (existingPublic?.isVerified ?: false),
+            "verifiedTier" to (existingPublic?.verifiedTier ?: ""),
             "createdAt" to (existingPublic?.createdAt ?: FieldValue.serverTimestamp()),
             "updatedAt" to FieldValue.serverTimestamp()
         )

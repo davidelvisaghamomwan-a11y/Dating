@@ -150,6 +150,7 @@ import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.StoriesTrayRow
 import com.example.ui.components.StoryViewerDialog
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.orderStoriesGroupedByAuthor
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
@@ -1364,6 +1365,9 @@ private fun SuggestedReelsShelf(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (author?.isVerified == true) {
+                                VerifiedBadgeIcon(size = 13.dp)
+                            }
                         }
                         if (reel.caption.isNotBlank()) {
                             Text(
@@ -1835,8 +1839,12 @@ private fun HomeReelPostCard(
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (authorProfile?.isVerified == true) {
+                            VerifiedBadgeIcon(size = 15.dp)
+                        }
                     }
 
                     if (!isOwner) {

@@ -334,6 +334,9 @@ fun InstagramFeedPostCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (authorProfile?.isVerified == true) {
+                            VerifiedBadgeIcon(size = 14.dp)
+                        }
                         if (flag.isNotBlank()) {
                             Text(text = flag, fontSize = 12.sp)
                         }

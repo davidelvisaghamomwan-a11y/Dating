@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.model.BlueTickPlan
 import com.example.model.FavoriteRecord
 import com.example.model.FeedComment
 import com.example.model.FeedPost
@@ -12,6 +13,7 @@ import com.example.model.KindredConstants
 import com.example.model.MediaChunkRecord
 import com.example.model.ModerationNoticeRecord
 import com.example.model.ProfileLikeRecord
+import com.example.model.ProfileVerificationRecord
 import com.example.model.ProfileVideoItem
 import com.example.model.ProfileViewRecord
 import com.example.model.PublicProfile
@@ -2843,10 +2845,12 @@ class SocialAndMediaRepository(
                 val favs = db.collection("users").document(uid).collection("favorites").get().await()
                 val tokens = db.collection("users").document(uid).collection("fcmTokens").get().await()
                 val vids = db.collection("publicProfiles").document(uid).collection("videos").get().await()
+                val verificationRef = db.collection("users").document(uid).collection("verifications").document("current")
                 val batch = db.batch()
                 favs.documents.forEach { batch.delete(it.reference) }
                 tokens.documents.forEach { batch.delete(it.reference) }
                 vids.documents.forEach { batch.delete(it.reference) }
+                batch.delete(verificationRef)
                 batch.commit().await()
             }
 
@@ -2893,6 +2897,289 @@ class SocialAndMediaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Profile Verification & Blue Tick Billing ---
+
+    private fun verificationDocRef(userId: String) =
+        db.collection("users").document(userId).collection("verifications").document("current")
+
+    fun observeMyVerification(userId: String): Flow<ProfileVerificationRecord?> {
+        if (userId.isBlank()) return flowOf(null)
+        val path = "users/$userId/verifications/current"
+        return flow {
+            emitAll(
+                verificationDocRef(userId)
+                    .snapshots()
+                    .map { snap ->
+                        if (snap.exists()) snap.toObjectSafe<ProfileVerificationRecord>() else null
+                    }
+                    .catch { error ->
+                        handleStreamError(error, OperationType.GET, path, userId)
+                        emit(null)
+                    }
+            )
+        }
+    }
+
+    fun observeAllVerificationsForAdmin(expectedUid: String, isAdmin: Boolean): Flow<List<ProfileVerificationRecord>> {
+        if (!isAdmin || expectedUid.isBlank()) return flowOf(emptyList())
+        val path = "collectionGroup/verifications"
+        return flow {
+            emitAll(
+                db.collectionGroup("verifications")
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjectsSafe<ProfileVerificationRecord>()
+                            .filter { it.userId.isNotBlank() }
+                            .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+                    }
+                    .catch { error ->
+                        handleStreamError(error, OperationType.LIST, path, expectedUid)
+                        emit(emptyList())
+                    }
+            )
+        }
+    }
+
+    private fun buildBaseVerificationPayload(
+        uid: String,
+        existing: ProfileVerificationRecord?
+    ): MutableMap<String, Any> {
+        val map = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "phoneVerified" to (existing?.phoneVerified ?: false),
+            "selfieCaptured" to (existing?.selfieCaptured ?: false),
+            "paymentStatus" to (existing?.paymentStatus?.takeIf { it in listOf("NONE", "ACTIVE", "EXPIRED") } ?: "NONE"),
+            "verificationStatus" to (existing?.verificationStatus?.takeIf { it in listOf("UNVERIFIED", "IN_PROGRESS", "VERIFIED") } ?: "UNVERIFIED"),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        existing?.phoneNumberMasked?.takeIf { it.isNotBlank() }?.let { map["phoneNumberMasked"] = it.take(32) }
+        existing?.phoneVerifiedAt?.let { map["phoneVerifiedAt"] = it }
+        existing?.selfieDataUrl?.takeIf { it.isNotBlank() }?.let { map["selfieDataUrl"] = it }
+        existing?.selfieStoragePath?.takeIf { it.isNotBlank() }?.let { map["selfieStoragePath"] = it }
+        existing?.selfieCapturedAt?.let { map["selfieCapturedAt"] = it }
+        existing?.planId?.takeIf { it.isNotBlank() }?.let { map["planId"] = it }
+        existing?.planTitle?.takeIf { it.isNotBlank() }?.let { map["planTitle"] = it.take(60) }
+        existing?.planPriceDisplay?.takeIf { it.isNotBlank() }?.let { map["planPriceDisplay"] = it.take(40) }
+        existing?.billingProductId?.takeIf { it.isNotBlank() }?.let { map["billingProductId"] = it.take(80) }
+        existing?.billingPurchaseToken?.takeIf { it.isNotBlank() }?.let { map["billingPurchaseToken"] = it.take(512) }
+        existing?.billingOrderId?.takeIf { it.isNotBlank() }?.let { map["billingOrderId"] = it.take(128) }
+        if ((existing?.paidUntilMs ?: 0L) > 0L) {
+            map["paidUntilMs"] = existing!!.paidUntilMs
+        }
+        return map
+    }
+
+    suspend fun savePhoneVerification(userId: String, phoneMasked: String): Result<Unit> {
+        val cleanUid = userId.trim()
+        val cleanMasked = phoneMasked.trim().take(32)
+        if (cleanUid.isBlank()) return Result.failure(IllegalArgumentException("User ID missing."))
+        var docPath = "users/$cleanUid/verifications/current"
+        return try {
+            val uid = requireUserId()
+            if (uid != cleanUid) {
+                return Result.failure(SecurityException("Cannot modify another user's verification."))
+            }
+            val ref = verificationDocRef(uid)
+            docPath = ref.path
+            val existing = runCatching { ref.get(Source.DEFAULT).await().toObjectSafe<ProfileVerificationRecord>() }.getOrNull()
+            val payload = buildBaseVerificationPayload(uid, existing)
+            payload["phoneVerified"] = true
+            payload["phoneNumberMasked"] = cleanMasked
+            payload["phoneVerifiedAt"] = FieldValue.serverTimestamp()
+            if (payload["verificationStatus"] == "UNVERIFIED") {
+                payload["verificationStatus"] = "IN_PROGRESS"
+            }
+            payload["updatedAt"] = FieldValue.serverTimestamp()
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadAndSaveSelfieVerification(userId: String, rawSelfieDataUrl: String): Result<String> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) return Result.failure(IllegalArgumentException("User ID missing."))
+        var docPath = "users/$cleanUid/verifications/current"
+        return try {
+            val uid = requireUserId()
+            if (uid != cleanUid) {
+                return Result.failure(SecurityException("Cannot modify another user's verification."))
+            }
+            val ts = System.currentTimeMillis()
+            val resolved = resolveImageForFirestoreOrCloud(
+                rawImage = rawSelfieDataUrl,
+                remotePath = "users/$uid/verification/selfie_$ts.jpg",
+                maxDim = 768,
+                maxRawBytes = 320_000,
+                maxDataUrlChars = 480_000
+            )
+            val ref = verificationDocRef(uid)
+            docPath = ref.path
+            val existing = runCatching { ref.get(Source.DEFAULT).await().toObjectSafe<ProfileVerificationRecord>() }.getOrNull()
+            val payload = buildBaseVerificationPayload(uid, existing)
+            payload["selfieCaptured"] = true
+            payload["selfieDataUrl"] = resolved.url
+            resolved.storagePath?.takeIf { it.isNotBlank() }?.let { payload["selfieStoragePath"] = it }
+            payload["selfieCapturedAt"] = FieldValue.serverTimestamp()
+            if (payload["verificationStatus"] == "UNVERIFIED") {
+                payload["verificationStatus"] = "IN_PROGRESS"
+            }
+            payload["updatedAt"] = FieldValue.serverTimestamp()
+            ref.set(payload).await()
+            Result.success(resolved.url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun activateBlueTickSubscription(
+        userId: String,
+        plan: BlueTickPlan,
+        priceDisplay: String,
+        purchaseToken: String,
+        orderId: String
+    ): Result<Unit> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) return Result.failure(IllegalArgumentException("User ID missing."))
+        var docPath = "users/$cleanUid/verifications/current"
+        return try {
+            val uid = requireUserId()
+            if (uid != cleanUid) {
+                return Result.failure(SecurityException("Cannot activate verification for another user."))
+            }
+            val verifRef = verificationDocRef(uid)
+            val existingSnap = runCatching { verifRef.get(Source.SERVER).await() }
+                .getOrElse { verifRef.get(Source.DEFAULT).await() }
+            val existing = if (existingSnap.exists()) existingSnap.toObjectSafe<ProfileVerificationRecord>() else null
+            if (existing == null || !existing.phoneVerified || !existing.selfieCaptured) {
+                return Result.failure(
+                    IllegalStateException("Complete phone verification and live selfie capture before activating your Blue Tick.")
+                )
+            }
+
+            val pubRef = db.collection("publicProfiles").document(uid)
+            docPath = pubRef.path
+            val pubSnap = runCatching { pubRef.get(Source.SERVER).await() }
+                .getOrElse { pubRef.get(Source.DEFAULT).await() }
+            val existingPublic = pubSnap.toObjectSafe<PublicProfile>()
+                ?: return Result.failure(IllegalStateException("Complete your profile setup before activating verification."))
+
+            val batch = db.batch()
+            val payload = buildBaseVerificationPayload(uid, existing)
+            val nowMs = System.currentTimeMillis()
+            val paidUntil = nowMs + plan.durationMs
+            payload["planId"] = plan.planId
+            payload["planTitle"] = plan.title.take(60)
+            payload["planPriceDisplay"] = priceDisplay.ifBlank { plan.defaultPriceDisplay }.take(40)
+            payload["billingProductId"] = plan.productId.take(80)
+            payload["billingPurchaseToken"] = purchaseToken.take(512)
+            payload["billingOrderId"] = orderId.take(128)
+            payload["paymentStatus"] = "ACTIVE"
+            payload["verificationStatus"] = "VERIFIED"
+            payload["paidUntilMs"] = paidUntil
+            payload["updatedAt"] = FieldValue.serverTimestamp()
+
+            batch.set(verifRef, payload)
+            batch.update(
+                pubRef,
+                mapOf(
+                    "isVerified" to true,
+                    "verifiedTier" to plan.tier,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            // Sync existing GeoCells so verified badge shows up in Explore & Nearby too
+            listOf(existingPublic.geohash3, existingPublic.geohash4)
+                .filter { it.length in 3..6 }
+                .distinct()
+                .forEach { cellId ->
+                    val cellRef = db.collection("geoCells").document(cellId).collection("profiles").document(uid)
+                    val cellSnap = runCatching { cellRef.get(Source.DEFAULT).await() }.getOrNull()
+                    if (cellSnap != null && cellSnap.exists()) {
+                        batch.update(
+                            cellRef,
+                            mapOf(
+                                "isVerified" to true,
+                                "verifiedTier" to plan.tier,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSetUserVerification(
+        targetUserId: String,
+        verified: Boolean,
+        tier: String = BlueTickPlan.MONTHLY_BLUE.tier
+    ): Result<Unit> {
+        val cleanTargetUid = targetUserId.trim()
+        if (cleanTargetUid.isBlank()) return Result.failure(IllegalArgumentException("Target user ID missing."))
+        var docPath = "publicProfiles/$cleanTargetUid"
+        return try {
+            val adminUid = requireUserId()
+            if (!checkIsAdmin(auth.currentUser?.email)) {
+                return Result.failure(SecurityException("Admin privileges are required."))
+            }
+            if (cleanTargetUid == adminUid) {
+                return Result.failure(
+                    IllegalStateException("Admins cannot self-approve their own Blue Tick via admin override; complete verification steps normally.")
+                )
+            }
+            val pubRef = db.collection("publicProfiles").document(cleanTargetUid)
+            val verifRef = verificationDocRef(cleanTargetUid)
+            val resolvedTier = if (verified) {
+                BlueTickPlan.fromTier(tier).tier
+            } else {
+                ""
+            }
+            val verifSnap = runCatching { verifRef.get(Source.DEFAULT).await() }.getOrNull()
+            val batch = db.batch()
+            batch.update(
+                pubRef,
+                mapOf(
+                    "isVerified" to verified,
+                    "verifiedTier" to resolvedTier,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (verifSnap != null && verifSnap.exists()) {
+                batch.update(
+                    verifRef,
+                    mapOf(
+                        "verificationStatus" to if (verified) "VERIFIED" else "REVOKED",
+                        "paymentStatus" to if (verified) "ACTIVE" else "EXPIRED",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

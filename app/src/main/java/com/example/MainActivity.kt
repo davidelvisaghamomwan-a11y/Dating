@@ -140,6 +140,7 @@ import com.example.ui.screens.MatchesAndChatScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UserProfileDetailScreen
+import com.example.ui.screens.VerificationScreen
 import com.example.ui.screens.VideoFeedScreen
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.KindredTheme
@@ -181,6 +182,7 @@ const val ROUTE_VIDEO_FEED = "video_feed"
 const val ROUTE_FRIENDS_HUB_BASE = "friends_hub"
 const val ROUTE_FRIENDS_HUB = "friends_hub?tab={tab}"
 const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
+const val ROUTE_VERIFICATION = "verification"
 
 private data class NavTabItem(
     val route: String,
@@ -415,6 +417,8 @@ private fun MainKindredApp(
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val adminReportsState by viewModel.adminReportsState.collectAsStateWithLifecycle()
     val adminAllProfilesState by viewModel.adminAllProfilesState.collectAsStateWithLifecycle()
+    val myVerificationState by viewModel.myVerificationState.collectAsStateWithLifecycle()
+    val adminVerificationsState by viewModel.adminVerificationsState.collectAsStateWithLifecycle()
     val moderationNoticesState by viewModel.moderationNoticesState.collectAsStateWithLifecycle()
     var activeModerationAlertNotice by remember { mutableStateOf<ModerationNoticeRecord?>(null) }
     val statusMessage by viewModel.actionStatusMessage.collectAsStateWithLifecycle()
@@ -752,6 +756,7 @@ private fun MainKindredApp(
             isInFullScreenChat ||
                 currentRoute == ROUTE_EDIT_PROFILE ||
                 currentRoute == ROUTE_SETTINGS ||
+                currentRoute == ROUTE_VERIFICATION ||
                 currentRoute.startsWith(ROUTE_FRIENDS_HUB_BASE) ||
                 currentRoute == ROUTE_ADMIN_DASHBOARD ||
                 currentRoute.startsWith("user_profile")
@@ -1409,6 +1414,11 @@ private fun MainKindredApp(
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onOpenVerification = {
+                                            navController.navigate(ROUTE_VERIFICATION) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                         onOpenFollowersFollowing = { tabIndex ->
                                             navController.navigate("$ROUTE_FRIENDS_HUB_BASE?tab=$tabIndex") {
                                                 launchSingleTop = true
@@ -1587,6 +1597,11 @@ private fun MainKindredApp(
                                         onUploadProfilePicture = { photoDataUrl, onDone ->
                                             viewModel.uploadProfilePicture(photoDataUrl, onDone)
                                         },
+                                        onOpenVerification = {
+                                            navController.navigate(ROUTE_VERIFICATION) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                         onStatusMessage = { msg ->
                                             viewModel.postStatusMessage(msg)
                                         }
@@ -1603,6 +1618,11 @@ private fun MainKindredApp(
                                         onBack = { navController.popBackStack() },
                                         onOpenEditProfile = {
                                             navController.navigate(ROUTE_EDIT_PROFILE) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenVerification = {
+                                            navController.navigate(ROUTE_VERIFICATION) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -1931,6 +1951,10 @@ private fun MainKindredApp(
                                             },
                                             onModeratorDeleteVideoPost = { reel, reason, details, relatedReportId ->
                                                 viewModel.moderatorDeleteVideoPost(reel, reason, details, relatedReportId)
+                                            },
+                                            verifications = adminVerificationsState,
+                                            onSetUserVerification = { targetUid, verified, tier ->
+                                                viewModel.adminSetUserVerification(targetUid, verified, tier)
                                             }
                                         )
                                     } else {
@@ -1938,6 +1962,34 @@ private fun MainKindredApp(
                                             navController.popBackStack()
                                         }
                                     }
+                                }
+
+                                composable(ROUTE_VERIFICATION) {
+                                    VerificationScreen(
+                                        myProfile = data.myProfile,
+                                        verification = myVerificationState,
+                                        isBusy = isBusy,
+                                        isUploadingMedia = isUploadingMedia,
+                                        onBack = { navController.popBackStack() },
+                                        onPhoneVerified = { rawPhoneE164, onDone ->
+                                            viewModel.markPhoneVerified(rawPhoneE164, onDone)
+                                        },
+                                        onSubmitSelfie = { selfieDataUrl, onDone ->
+                                            viewModel.submitVerificationSelfie(selfieDataUrl, onDone)
+                                        },
+                                        onActivateSubscription = { plan, priceDisplay, purchaseToken, orderId, onDone ->
+                                            viewModel.activateBlueTickSubscription(
+                                                plan = plan,
+                                                priceDisplay = priceDisplay,
+                                                purchaseToken = purchaseToken,
+                                                orderId = orderId,
+                                                onDone = onDone
+                                            )
+                                        },
+                                        onStatusMessage = { msg ->
+                                            viewModel.postStatusMessage(msg)
+                                        }
+                                    )
                                 }
                             }
                             if (showSearchSheet) {

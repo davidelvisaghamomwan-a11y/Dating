@@ -74,6 +74,7 @@ import com.example.model.TypingStatus
 import com.example.model.UiState
 import com.example.model.UserPresence
 import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
@@ -502,13 +503,22 @@ private fun InboxListPane(
                                     )
                                 }
                             }
-                            Text(
-                                text = person.displayName.ifBlank { "Member" },
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = person.displayName.ifBlank { "Member" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (person.isVerified) {
+                                    VerifiedBadgeIcon(size = 11.dp)
+                                }
+                            }
                         }
                     }
                 }
@@ -698,6 +708,9 @@ private fun InboxListPane(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (partner?.isVerified == true) {
+                                            VerifiedBadgeIcon(size = 15.dp)
+                                        }
                                     }
 
                                     if (timestampLabel.isNotBlank()) {

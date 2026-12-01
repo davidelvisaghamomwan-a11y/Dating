@@ -115,7 +115,9 @@ service cloud.firestore {
              (!('videosVisibility' in data) || isValidVisibility(data.videosVisibility)) &&
              (!('infoVisibility' in data) || isValidVisibility(data.infoVisibility)) &&
              (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 16)) &&
-             (!('profileCompleted' in data) || data.profileCompleted is bool);
+             (!('profileCompleted' in data) || data.profileCompleted is bool) &&
+             (!('isVerified' in data) || data.isVerified is bool) &&
+             (!('verifiedTier' in data) || data.verifiedTier in ['', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL']);
     }
 
     function isValidPublicProfileUsernameUpdate(inc, ext, uid, changed) {
@@ -216,7 +218,9 @@ service cloud.firestore {
              (!changed.hasAny(['pronouns']) || (!('pronouns' in inc) || (inc.pronouns is string && inc.pronouns.size() <= 30))) &&
              (!changed.hasAny(['profileLink']) || (!('profileLink' in inc) || (inc.profileLink is string && inc.profileLink.size() <= 200))) &&
              (!changed.hasAny(['pageInfo']) || (!('pageInfo' in inc) || (inc.pageInfo is string && inc.pageInfo.size() <= 100))) &&
-             (!changed.hasAny(['category']) || (!('category' in inc) || (inc.category is string && inc.category.size() <= 60)));
+             (!changed.hasAny(['category']) || (!('category' in inc) || (inc.category is string && inc.category.size() <= 60))) &&
+             (!changed.hasAny(['isVerified']) || (!('isVerified' in inc) || inc.isVerified is bool)) &&
+             (!changed.hasAny(['verifiedTier']) || (!('verifiedTier' in inc) || inc.verifiedTier in ['', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL']));
     }
 
     function isValidGeoCellProfile(data, cellId) {
@@ -460,6 +464,51 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(userId) && activityId is string && activityId.matches('^[^/]{1,200}$');
       }
+
+      // 2f. Owner & Admin Profile Verification Records (/users/{userId}/verifications/current)
+      match /verifications/{verificationId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 verificationId == 'current' &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().phoneVerified is bool &&
+                                 incoming().selfieCaptured is bool &&
+                                 incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED'] &&
+                                 incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS', 'VERIFIED'] &&
+                                 (!('phoneNumberMasked' in incoming()) || (incoming().phoneNumberMasked is string && incoming().phoneNumberMasked.size() <= 32)) &&
+                                 (!('selfieDataUrl' in incoming()) || (incoming().selfieDataUrl is string && incoming().selfieDataUrl.size() <= 500000)) &&
+                                 (!('selfieStoragePath' in incoming()) || isValidStoragePath(incoming().selfieStoragePath)) &&
+                                 (!('planId' in incoming()) || incoming().planId in ['', 'monthly_blue', 'quarterly_blue', 'annual_blue']) &&
+                                 (!('planTitle' in incoming()) || (incoming().planTitle is string && incoming().planTitle.size() <= 60)) &&
+                                 (!('planPriceDisplay' in incoming()) || (incoming().planPriceDisplay is string && incoming().planPriceDisplay.size() <= 40)) &&
+                                 (!('billingProductId' in incoming()) || (incoming().billingProductId is string && incoming().billingProductId.size() <= 80)) &&
+                                 (!('billingPurchaseToken' in incoming()) || (incoming().billingPurchaseToken is string && incoming().billingPurchaseToken.size() <= 512)) &&
+                                 (!('billingOrderId' in incoming()) || (incoming().billingOrderId is string && incoming().billingOrderId.size() <= 128)) &&
+                                 (!('paidUntilMs' in incoming()) || (incoming().paidUntilMs is int && incoming().paidUntilMs >= 0)) &&
+                                 (!('phoneVerifiedAt' in incoming()) || isValidTimestamp(incoming().phoneVerifiedAt)) &&
+                                 (!('selfieCapturedAt' in incoming()) || isValidTimestamp(incoming().selfieCapturedAt)) &&
+                                 (incoming().verificationStatus != 'VERIFIED' || (incoming().phoneVerified == true && incoming().selfieCaptured == true && incoming().paymentStatus == 'ACTIVE')) &&
+                                 incoming().keys().hasAll(['userId', 'phoneVerified', 'selfieCaptured', 'paymentStatus', 'verificationStatus', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'phoneNumberMasked', 'phoneVerified', 'phoneVerifiedAt', 'selfieDataUrl', 'selfieStoragePath', 'selfieCaptured', 'selfieCapturedAt', 'planId', 'planTitle', 'planPriceDisplay', 'billingProductId', 'billingPurchaseToken', 'billingOrderId', 'paymentStatus', 'verificationStatus', 'paidUntilMs', 'updatedAt']) &&
+                                 isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isAdmin() &&
+                         isValidId(userId) &&
+                         verificationId == 'current' &&
+                         incoming().userId == existing().userId &&
+                         incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS', 'VERIFIED', 'REVOKED'] &&
+                         incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED'] &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'paymentStatus', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && verificationId == 'current';
+      }
+    }
+
+    match /{path=**}/verifications/{verificationId} {
+      allow list: if isAdmin();
     }
 
     function isValidOwnerPublicProfileUpdate(userId) {
@@ -470,7 +519,18 @@ service cloud.firestore {
              (!('createdAt' in resource.data) || !('createdAt' in request.resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
              request.resource.data.get('suspended', false) == resource.data.get('suspended', false) &&
              isValidTimestamp(request.resource.data.updatedAt) &&
-             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'createdAt', 'updatedAt']) &&
+             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
+             (
+               !changed.hasAny(['isVerified', 'verifiedTier']) ||
+               !request.resource.data.get('isVerified', false) ||
+               (
+                 existsAfter(/databases/$(database)/documents/users/$(userId)/verifications/current) &&
+                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.phoneVerified == true &&
+                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.selfieCaptured == true &&
+                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' &&
+                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.verificationStatus == 'VERIFIED'
+               )
+             ) &&
              isValidPublicProfileUsernameUpdate(request.resource.data, resource.data, request.auth.uid, changed) &&
              isValidPublicProfileUpdateContent(request.resource.data, changed);
     }
@@ -484,8 +544,9 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'age', 'gender', 'bio', 'cityLabel', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming()) &&
+                       !incoming().get('isVerified', false) &&
                        (
                          incoming().get('username', '') == '' ||
                          (
@@ -502,7 +563,7 @@ service cloud.firestore {
                          !isOwner(userId) &&
                          isAdmin() &&
                          isValidId(userId) &&
-                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['suspended', 'discoverable', 'updatedAt']) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['suspended', 'discoverable', 'isVerified', 'verifiedTier', 'updatedAt']) &&
                          isValidTimestamp(request.resource.data.updatedAt)
                        );
 
@@ -585,7 +646,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'gender', 'bio', 'cityLabel', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
                        isValidGeoCellProfile(incoming(), cellId) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
@@ -597,7 +658,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        (!('createdAt' in incoming()) || !('createdAt' in existing()) || incoming().createdAt == existing().createdAt || isValidTimestamp(incoming().createdAt)) &&
                        isValidTimestamp(incoming().updatedAt) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'createdAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidGeoCellId(cellId) && isValidId(userId);
     }

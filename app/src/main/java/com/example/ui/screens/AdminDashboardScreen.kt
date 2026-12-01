@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,18 +49,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.model.BlueTickPlan
 import com.example.model.FeedPost
+import com.example.model.ProfileVerificationRecord
 import com.example.model.PublicProfile
 import com.example.model.ReportRecord
 import com.example.model.VideoPost
+import com.example.ui.components.KindredVerifiedBlue
 import com.example.ui.components.ModeratorDeletePostDialog
+import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
+import com.example.util.MediaImageHelper
 
 private sealed interface AdminModerationContentItem {
     val key: String
@@ -138,7 +151,9 @@ fun AdminDashboardScreen(
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
     onModeratorDeleteFeedPost: (post: FeedPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
-    onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> }
+    onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
+    verifications: List<ProfileVerificationRecord> = emptyList(),
+    onSetUserVerification: (targetUid: String, verified: Boolean, tier: String) -> Unit = { _, _, _ -> }
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<AdminDeleteTarget?>(null) }
@@ -198,8 +213,14 @@ fun AdminDashboardScreen(
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Content (${moderationContentItems.size})") },
+                    text = { Text("Content (${moderationContentItems.size})", maxLines = 1) },
                     modifier = Modifier.testTag("admin_tab_content")
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Blue Tick (${verifications.size})", maxLines = 1) },
+                    modifier = Modifier.testTag("admin_tab_verifications")
                 )
             }
 
@@ -372,11 +393,19 @@ fun AdminDashboardScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${member.displayName}, ${member.age} ${member.flagEmoji()}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${member.displayName}, ${member.age} ${member.flagEmoji()}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (member.isVerified) {
+                                                    VerifiedBadgeIcon(size = 15.dp)
+                                                }
+                                            }
                                             Text(
                                                 text = "${member.formattedLocation()} • ${if (member.suspended) "SUSPENDED" else "Active"}",
                                                 style = MaterialTheme.typography.labelSmall,
@@ -391,7 +420,7 @@ fun AdminDashboardScreen(
                             }
                         }
 
-                        else -> {
+                        2 -> {
                             if (moderationContentItems.isEmpty()) {
                                 item(key = "admin_content_empty") {
                                     Box(
@@ -480,6 +509,150 @@ fun AdminDashboardScreen(
                                                 )
                                                 Spacer(modifier = Modifier.size(4.dp))
                                                 Text("Remove")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            if (verifications.isEmpty()) {
+                                item(key = "admin_verifications_empty") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 48.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "No verification submissions yet.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(verifications, key = { "verif_${it.userId}" }) { record ->
+                                    val member = profilesByUid[record.userId]
+                                    val memberName = member?.displayName?.takeIf { it.isNotBlank() } ?: record.userId
+                                    val isCurrentlyVerified = member?.isVerified == true || record.verificationStatus == "VERIFIED"
+                                    val resolvedTier = member?.verifiedTier?.takeIf { it.isNotBlank() }
+                                        ?: BlueTickPlan.fromPlanId(record.planId).tier
+                                    Card(
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_verification_card_${record.userId}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                // Selfie thumbnail or member avatar
+                                                val selfieUrl = record.selfieDataUrl
+                                                val selfieBmp = remember(selfieUrl) {
+                                                    if (!selfieUrl.isNullOrBlank() && selfieUrl.startsWith("data:image")) {
+                                                        MediaImageHelper.decodeBase64DataUrl(selfieUrl)
+                                                    } else null
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(54.dp)
+                                                        .clip(CircleShape)
+                                                        .border(
+                                                            1.5.dp,
+                                                            if (isCurrentlyVerified) KindredVerifiedBlue else MaterialTheme.colorScheme.outlineVariant,
+                                                            CircleShape
+                                                        )
+                                                ) {
+                                                    when {
+                                                        selfieBmp != null -> Image(
+                                                            bitmap = selfieBmp,
+                                                            contentDescription = "Verification selfie for $memberName",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                        !selfieUrl.isNullOrBlank() -> AsyncImage(
+                                                            model = selfieUrl,
+                                                            contentDescription = "Verification selfie for $memberName",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                        else -> ProfileAvatarImage(
+                                                            photoDataUrl = member?.photoDataUrl,
+                                                            displayName = memberName,
+                                                            seed = member?.avatarSeed ?: record.userId,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            shape = CircleShape,
+                                                            initialsFontSizeSp = 20
+                                                        )
+                                                    }
+                                                }
+
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = memberName,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        if (isCurrentlyVerified) {
+                                                            VerifiedBadgeIcon(size = 15.dp)
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = "Phone: ${if (record.phoneVerified) record.phoneNumberMasked.ifBlank { "Verified" } else "Pending"} • Selfie: ${if (record.selfieCaptured) "Captured" else "Pending"}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = "Status: ${record.verificationStatus} • Plan: ${record.planTitle.ifBlank { "None" }} (${record.paymentStatus})",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isCurrentlyVerified) KindredVerifiedBlue else ChampagneGold
+                                                    )
+                                                }
+                                            }
+
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (member != null) {
+                                                    OutlinedButton(onClick = { onOpenProfile(member) }) {
+                                                        Text("View Profile")
+                                                    }
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        onSetUserVerification(
+                                                            record.userId,
+                                                            !isCurrentlyVerified,
+                                                            resolvedTier
+                                                        )
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = if (isCurrentlyVerified) MaterialTheme.colorScheme.error else KindredVerifiedBlue,
+                                                        contentColor = Color.White
+                                                    ),
+                                                    modifier = Modifier.testTag("admin_toggle_verify_${record.userId}")
+                                                ) {
+                                                    Text(if (isCurrentlyVerified) "Revoke Blue Tick" else "Approve Blue Tick")
+                                                }
                                             }
                                         }
                                     }

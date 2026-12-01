@@ -1540,3 +1540,129 @@ test("A realistic full profile save succeeds and a forbidden value is still reje
     })
   );
 });
+
+test("Profile verification enforces owner-only records, zero-trust Blue Tick activation, and admin approval", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_1", { email: "davidelvisaghamomwan@gmail.com" })
+    .firestore();
+  const created = pastDate(10000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("publicProfiles").doc(ALICE_UID).set(makePublicProfile(ALICE_UID, created));
+    await context.firestore().collection("publicProfiles").doc(BOB_UID).set(makePublicProfile(BOB_UID, created));
+  });
+
+  // Owner cannot forge isVerified = true on publicProfiles without verified phone + selfie + active payment
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      isVerified: true,
+      verifiedTier: "BLUE_MONTHLY",
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Owner cannot mark verificationStatus = 'VERIFIED' until phone + selfie + ACTIVE payment are all true
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set({
+        userId: ALICE_UID,
+        phoneVerified: true,
+        selfieCaptured: false,
+        paymentStatus: "NONE",
+        verificationStatus: "VERIFIED",
+        updatedAt: pastDate(800),
+      })
+  );
+
+  // Step 1 & 2: Owner saves verified phone + live selfie with IN_PROGRESS status
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set({
+        userId: ALICE_UID,
+        phoneNumberMasked: "+1 ••••• 0199",
+        phoneVerified: true,
+        phoneVerifiedAt: pastDate(700),
+        selfieDataUrl: "https://example.com/selfie.jpg",
+        selfieStoragePath: `users/${ALICE_UID}/verification/selfie_1.jpg`,
+        selfieCaptured: true,
+        selfieCapturedAt: pastDate(650),
+        paymentStatus: "NONE",
+        verificationStatus: "IN_PROGRESS",
+        updatedAt: pastDate(600),
+      })
+  );
+
+  // Bob cannot read or overwrite Alice's private verification record
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("verifications").doc("current").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("verifications").doc("current").delete()
+  );
+
+  // Step 3: Atomic WriteBatch activating ACTIVE payment + VERIFIED status + publicProfiles.isVerified succeeds
+  const activateTs = pastDate(500);
+  const batch = aliceDb.batch();
+  batch.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("verifications").doc("current"),
+    {
+      userId: ALICE_UID,
+      phoneNumberMasked: "+1 ••••• 0199",
+      phoneVerified: true,
+      phoneVerifiedAt: pastDate(700),
+      selfieDataUrl: "https://example.com/selfie.jpg",
+      selfieStoragePath: `users/${ALICE_UID}/verification/selfie_1.jpg`,
+      selfieCaptured: true,
+      selfieCapturedAt: pastDate(650),
+      planId: "quarterly_blue",
+      planTitle: "Quarterly Plus",
+      planPriceDisplay: "$24.99 / 3 mo",
+      billingProductId: "kindred_verified_quarterly",
+      billingPurchaseToken: "tok_play_12345",
+      billingOrderId: "GPA.1234-5678",
+      paymentStatus: "ACTIVE",
+      verificationStatus: "VERIFIED",
+      paidUntilMs: Date.now() + 86400000,
+      updatedAt: activateTs,
+    }
+  );
+  batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+    isVerified: true,
+    verifiedTier: "BLUE_QUARTERLY",
+    updatedAt: activateTs,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Admin can list verification records and revoke/approve another user's Blue Tick
+  await assertSucceeds(adminDb.collectionGroup("verifications").get());
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ALICE_UID).update({
+      isVerified: false,
+      verifiedTier: "",
+      updatedAt: pastDate(300),
+    })
+  );
+  await assertSucceeds(
+    adminDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .update({
+        verificationStatus: "REVOKED",
+        paymentStatus: "EXPIRED",
+        updatedAt: pastDate(300),
+      })
+  );
+});
+

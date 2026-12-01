@@ -11,6 +11,7 @@ import com.example.data.SocialAndMediaRepository
 import com.example.model.ActiveMemberPresenceItem
 import com.example.model.BlockRecord
 import com.example.model.BlockedUserItem
+import com.example.model.BlueTickPlan
 import com.example.model.CallAudioChunk
 import com.example.model.CallSession
 import com.example.model.CallVideoFrame
@@ -26,6 +27,7 @@ import com.example.model.MatchThreadItem
 import com.example.model.ModerationNoticeRecord
 import com.example.model.PrivateUser
 import com.example.model.ProfileLikeRecord
+import com.example.model.ProfileVerificationRecord
 import com.example.model.ProfileVideoItem
 import com.example.model.ProfileViewRecord
 import com.example.model.PublicProfile
@@ -39,6 +41,7 @@ import com.example.model.UiState
 import com.example.model.UserPresence
 import com.example.model.VideoPost
 import com.example.model.filterOutDismissedActivity
+import com.example.verification.PhoneVerificationHelper
 import com.example.notifications.ActivityNotificationPrefs
 import com.example.service.GeoHashMatchingService
 import com.example.service.GeoHashSpatialSnapshot
@@ -1253,6 +1256,32 @@ class KindredViewModel(
     val adminAllProfilesState: StateFlow<List<PublicProfile>> = _isAdminUser
         .flatMapLatest { isAdmin ->
             socialRepo.observeAllProfilesForAdmin(currentUserId, isAdmin)
+        }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val myVerificationState: StateFlow<ProfileVerificationRecord?> =
+        socialRepo.observeMyVerification(currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(null)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = null
+            )
+
+    val adminVerificationsState: StateFlow<List<ProfileVerificationRecord>> = _isAdminUser
+        .flatMapLatest { isAdmin ->
+            socialRepo.observeAllVerificationsForAdmin(currentUserId, isAdmin)
         }
         .catch { error ->
             if (error is CancellationException) throw error
@@ -3216,6 +3245,89 @@ class KindredViewModel(
                     _actionStatusMessage.value = if (suspended) "User suspended" else "User reinstated"
                 }
                 .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Action failed" }
+        }
+    }
+
+    // --- Profile Verification & Blue Tick Billing ---
+
+    fun markPhoneVerified(rawPhoneE164: String, onDone: (Boolean, String?) -> Unit = { _, _ -> }) {
+        val masked = PhoneVerificationHelper.maskPhoneNumber(rawPhoneE164)
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = socialRepo.savePhoneVerification(currentUserId, masked)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionStatusMessage.value = "Phone number verified"
+                onDone(true, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not save phone verification"
+                _actionStatusMessage.value = msg
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun submitVerificationSelfie(selfieDataUrl: String, onDone: (Boolean, String?) -> Unit = { _, _ -> }) {
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            val res = socialRepo.uploadAndSaveSelfieVerification(currentUserId, selfieDataUrl)
+            _isUploadingMedia.value = false
+            res.onSuccess {
+                _actionStatusMessage.value = "Live selfie saved for verification"
+                onDone(true, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Selfie upload failed"
+                _actionStatusMessage.value = msg
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun activateBlueTickSubscription(
+        plan: BlueTickPlan,
+        priceDisplay: String,
+        purchaseToken: String,
+        orderId: String,
+        onDone: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = socialRepo.activateBlueTickSubscription(
+                userId = currentUserId,
+                plan = plan,
+                priceDisplay = priceDisplay,
+                purchaseToken = purchaseToken,
+                orderId = orderId
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _actionStatusMessage.value = "Blue Tick verification is now active on your profile!"
+                onDone(true, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not activate Blue Tick verification"
+                _actionStatusMessage.value = msg
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun adminSetUserVerification(
+        targetUserId: String,
+        verified: Boolean,
+        tier: String = BlueTickPlan.MONTHLY_BLUE.tier
+    ) {
+        viewModelScope.launch {
+            socialRepo.adminSetUserVerification(targetUserId, verified, tier)
+                .onSuccess {
+                    _actionStatusMessage.value = if (verified) {
+                        "Blue Tick approved for member"
+                    } else {
+                        "Blue Tick revoked"
+                    }
+                }
+                .onFailure { err ->
+                    _actionStatusMessage.value = err.localizedMessage ?: "Verification update failed"
+                }
         }
     }
 
