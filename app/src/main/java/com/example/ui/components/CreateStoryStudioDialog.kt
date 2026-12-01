@@ -2155,22 +2155,10 @@ fun CreateStoryStudioDialog(
                                             }
                                         }
                                     )
-                                    StoryToolPill(
-                                        label = "Music",
-                                        icon = Icons.Filled.MusicNote,
-                                        active = editorTool == StoryEditorTool.MUSIC,
-                                        onClick = {
-                                            editorTool = if (editorTool == StoryEditorTool.MUSIC) {
-                                                StoryEditorTool.NONE
-                                            } else {
-                                                StoryEditorTool.MUSIC
-                                            }
-                                        }
-                                    )
                                 }
                             } else if (vidUpload != null) {
                                 Text(
-                                    text = "Filters, stickers and music apply to photo stories.",
+                                    text = "Filters and stickers apply to photo stories.",
                                     color = Color.White.copy(alpha = 0.75f),
                                     style = MaterialTheme.typography.labelSmall
                                 )
