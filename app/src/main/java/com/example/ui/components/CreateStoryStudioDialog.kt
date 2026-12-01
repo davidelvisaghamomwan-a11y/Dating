@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -105,6 +106,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.model.PublicProfile
@@ -150,6 +153,22 @@ private fun storyMediaPermissions(): Array<String> =
     } else {
         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
+
+/** True when the user shared the whole camera roll rather than only picked items (Android 14+). */
+private fun hasFullStoryMediaAccess(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val imagesGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_MEDIA_IMAGES
+        ) == PackageManager.PERMISSION_GRANTED
+        val videosGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_MEDIA_VIDEO
+        ) == PackageManager.PERMISSION_GRANTED
+        return imagesGranted || videosGranted
+    }
+    return ContextCompat.checkSelfPermission(
+        context, Manifest.permission.READ_EXTERNAL_STORAGE
+    ) == PackageManager.PERMISSION_GRANTED
+}
 
 private fun hasStoryMediaPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -217,7 +236,12 @@ private fun loadRecentStoryMedia(context: Context, limit: Int): List<StoryGaller
             }
         }
     }
-    return items.sortedByDescending { it.dateAddedSeconds }.take(limit)
+    // Some devices keep duplicate MediaStore rows for one file, and a duplicated key would
+    // crash the lazy grid ("Key was already used") rather than just repeat a tile.
+    return items
+        .distinctBy { it.uri }
+        .sortedByDescending { it.dateAddedSeconds }
+        .take(limit)
 }
 
 private fun formatStoryDuration(durationMs: Long): String {
@@ -275,7 +299,12 @@ private fun StoryGalleryScreen(
     onToggleItem: (StoryGalleryItem) -> Unit,
     onRequestAccess: () -> Unit,
     onOpenSystemPicker: () -> Unit,
-    onPostSelected: () -> Unit
+    onPostSelected: () -> Unit,
+    errorMessage: String?,
+    noticeMessage: String?,
+    onDismissError: () -> Unit,
+    onDismissNotice: () -> Unit,
+    partialAccess: Boolean
 ) {
     Column(
         modifier = Modifier
@@ -300,16 +329,33 @@ private fun StoryGalleryScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = if (selectionMode) "Cancel" else "Select",
-                color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clickable(onClick = onToggleSelectionMode)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("story_select_toggle")
-            )
+            if (hasAccess && !isLoading) {
+                Text(
+                    text = if (selectionMode) "Cancel" else "Select",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable(onClick = onToggleSelectionMode)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("story_select_toggle")
+                )
+            } else {
+                // Keeps "New story" centred while the grid has nothing to select.
+                Spacer(modifier = Modifier.width(64.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            errorMessage?.let { message ->
+                StoryGalleryBanner(text = message, isError = true, onDismiss = onDismissError)
+            }
+            noticeMessage?.let { message ->
+                StoryGalleryBanner(text = message, isError = false, onDismiss = onDismissNotice)
+            }
         }
 
         when {
@@ -318,6 +364,7 @@ private fun StoryGalleryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -358,7 +405,9 @@ private fun StoryGalleryScreen(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        // Without this the last row sits under a 3-button navigation bar.
+                        .windowInsetsPadding(WindowInsets.navigationBars),
                     contentPadding = PaddingValues(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -375,6 +424,46 @@ private fun StoryGalleryScreen(
                             onClick = { if (selectionMode) onToggleItem(item) else onItemClick(item) }
                         )
                     }
+                    if (items.isEmpty()) {
+                        item(key = "empty_camera_roll", span = { GridItemSpan(maxLineSpan) }) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = if (partialAccess) "You've shared only some items" else "No photos or videos yet",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = if (partialAccess) {
+                                        "Kindred can only see the items you picked. Choose more from your gallery, or tap Camera to take a new one."
+                                    } else {
+                                        "Tap Camera above to take a photo or video for your story."
+                                    },
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (partialAccess) {
+                                    Button(
+                                        onClick = onRequestAccess,
+                                        colors = ButtonDefaults.buttonColors(containerColor = StoryInstagramBlue)
+                                    ) {
+                                        Text("Choose photos")
+                                    }
+                                    OutlinedButton(onClick = onOpenSystemPicker) {
+                                        Text("Choose from Gallery", color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -389,7 +478,11 @@ private fun StoryGalleryScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = if (selected.isEmpty()) "Select frames" else "${selected.size} selected",
+                    text = if (selected.isEmpty()) {
+                        "Select frames"
+                    } else {
+                        "${selected.size} of $MAX_STORY_FRAMES selected"
+                    },
                     color = Color.White.copy(alpha = 0.8f),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f)
@@ -404,6 +497,42 @@ private fun StoryGalleryScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Inline message strip used by the gallery screen for upload errors and selection notices. */
+@Composable
+private fun StoryGalleryBanner(text: String, isError: Boolean, onDismiss: () -> Unit) {
+    val container = if (isError) MaterialTheme.colorScheme.errorContainer else Color(0xFF262626)
+    val content = if (isError) MaterialTheme.colorScheme.onErrorContainer else Color.White
+    Surface(
+        color = container,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .fillMaxWidth()
+            .testTag(if (isError) "story_gallery_error_banner" else "story_gallery_notice_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = text,
+                color = content,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Dismiss message",
+                    tint = content,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
@@ -454,7 +583,7 @@ private fun StoryGalleryTile(
             isVideo = item.isVideo,
             modifier = Modifier.fillMaxSize()
         )
-        if (item.isVideo) {
+        if (item.isVideo && item.durationMs > 0L) {
             Text(
                 text = formatStoryDuration(item.durationMs),
                 color = Color.White,
@@ -595,6 +724,8 @@ fun CreateStoryStudioDialog(
     var isLoadingGallery by remember { mutableStateOf(true) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedItems by remember { mutableStateOf<List<StoryGalleryItem>>(emptyList()) }
+    var galleryNotice by remember { mutableStateOf<String?>(null) }
+    var hasFullMediaAccess by remember { mutableStateOf(hasFullStoryMediaAccess(context)) }
 
     var pendingSystemPhotoFile by remember { mutableStateOf<File?>(null) }
     var pendingSystemVideoFile by remember { mutableStateOf<File?>(null) }
@@ -621,6 +752,21 @@ fun CreateStoryStudioDialog(
     ) { _ ->
         mediaPermissionRequested = true
         hasMediaAccess = hasStoryMediaPermission(context)
+        hasFullMediaAccess = hasFullStoryMediaAccess(context)
+    }
+
+    // Android 14 re-evaluates partial access while the app is backgrounded (and Settings can
+    // grant or revoke it), so re-read both values on resume instead of trusting the ones
+    // captured when the composer opened.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMediaAccess = hasStoryMediaPermission(context)
+                hasFullMediaAccess = hasFullStoryMediaAccess(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(startScreen) {
@@ -934,6 +1080,7 @@ fun CreateStoryStudioDialog(
         val frames = selectedItems.toList()
         isPublishing = true
         previewError = null
+        galleryNotice = null
         publishLabel = "Uploading frame 1 of ${frames.size}..."
         scope.launch {
             var failure: String? = null
@@ -953,8 +1100,14 @@ fun CreateStoryStudioDialog(
                 onDismiss()
             } else {
                 previewError = failure
-                if (uploaded > 0) {
-                    onStatusMessage("$uploaded of ${frames.size} story frames posted.")
+                // Keep only the frames that were not posted, so tapping "Add to story" again
+                // retries the rest instead of re-posting duplicates.
+                val remaining = frames.drop(uploaded)
+                selectedItems = remaining
+                galleryNotice = when {
+                    remaining.isEmpty() -> null
+                    uploaded == 0 -> "None of the ${frames.size} frames were posted. All are still selected."
+                    else -> "$uploaded of ${frames.size} frames posted. The remaining ${remaining.size} are still selected."
                 }
             }
         }
@@ -988,6 +1141,7 @@ fun CreateStoryStudioDialog(
                             onClose = onDismiss,
                             onToggleSelectionMode = {
                                 selectionMode = !selectionMode
+                                galleryNotice = null
                                 if (!selectionMode) selectedItems = emptyList()
                             },
                             onCamera = {
@@ -999,12 +1153,15 @@ fun CreateStoryStudioDialog(
                                 if (item.isVideo) processVideoUri(item.uri) else processPhotoUri(item.uri)
                             },
                             onToggleItem = { item ->
+                                galleryNotice = null
                                 val existingIndex = selectedItems.indexOfFirst { it.uri == item.uri }
                                 selectedItems = when {
                                     existingIndex >= 0 ->
                                         selectedItems.filterIndexed { index, _ -> index != existingIndex }
                                     selectedItems.size >= MAX_STORY_FRAMES -> {
-                                        onStatusMessage("You can add up to $MAX_STORY_FRAMES frames to one story.")
+                                        // A snackbar would sit behind this full-screen dialog.
+                                        galleryNotice =
+                                            "You can add up to $MAX_STORY_FRAMES frames to one story."
                                         selectedItems
                                     }
                                     else -> selectedItems + item
@@ -1029,7 +1186,12 @@ fun CreateStoryStudioDialog(
                                 } else {
                                     publishSelectedFrames()
                                 }
-                            }
+                            },
+                            errorMessage = previewError,
+                            noticeMessage = galleryNotice,
+                            onDismissError = { previewError = null },
+                            onDismissNotice = { galleryNotice = null },
+                            partialAccess = hasMediaAccess && !hasFullMediaAccess
                         )
                     } else {
                     if (hasCameraPermission) {
