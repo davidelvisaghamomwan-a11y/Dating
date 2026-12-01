@@ -32,6 +32,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -45,12 +46,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -61,11 +64,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,8 +99,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -112,6 +127,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.model.PublicProfile
 import com.example.util.PreparedVideoUpload
+import com.example.util.StoryEmojiPlacement
+import com.example.util.StoryMusicTrack
+import com.example.util.StoryOverlayCompositor
 import com.example.util.MediaImageHelper
 import com.example.util.VideoClipHelper
 import kotlinx.coroutines.delay
@@ -140,6 +158,38 @@ private data class StoryGalleryItem(
 )
 
 private const val MAX_STORY_FRAMES = 10
+
+/** Story editor tools, mirroring the rail Instagram shows above the caption field. */
+private enum class StoryEditorTool {
+    NONE,
+    FILTERS,
+    EMOJI,
+    MUSIC
+}
+
+/** One emoji sticker placed on the story frame, positioned as a fraction of the canvas. */
+private data class StoryEmojiSticker(
+    val emoji: String,
+    val x: Float,
+    val y: Float
+)
+
+private val storyEmojiPalette = listOf(
+    "😀", "😍", "😂", "🥳", "😎", "🤩",
+    "😭", "😮", "😴", "🔥", "✨", "💯",
+    "❤️", "💔", "🎉", "🎵", "🌈", "☀️",
+    "🌙", "⭐", "🍕", "☕", "🐶", "👑"
+)
+
+/** Fictional tracks for the music sticker; no licensed audio is bundled. */
+private val storyMusicCatalog = listOf(
+    StoryMusicTrack("Golden Hour", "Kindred Sessions"),
+    StoryMusicTrack("Late Drive", "Neon Coast"),
+    StoryMusicTrack("Soft Focus", "Mellow Fields"),
+    StoryMusicTrack("City Lights", "Avenue 12"),
+    StoryMusicTrack("Sunday Morning", "Paper Planes"),
+    StoryMusicTrack("Afterglow", "Harbour Line")
+)
 
 private fun storyMediaPermissions(): Array<String> =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -674,6 +724,286 @@ private fun StoryMediaThumbnail(uri: Uri, isVideo: Boolean, modifier: Modifier =
     }
 }
 
+/** Draggable emoji sticker on the story frame; tapping it removes it. */
+@Composable
+private fun StoryEmojiStickerOverlay(
+    sticker: StoryEmojiSticker,
+    canvasSize: IntSize,
+    onMove: (Float, Float) -> Unit,
+    onRemove: () -> Unit
+) {
+    if (canvasSize.width <= 0 || canvasSize.height <= 0) return
+    val density = LocalDensity.current
+    val fontPx = canvasSize.width * StoryOverlayCompositor.EMOJI_SIZE_FRACTION
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    (sticker.x * canvasSize.width - fontPx / 2f).toInt(),
+                    (sticker.y * canvasSize.height - fontPx / 2f).toInt()
+                )
+            }
+            .pointerInput(canvasSize.width, canvasSize.height) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onMove(
+                        dragAmount.x / canvasSize.width,
+                        dragAmount.y / canvasSize.height
+                    )
+                }
+            }
+            .clickable(onClick = onRemove)
+            .testTag("story_emoji_sticker"),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = sticker.emoji,
+            fontSize = with(density) { fontPx.toSp() }
+        )
+    }
+}
+
+/** Music sticker drawn on the frame; the same pill is baked in by the compositor. */
+@Composable
+private fun StoryMusicStickerOverlay(track: StoryMusicTrack, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.45f))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("story_music_sticker"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.MusicNote,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
+        )
+        Column {
+            Text(
+                text = track.title,
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = track.artist,
+                color = Color.White.copy(alpha = 0.8f),
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun StoryToolPill(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) Color.White else Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("story_tool_${label.lowercase()}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) Color.Black else Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            color = if (active) Color.Black else Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun StoryFilterPanel(
+    thumbnail: ImageBitmap?,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("story_filter_panel"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Filters",
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.labelSmall
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(count = StoryOverlayCompositor.filters.size) { index ->
+                val preset = StoryOverlayCompositor.filters[index]
+                val selected = index == selectedIndex
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.3f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSelect(index) }
+                            .testTag("story_filter_${preset.label.lowercase()}")
+                    ) {
+                        if (thumbnail != null) {
+                            Image(
+                                bitmap = thumbnail,
+                                contentDescription = preset.label,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = ColorFilter.colorMatrix(ColorMatrix(preset.values)),
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Text(
+                        text = preset.label,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryEmojiPanel(
+    hasStickers: Boolean,
+    onPick: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("story_emoji_panel"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Stickers",
+                color = Color.White.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelSmall
+            )
+            if (hasStickers) {
+                Text(
+                    text = "Clear all",
+                    color = StoryInstagramBlue,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("story_emoji_clear")
+                )
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(count = storyEmojiPalette.size) { index ->
+                Text(
+                    text = storyEmojiPalette[index],
+                    fontSize = 26.sp,
+                    modifier = Modifier
+                        .clickable { onPick(storyEmojiPalette[index]) }
+                        .padding(6.dp)
+                        .testTag("story_emoji_option")
+                )
+            }
+        }
+        Text(
+            text = "Drag a sticker to move it, tap it to remove it",
+            color = Color.White.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+@Composable
+private fun StoryMusicPanel(
+    selected: StoryMusicTrack?,
+    onSelect: (StoryMusicTrack?) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("story_music_panel"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Music",
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.labelSmall
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                StoryMusicChip(
+                    label = "No music",
+                    selected = selected == null,
+                    onClick = { onSelect(null) }
+                )
+            }
+            items(count = storyMusicCatalog.size) { index ->
+                val track = storyMusicCatalog[index]
+                StoryMusicChip(
+                    label = "${track.title} · ${track.artist}",
+                    selected = selected == track,
+                    onClick = { onSelect(track) }
+                )
+            }
+        }
+        Text(
+            text = "Adds a music sticker to your story frame",
+            color = Color.White.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+@Composable
+private fun StoryMusicChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Color.White else Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("story_music_option"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.Black else Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
+}
+
 @Composable
 fun CreateStoryStudioDialog(
     myProfile: PublicProfile?,
@@ -715,6 +1045,20 @@ fun CreateStoryStudioDialog(
     var captionDraft by remember { mutableStateOf("") }
     var previewError by remember { mutableStateOf<String?>(null) }
     var publishLabel by remember { mutableStateOf<String?>(null) }
+
+    // Story editor: filter, emoji stickers and a music sticker, baked into the frame on share.
+    var editorTool by remember { mutableStateOf(StoryEditorTool.NONE) }
+    var storyFilterIndex by remember { mutableStateOf(0) }
+    var storyEmojis by remember { mutableStateOf<List<StoryEmojiSticker>>(emptyList()) }
+    var storyMusic by remember { mutableStateOf<StoryMusicTrack?>(null) }
+    var photoCanvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun resetStoryEdits() {
+        editorTool = StoryEditorTool.NONE
+        storyFilterIndex = 0
+        storyEmojis = emptyList()
+        storyMusic = null
+    }
 
     // The composer opens on the camera roll, like tapping + -> Story.
     var startScreen by remember { mutableStateOf(StoryStartScreen.GALLERY) }
@@ -822,6 +1166,7 @@ fun CreateStoryStudioDialog(
                 VideoClipHelper.cleanupPreparedUpload(capturedVideo)
                 capturedVideo = null
                 capturedPhotoDataUrl = dataUrl
+                resetStoryEdits()
             } else {
                 previewError = "Could not load selected photo."
             }
@@ -846,6 +1191,7 @@ fun CreateStoryStudioDialog(
                 VideoClipHelper.cleanupPreparedUpload(capturedVideo)
                 capturedPhotoDataUrl = null
                 capturedVideo = clip
+                resetStoryEdits()
             }.onFailure { err ->
                 previewError = err.localizedMessage ?: "Could not prepare story video."
             }
@@ -1485,16 +1831,58 @@ fun CreateStoryStudioDialog(
 
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {
+                        val photoBitmap = remember(photoData) {
+                            photoData?.let { MediaImageHelper.decodeBase64DataUrl(it) }
+                        }
                         if (photoData != null) {
-                            val bmp = remember(photoData) { MediaImageHelper.decodeBase64DataUrl(photoData) }
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = "Captured story",
-                                    contentScale = ContentScale.Crop,
-                                    filterQuality = FilterQuality.High,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            if (photoBitmap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .onSizeChanged { photoCanvasSize = it }
+                                ) {
+                                    val activeFilter = StoryOverlayCompositor.filters
+                                        .getOrElse(storyFilterIndex) { StoryOverlayCompositor.filters.first() }
+                                    Image(
+                                        bitmap = photoBitmap,
+                                        contentDescription = "Story frame",
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
+                                        colorFilter = ColorFilter.colorMatrix(
+                                            ColorMatrix(activeFilter.values)
+                                        ),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    storyEmojis.forEachIndexed { index, sticker ->
+                                        StoryEmojiStickerOverlay(
+                                            sticker = sticker,
+                                            canvasSize = photoCanvasSize,
+                                            onMove = { dx, dy ->
+                                                storyEmojis = storyEmojis.mapIndexed { i, current ->
+                                                    if (i == index) {
+                                                        current.copy(
+                                                            x = (current.x + dx).coerceIn(0.08f, 0.92f),
+                                                            y = (current.y + dy).coerceIn(0.10f, 0.90f)
+                                                        )
+                                                    } else {
+                                                        current
+                                                    }
+                                                }
+                                            },
+                                            onRemove = {
+                                                storyEmojis = storyEmojis.filterIndexed { i, _ -> i != index }
+                                            }
+                                        )
+                                    }
+                                    storyMusic?.let { track ->
+                                        StoryMusicStickerOverlay(
+                                            track = track,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 120.dp)
+                                        )
+                                    }
+                                }
                             }
                         } else if (vidUpload != null) {
                             AndroidView(
@@ -1552,6 +1940,7 @@ fun CreateStoryStudioDialog(
                                     capturedPhotoDataUrl = null
                                     capturedVideo = null
                                     captionDraft = ""
+                                    resetStoryEdits()
                                 }
                             ) {
                                 Icon(Icons.Filled.Close, contentDescription = "Discard", tint = Color.White, modifier = Modifier.size(28.dp))
@@ -1578,21 +1967,54 @@ fun CreateStoryStudioDialog(
                                     val cap = captionDraft.trim()
                                     val photo = capturedPhotoDataUrl
                                     val vid = capturedVideo
+                                    val hasStoryEdits = storyFilterIndex != 0 ||
+                                        storyEmojis.isNotEmpty() ||
+                                        storyMusic != null
                                      scope.launch {
                                          try {
+                                             // Bake the filter, emoji stickers and music sticker into the
+                                             // image so a story still uploads one photo document.
+                                             val photoPayload = if (photo != null && hasStoryEdits) {
+                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                                     runCatching {
+                                                         val base = MediaImageHelper.decodeBitmapFromDataUrl(photo)
+                                                             ?: return@runCatching null
+                                                         val composed = StoryOverlayCompositor.compose(
+                                                             source = base,
+                                                             filterIndex = storyFilterIndex,
+                                                             emojis = storyEmojis.map {
+                                                                 StoryEmojiPlacement(it.emoji, it.x, it.y)
+                                                             },
+                                                             music = storyMusic
+                                                         )
+                                                         MediaImageHelper.compressBitmapToDataUrl(
+                                                             composed,
+                                                             maxDim = 1080,
+                                                             maxRawBytes = 220_000
+                                                         )
+                                                     }.getOrNull()
+                                                 }
+                                             } else {
+                                                 photo
+                                             }
+                                             if (photo != null && photoPayload == null) {
+                                                 previewError = "Could not apply your story edits. Try again."
+                                                 isPublishing = false
+                                                 return@launch
+                                             }
                                              kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
-                                                 if (photo != null) {
+                                                 if (photoPayload != null) {
                                                      var done = false
                                                      val photoWithRes = onPostPhotoStoryWithResult
                                                      if (photoWithRes != null) {
-                                                         photoWithRes(photo, cap) { success, errMsg ->
+                                                         photoWithRes(photoPayload, cap) { success, errMsg ->
                                                              done = true
                                                              isPublishing = false
                                                              if (success) onDismiss()
                                                              else previewError = errMsg ?: "Failed to upload photo story"
                                                          }
                                                      } else {
-                                                         onPostPhotoStory(photo, cap) { success ->
+                                                         onPostPhotoStory(photoPayload, cap) { success ->
                                                              done = true
                                                              isPublishing = false
                                                              if (success) onDismiss()
@@ -1667,13 +2089,93 @@ fun CreateStoryStudioDialog(
                             }
                         }
 
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
                                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                                .padding(16.dp)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (photoData != null) {
+                                when (editorTool) {
+                                    StoryEditorTool.FILTERS -> StoryFilterPanel(
+                                        thumbnail = photoBitmap,
+                                        selectedIndex = storyFilterIndex,
+                                        onSelect = { storyFilterIndex = it }
+                                    )
+
+                                    StoryEditorTool.EMOJI -> StoryEmojiPanel(
+                                        hasStickers = storyEmojis.isNotEmpty(),
+                                        onPick = { emoji ->
+                                            val offset = (storyEmojis.size % 4 - 1.5f) * 0.05f
+                                            storyEmojis = storyEmojis + StoryEmojiSticker(
+                                                emoji = emoji,
+                                                x = (0.5f + offset).coerceIn(0.1f, 0.9f),
+                                                y = (0.45f + offset).coerceIn(0.1f, 0.9f)
+                                            )
+                                        },
+                                        onClear = { storyEmojis = emptyList() }
+                                    )
+
+                                    StoryEditorTool.MUSIC -> StoryMusicPanel(
+                                        selected = storyMusic,
+                                        onSelect = { storyMusic = it }
+                                    )
+
+                                    StoryEditorTool.NONE -> Unit
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StoryToolPill(
+                                        label = "Filters",
+                                        icon = Icons.Filled.Tune,
+                                        active = editorTool == StoryEditorTool.FILTERS,
+                                        onClick = {
+                                            editorTool = if (editorTool == StoryEditorTool.FILTERS) {
+                                                StoryEditorTool.NONE
+                                            } else {
+                                                StoryEditorTool.FILTERS
+                                            }
+                                        }
+                                    )
+                                    StoryToolPill(
+                                        label = "Emoji",
+                                        icon = Icons.Filled.EmojiEmotions,
+                                        active = editorTool == StoryEditorTool.EMOJI,
+                                        onClick = {
+                                            editorTool = if (editorTool == StoryEditorTool.EMOJI) {
+                                                StoryEditorTool.NONE
+                                            } else {
+                                                StoryEditorTool.EMOJI
+                                            }
+                                        }
+                                    )
+                                    StoryToolPill(
+                                        label = "Music",
+                                        icon = Icons.Filled.MusicNote,
+                                        active = editorTool == StoryEditorTool.MUSIC,
+                                        onClick = {
+                                            editorTool = if (editorTool == StoryEditorTool.MUSIC) {
+                                                StoryEditorTool.NONE
+                                            } else {
+                                                StoryEditorTool.MUSIC
+                                            }
+                                        }
+                                    )
+                                }
+                            } else if (vidUpload != null) {
+                                Text(
+                                    text = "Filters, stickers and music apply to photo stories.",
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+
                             OutlinedTextField(
                                 value = captionDraft,
                                 onValueChange = { if (it.length <= 150) captionDraft = it },
