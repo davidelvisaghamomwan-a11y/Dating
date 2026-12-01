@@ -79,6 +79,37 @@ class ActivityBadgeTest {
     }
 
     @Test
+    fun markSeen_remembersEveryIdPresentBeyondFiveHundredItems() {
+        val context = RuntimeEnvironment.getApplication()
+        val ids = (1..600).map { "postlike_$it" }
+
+        ActivityBadge.markSeen(context, "heavy_user", ids)
+
+        val seen = ActivityBadge.seenIds(context, "heavy_user")
+        assertEquals(600, seen.size)
+        assertTrue("postlike_1" in seen)
+        assertTrue("postlike_600" in seen)
+        assertEquals(0, ActivityBadge.badgeCount(ids.map { postLike(it) }, seen, 0))
+
+        // Activity that arrives after the visit is still unread, including item 601.
+        assertEquals(
+            1,
+            ActivityBadge.badgeCount(ids.map { postLike(it) } + postLike("postlike_601"), seen, 0)
+        )
+    }
+
+    @Test
+    fun markSeen_replacesThePreviousVisitInsteadOfMergingIntoIt() {
+        val context = RuntimeEnvironment.getApplication()
+
+        ActivityBadge.markSeen(context, "visit_user", listOf("postlike_1", "postlike_2"))
+        ActivityBadge.markSeen(context, "visit_user", listOf("postlike_2", "postlike_3"))
+
+        val seen = ActivityBadge.seenIds(context, "visit_user")
+        assertEquals(setOf("postlike_2", "postlike_3"), seen)
+    }
+
+    @Test
     fun markSeen_persistsAcrossReadsAndIsScopedPerAccount() {
         val context = RuntimeEnvironment.getApplication()
 
