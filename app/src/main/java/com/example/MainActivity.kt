@@ -151,6 +151,7 @@ import com.example.util.PresenceUtils
 import com.example.viewmodel.KindredPushAlert
 import com.example.viewmodel.KindredViewModel
 import com.google.firebase.Firebase
+import com.example.util.KindredTelemetry
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -369,6 +370,12 @@ private fun MainKindredApp(
             }
         }
     )
+
+    LaunchedEffect(user.uid) {
+        KindredTelemetry.setUserId(user.uid)
+        KindredTelemetry.crashKey("signed_in", "true")
+        KindredTelemetry.event("session_started")
+    }
 
     val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val selectedMatchId by viewModel.selectedMatchId.collectAsStateWithLifecycle()

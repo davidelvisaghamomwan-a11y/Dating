@@ -209,7 +209,7 @@ class HomeFeedReelsUiTest {
         composeTestRule.onNodeWithTag("comment_item_${reelComment.id}").assertIsDisplayed()
 
         // The reel sheet's like button must call the videoPosts handler, never the feedPosts one.
-        composeTestRule.onNodeWithContentDescription("Like comment").performClick()
+        composeTestRule.onNodeWithTag("comment_like_btn_${reelComment.id}").performClick()
         composeTestRule.waitForIdle()
 
         assertEquals(

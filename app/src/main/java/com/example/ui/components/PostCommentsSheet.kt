@@ -49,6 +49,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -254,11 +256,17 @@ fun SingleCommentItem(
         ) {
             IconButton(
                 onClick = { onToggleLike(postId, comment.id, isCommentLiked) },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier
+                    .size(28.dp)
+                    .testTag("comment_like_btn_${comment.id}")
             ) {
                 Icon(
                     imageVector = if (isCommentLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = "Like comment",
+                    contentDescription = if (isCommentLiked) {
+                        "Remove like from comment by $displayAuthorName"
+                    } else {
+                        "Like comment by $displayAuthorName"
+                    },
                     tint = if (isCommentLiked) CoralRose else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
                 )
@@ -267,7 +275,14 @@ fun SingleCommentItem(
                 Text(
                     text = "${comment.likeCount}",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (comment.likeCount == 1L) {
+                            "1 like"
+                        } else {
+                            "${comment.likeCount} likes"
+                        }
+                    }
                 )
             }
             if (comment.userId == currentUserId || postUserId == currentUserId) {
