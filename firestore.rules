@@ -475,12 +475,12 @@ service cloud.firestore {
                                  incoming().userId == request.auth.uid &&
                                  incoming().phoneVerified is bool &&
                                  incoming().selfieCaptured is bool &&
-                                 incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED'] &&
+                                  incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED', 'MODERATOR_VERIFIED'] &&
                                  incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS', 'VERIFIED'] &&
                                  (!('phoneNumberMasked' in incoming()) || (incoming().phoneNumberMasked is string && incoming().phoneNumberMasked.size() <= 32)) &&
                                  (!('selfieDataUrl' in incoming()) || (incoming().selfieDataUrl is string && incoming().selfieDataUrl.size() <= 500000)) &&
                                  (!('selfieStoragePath' in incoming()) || isValidStoragePath(incoming().selfieStoragePath)) &&
-                                 (!('planId' in incoming()) || incoming().planId in ['', 'monthly_blue', 'quarterly_blue', 'annual_blue']) &&
+                                 (!('planId' in incoming()) || incoming().planId in ['', 'monthly_blue', 'quarterly_blue', 'annual_blue', 'starter_eur199']) &&
                                  (!('planTitle' in incoming()) || (incoming().planTitle is string && incoming().planTitle.size() <= 60)) &&
                                  (!('planPriceDisplay' in incoming()) || (incoming().planPriceDisplay is string && incoming().planPriceDisplay.size() <= 40)) &&
                                  (!('billingProductId' in incoming()) || (incoming().billingProductId is string && incoming().billingProductId.size() <= 80)) &&
@@ -489,7 +489,7 @@ service cloud.firestore {
                                  (!('paidUntilMs' in incoming()) || (incoming().paidUntilMs is int && incoming().paidUntilMs >= 0)) &&
                                  (!('phoneVerifiedAt' in incoming()) || isValidTimestamp(incoming().phoneVerifiedAt)) &&
                                  (!('selfieCapturedAt' in incoming()) || isValidTimestamp(incoming().selfieCapturedAt)) &&
-                                 (incoming().verificationStatus != 'VERIFIED' || (incoming().phoneVerified == true && incoming().selfieCaptured == true && incoming().paymentStatus == 'ACTIVE')) &&
+                                 (incoming().verificationStatus != 'VERIFIED' || (incoming().phoneVerified == true && incoming().selfieCaptured == true && (incoming().paymentStatus == 'ACTIVE' || incoming().paymentStatus == 'MODERATOR_VERIFIED'))) &&
                                  incoming().keys().hasAll(['userId', 'phoneVerified', 'selfieCaptured', 'paymentStatus', 'verificationStatus', 'updatedAt']) &&
                                  incoming().keys().hasOnly(['userId', 'phoneNumberMasked', 'phoneVerified', 'phoneVerifiedAt', 'selfieDataUrl', 'selfieStoragePath', 'selfieCaptured', 'selfieCapturedAt', 'planId', 'planTitle', 'planPriceDisplay', 'billingProductId', 'billingPurchaseToken', 'billingOrderId', 'paymentStatus', 'verificationStatus', 'paidUntilMs', 'updatedAt']) &&
                                  isValidTimestamp(incoming().updatedAt);
@@ -499,7 +499,7 @@ service cloud.firestore {
                          verificationId == 'current' &&
                          incoming().userId == existing().userId &&
                          incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS', 'VERIFIED', 'REVOKED'] &&
-                         incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED'] &&
+                         incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED', 'MODERATOR_VERIFIED'] &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'paymentStatus', 'updatedAt']) &&
                          isValidTimestamp(incoming().updatedAt);
 
@@ -527,7 +527,7 @@ service cloud.firestore {
                  existsAfter(/databases/$(database)/documents/users/$(userId)/verifications/current) &&
                  getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.phoneVerified == true &&
                  getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.selfieCaptured == true &&
-                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' &&
+                 (getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' || getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'MODERATOR_VERIFIED') &&
                  getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.verificationStatus == 'VERIFIED'
                )
              ) &&
