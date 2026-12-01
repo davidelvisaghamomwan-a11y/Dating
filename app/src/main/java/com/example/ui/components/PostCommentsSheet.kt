@@ -247,7 +247,7 @@ fun SingleCommentItem(
             }
         }
 
-        val isCommentLiked = currentUserId in comment.likedByUids
+        val isCommentLiked = comment.likedByViewer
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -263,9 +263,9 @@ fun SingleCommentItem(
                     modifier = Modifier.size(15.dp)
                 )
             }
-            if (comment.likedByUids.isNotEmpty()) {
+            if (comment.likeCount > 0L) {
                 Text(
-                    text = "${comment.likedByUids.size}",
+                    text = "${comment.likeCount}",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

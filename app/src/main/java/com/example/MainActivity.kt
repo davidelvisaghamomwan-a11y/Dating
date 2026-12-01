@@ -1037,6 +1037,9 @@ private fun MainKindredApp(
                                         onDeleteVideoComment = { postId, commentId ->
                                             viewModel.deleteVideoPostComment(postId, commentId)
                                         },
+                                        onToggleVideoCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleVideoCommentLike(postId, commentId, currentlyLiked)
+                                        },
                                         onOpenReelInVideoFeed = { reelId ->
                                             initialReelIdForVideoFeed = reelId
                                             navController.navigate(ROUTE_VIDEO_FEED) {
@@ -1156,6 +1159,9 @@ private fun MainKindredApp(
                                         },
                                         onToggleCommentLike = { postId, commentId, currentlyLiked ->
                                             viewModel.toggleCommentLike(postId, commentId, currentlyLiked)
+                                        },
+                                        onToggleVideoCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleVideoCommentLike(postId, commentId, currentlyLiked)
                                         },
                                         onOpenReelInVideoFeed = { reelId ->
                                             initialReelIdForVideoFeed = reelId
@@ -1351,11 +1357,11 @@ private fun MainKindredApp(
                                     val myFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { it.userId == viewModel.currentUserId }
                                     }
-                                    val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
-                                        feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
+                                    val savedFeedPosts = remember(feedPostsState) {
+                                        feedPostsState.filter { it.savedByViewer }
                                     }
-                                    val savedReels = remember(videoFeedState, viewModel.currentUserId) {
-                                        videoFeedState.filter { viewModel.currentUserId in it.savedByUids }
+                                    val savedReels = remember(videoFeedState) {
+                                        videoFeedState.filter { it.savedByViewer }
                                     }
                                     val myActiveStories = remember(activeStoriesState, viewModel.currentUserId) {
                                         activeStoriesState.filter { it.userId == viewModel.currentUserId }
@@ -1838,6 +1844,9 @@ private fun MainKindredApp(
                                         },
                                         onDeleteComment = { postId, commentId ->
                                             viewModel.deleteVideoPostComment(postId, commentId)
+                                        },
+                                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleVideoCommentLike(postId, commentId, currentlyLiked)
                                         },
                                         isModerator = isAdminUser,
                                         onModeratorDeletePost = { post, reason, details ->

@@ -257,6 +257,7 @@ fun HomeFeedScreen(
     observeVideoComments: (postId: String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
     onAddVideoComment: (postId: String, text: String, replyTo: FeedComment?, onDone: () -> Unit) -> Unit = { _, _, _, cb -> cb() },
     onDeleteVideoComment: (postId: String, commentId: String) -> Unit = { _, _ -> },
+    onToggleVideoCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     onOpenReelInVideoFeed: (reelId: String) -> Unit = { onOpenVideoFeed() },
     isFeedRefreshing: Boolean = false,
     onRefreshFeed: () -> Unit = {},
@@ -820,10 +821,10 @@ fun HomeFeedScreen(
                                         },
                                         resolveVideoFile = resolveFeedPostVideoFile,
                                         onToggleLike = {
-                                            onToggleFeedPostLike(post.id, currentUserId in post.likedByUids)
+                                            onToggleFeedPostLike(post.id, post.likedByViewer)
                                         },
                                         onToggleSave = {
-                                            onToggleFeedPostSave(post.id, currentUserId in post.savedByUids)
+                                            onToggleFeedPostSave(post.id, post.savedByViewer)
                                         },
                                         onOpenComments = { activeCommentsPost = post },
                                         onDeletePost = { onDeleteFeedPost(post.id.ifBlank { post.postId }) },
@@ -865,10 +866,10 @@ fun HomeFeedScreen(
                                         },
                                         resolveVideoFile = resolveVideoPostFile,
                                         onToggleLike = {
-                                            onToggleVideoPostLike(reel.id, currentUserId in reel.likedByUids)
+                                            onToggleVideoPostLike(reel.id, reel.likedByViewer)
                                         },
                                         onToggleSave = {
-                                            onToggleVideoPostSave(reel.id, currentUserId in reel.savedByUids)
+                                            onToggleVideoPostSave(reel.id, reel.savedByViewer)
                                         },
                                         onOpenComments = { activeCommentsReel = reel },
                                         onDeleteReel = { onDeleteVideoPost(reel.id) },
@@ -1057,7 +1058,10 @@ fun HomeFeedScreen(
                 mediaType = "VIDEO",
                 mediaDataUrl = vidPost.mediaDataUrl,
                 thumbnailDataUrl = vidPost.thumbnailDataUrl,
-                likedByUids = vidPost.likedByUids,
+                likeCount = vidPost.likeCount,
+                saveCount = vidPost.saveCount,
+                likedByViewer = vidPost.likedByViewer,
+                savedByViewer = vidPost.savedByViewer,
                 createdAt = vidPost.createdAt
             ),
             currentUserId = currentUserId,
@@ -1066,6 +1070,7 @@ fun HomeFeedScreen(
             observeComments = observeVideoComments,
             onAddComment = onAddVideoComment,
             onDeleteComment = onDeleteVideoComment,
+            onToggleCommentLike = onToggleVideoCommentLike,
             onOpenProfile = { uid ->
                 activeCommentsReel = null
                 onOpenUserProfileById(uid)
@@ -1405,8 +1410,8 @@ private fun HomeReelPostCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isLiked = currentUserId in reel.likedByUids
-    val isSaved = currentUserId in reel.savedByUids
+    val isLiked = reel.likedByViewer
+    val isSaved = reel.savedByViewer
     val isOwner = reel.userId == currentUserId
 
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
@@ -1925,7 +1930,7 @@ private fun HomeReelPostCard(
                         )
                     }
                     Text(
-                        text = "${reel.likedByUids.size}",
+                        text = "${reel.likeCount}",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold

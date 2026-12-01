@@ -168,6 +168,7 @@ fun ExploreSearchScreen(
     isFollowerUid: (String) -> Boolean = { false },
     onToggleVideoPostSave: (postId: String, currentlySaved: Boolean) -> Unit = { _, _ -> },
     onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
+    onToggleVideoCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     onOpenReelInVideoFeed: ((reelId: String) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -937,8 +938,10 @@ fun ExploreSearchScreen(
                     mediaType = "VIDEO",
                     mediaDataUrl = liveReel.mediaDataUrl,
                     thumbnailDataUrl = liveReel.thumbnailDataUrl,
-                    likedByUids = liveReel.likedByUids,
-                    savedByUids = liveReel.savedByUids,
+                    likeCount = liveReel.likeCount,
+                    saveCount = liveReel.saveCount,
+                    likedByViewer = liveReel.likedByViewer,
+                    savedByViewer = liveReel.savedByViewer,
                     commentCount = liveReel.commentCount,
                     createdAt = liveReel.createdAt
                 )
@@ -953,7 +956,7 @@ fun ExploreSearchScreen(
             observeComments = if (isVideoReel) observeVideoComments else observeFeedComments,
             onAddComment = if (isVideoReel) onAddVideoComment else onAddFeedPostComment,
             onDeleteComment = if (isVideoReel) onDeleteVideoComment else onDeleteFeedPostComment,
-            onToggleCommentLike = if (isVideoReel) { _, _, _ -> } else onToggleCommentLike,
+            onToggleCommentLike = if (isVideoReel) onToggleVideoCommentLike else onToggleCommentLike,
             onOpenProfile = { uid ->
                 activeCommentsItem = null
                 selectedExploreIndex = null

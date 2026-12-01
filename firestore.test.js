@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert");
 const fs = require("node:fs");
 
 let testEnv;
@@ -892,15 +893,24 @@ test("Social features: up to 12 photos, friends, views, likes, favorites, storie
       mediaDataUrl: "data:video/mp4;base64,AAA",
       mediaDurationSec: 65,
       chunkCount: 0,
-      likedByUids: [],
+      likeCount: 0,
+      saveCount: 0,
       createdAt: pastDate(200),
     })
   );
-  await assertSucceeds(
-    bobDb.collection("videoPosts").doc("post_1").update({
-      likedByUids: [BOB_UID],
-    })
-  );
+  // A like is one atomic commit: reaction doc + viewer mirror + per-viewer counter bump.
+  const bobReelLike = bobDb.batch();
+  bobReelLike.set(bobDb.collection("videoPosts").doc("post_1").collection("likes").doc(BOB_UID), {
+    userId: BOB_UID,
+    createdAt: pastDate(190),
+  });
+  bobReelLike.set(bobDb.collection("users").doc(BOB_UID).collection("likedPosts").doc("post_1"), {
+    postId: "post_1",
+    parent: "videoPosts",
+    createdAt: pastDate(190),
+  });
+  bobReelLike.update(bobDb.collection("videoPosts").doc("post_1"), { likeCount: 1 });
+  await assertSucceeds(bobReelLike.commit());
 
   // FeedPosts & comments (mirror SocialAndMediaRepository.publishFeedPost & addFeedPostComment)
   await assertSucceeds(
@@ -912,8 +922,8 @@ test("Social features: up to 12 photos, friends, views, likes, favorites, storie
       mediaDataUrl: "data:image/jpeg;base64,PHOTO",
       mediaUrls: [],
       chunkCount: 0,
-      likedByUids: [],
-      savedByUids: [],
+      likeCount: 0,
+      saveCount: 0,
       commentCount: 0,
       createdAt: pastDate(150),
     })
@@ -924,7 +934,7 @@ test("Social features: up to 12 photos, friends, views, likes, favorites, storie
       userId: BOB_UID,
       authorName: "Bob",
       text: "Great shot!",
-      likedByUids: [],
+      likeCount: 0,
       createdAt: pastDate(100),
     })
   );
@@ -935,7 +945,7 @@ test("Social features: up to 12 photos, friends, views, likes, favorites, storie
       userId: ALICE_UID,
       authorName: "Alice",
       text: "Thanks Bob!",
-      likedByUids: [],
+      likeCount: 0,
       replyToCommentId: "c_1",
       replyToAuthorName: "Bob",
       replyToText: "Great shot!",
@@ -961,17 +971,28 @@ test("Social features: up to 12 photos, friends, views, likes, favorites, storie
       userId: ALICE_UID,
       authorName: "Alice",
       text: "Invalid reply",
-      likedByUids: [],
+      likeCount: 0,
       replyToCommentId: "",
       replyToAuthorName: "Bob",
       createdAt: pastDate(60),
     })
   );
-  await assertSucceeds(
-    aliceDb.collection("feedPosts").doc("feed_1").collection("comments").doc("c_1").update({
-      likedByUids: [ALICE_UID],
-    })
+  // A comment like is one atomic commit: reaction doc + viewer mirror + counter bump.
+  const aliceCommentLike = aliceDb.batch();
+  aliceCommentLike.set(
+    aliceDb.collection("feedPosts").doc("feed_1").collection("comments").doc("c_1")
+      .collection("likes").doc(ALICE_UID),
+    { userId: ALICE_UID, createdAt: pastDate(90) }
   );
+  aliceCommentLike.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("likedComments").doc("c_1"),
+    { commentId: "c_1", postId: "feed_1", parent: "feedPosts", createdAt: pastDate(90) }
+  );
+  aliceCommentLike.update(
+    aliceDb.collection("feedPosts").doc("feed_1").collection("comments").doc("c_1"),
+    { likeCount: 1 }
+  );
+  await assertSucceeds(aliceCommentLike.commit());
   await assertSucceeds(
     bobDb.collection("feedPosts").doc("feed_1").update({
       commentCount: 1,
@@ -1116,8 +1137,8 @@ test("Verified Firebase Storage path fields are allowed on profiles, feed posts,
       mediaUrls: ["https://firebasestorage.googleapis.com/v0/b/demo/o/p1.jpg?alt=media"],
       mediaStoragePaths: [`users/${ALICE_UID}/feed_posts/feed_storage_1_0.jpg`],
       chunkCount: 0,
-      likedByUids: [],
-      savedByUids: [],
+      likeCount: 0,
+      saveCount: 0,
       commentCount: 0,
       createdAt: pastDate(800),
     })
@@ -1192,8 +1213,8 @@ test("Moderator can delete violating user posts and send moderation notices to t
       authorName: "Alice",
       caption: "Offensive post caption",
       mediaType: "TEXT",
-      likedByUids: [],
-      savedByUids: [],
+      likeCount: 0,
+      saveCount: 0,
       commentCount: 0,
       createdAt: created,
     });
@@ -1508,4 +1529,170 @@ test("A realistic full profile save succeeds and a forbidden value is still reje
       updatedAt: pastDate(800),
     })
   );
+});
+
+test("Post reactions live in subcollections with per-viewer counters", async () => {
+  const created = pastDate(5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("feedPosts").doc("react_post").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      caption: "Reactions",
+      mediaType: "TEXT",
+      likeCount: 0,
+      saveCount: 0,
+      commentCount: 0,
+      createdAt: created,
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const bobPost = () => bobDb.collection("feedPosts").doc("react_post");
+  const charliePost = () => charlieDb.collection("feedPosts").doc("react_post");
+
+  // Viewer 1 likes: reaction doc + own mirror + counter, in one commit.
+  const bobLike = bobDb.batch();
+  bobLike.set(bobPost().collection("likes").doc(BOB_UID), {
+    userId: BOB_UID,
+    createdAt: pastDate(4000),
+  });
+  bobLike.set(bobDb.collection("users").doc(BOB_UID).collection("likedPosts").doc("react_post"), {
+    postId: "react_post",
+    parent: "feedPosts",
+    createdAt: pastDate(4000),
+  });
+  bobLike.update(bobPost(), { likeCount: 1 });
+  await assertSucceeds(bobLike.commit());
+
+  // Viewer 2 saves: a second, independent counter and reaction record.
+  const charlieSave = charlieDb.batch();
+  charlieSave.set(charliePost().collection("saves").doc(CHARLIE_UID), {
+    userId: CHARLIE_UID,
+    createdAt: pastDate(3900),
+  });
+  charlieSave.set(charlieDb.collection("users").doc(CHARLIE_UID).collection("savedPosts").doc("react_post"), {
+    postId: "react_post",
+    parent: "feedPosts",
+    createdAt: pastDate(3900),
+  });
+  charlieSave.update(charliePost(), { saveCount: 1 });
+  await assertSucceeds(charlieSave.commit());
+
+  // A viewer cannot create a reaction record under another member's UID.
+  await assertFails(
+    bobDb.collection("feedPosts").doc("react_post").collection("likes").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      createdAt: pastDate(3800),
+    })
+  );
+
+  // Counters cannot move without a matching reaction doc from the same viewer.
+  await assertFails(charliePost().update({ likeCount: 2 }));
+  // ...nor jump by more than one per reaction...
+  await assertFails(charliePost().update({ likeCount: 50 }));
+  // ...nor be written through the legacy UID array instead.
+  await assertFails(bobPost().update({ likedByUids: [BOB_UID] }));
+
+  // Reaction mirrors are owner-only.
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("likedPosts").doc("react_post").set({
+      postId: "react_post",
+      parent: "feedPosts",
+      createdAt: pastDate(3700),
+    })
+  );
+
+  // Unlike removes the reaction and decrements only by one.
+  const bobUnlike = bobDb.batch();
+  bobUnlike.delete(bobPost().collection("likes").doc(BOB_UID));
+  bobUnlike.delete(bobDb.collection("users").doc(BOB_UID).collection("likedPosts").doc("react_post"));
+  bobUnlike.update(bobPost(), { likeCount: 0 });
+  await assertSucceeds(bobUnlike.commit());
+
+  // Reels follow the same model.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("videoPosts").doc("react_reel").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      caption: "Reactions reel",
+      mediaDurationSec: 10,
+      chunkCount: 0,
+      likeCount: 0,
+      saveCount: 0,
+      commentCount: 0,
+      createdAt: created,
+    });
+  });
+  const bobReel = () => bobDb.collection("videoPosts").doc("react_reel");
+  const bobReelLike = bobDb.batch();
+  bobReelLike.set(bobReel().collection("likes").doc(BOB_UID), {
+    userId: BOB_UID,
+    createdAt: pastDate(3600),
+  });
+  bobReelLike.set(bobDb.collection("users").doc(BOB_UID).collection("likedPosts").doc("react_reel"), {
+    postId: "react_reel",
+    parent: "videoPosts",
+    createdAt: pastDate(3600),
+  });
+  bobReelLike.update(bobReel(), { likeCount: 1 });
+  await assertSucceeds(bobReelLike.commit());
+
+  // Comment likes use the same subcollection + counter model.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("feedPosts").doc("react_post").collection("comments")
+      .doc("react_comment").set({
+        postId: "react_post",
+        userId: ALICE_UID,
+        authorName: "Alice",
+        text: "Nice one",
+        likeCount: 0,
+        createdAt: created,
+      });
+  });
+  const bobComment = () => bobDb.collection("feedPosts").doc("react_post")
+    .collection("comments").doc("react_comment");
+  const bobCommentLike = bobDb.batch();
+  bobCommentLike.set(bobComment().collection("likes").doc(BOB_UID), {
+    userId: BOB_UID,
+    createdAt: pastDate(3500),
+  });
+  bobCommentLike.set(bobDb.collection("users").doc(BOB_UID).collection("likedComments").doc("react_comment"), {
+    commentId: "react_comment",
+    postId: "react_post",
+    parent: "feedPosts",
+    createdAt: pastDate(3500),
+  });
+  bobCommentLike.update(bobComment(), { likeCount: 1 });
+  await assertSucceeds(bobCommentLike.commit());
+
+  // A comment counter cannot move without the viewer's own reaction doc...
+  await assertFails(
+    charlieDb.batch()
+      .update(
+        charlieDb.collection("feedPosts").doc("react_post").collection("comments").doc("react_comment"),
+        { likeCount: 2 }
+      )
+      .commit()
+  );
+  // ...and comment likes can no longer be written through the legacy UID array.
+  await assertFails(bobComment().update({ likedByUids: [BOB_UID] }));
+  // Comment-like mirrors are owner-only.
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("likedComments").doc("react_comment").set({
+      commentId: "react_comment",
+      postId: "react_post",
+      parent: "feedPosts",
+      createdAt: pastDate(3400),
+    })
+  );
+
+  let finalPost;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    finalPost = await ctx.firestore().collection("feedPosts").doc("react_post").get();
+  });
+  assert.strictEqual(finalPost.data().likeCount, 0);
+  assert.strictEqual(finalPost.data().saveCount, 1);
 });

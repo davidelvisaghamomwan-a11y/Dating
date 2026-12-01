@@ -29,6 +29,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -97,6 +98,16 @@ class SocialAndMediaRepository(
             (item as? String)?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
         }
     }.distinct()
+
+    /** Deletes the `/likes` documents under each comment before the comments themselves go away. */
+    private suspend fun deleteCommentLikeDocsBestEffort(postRef: DocumentReference) {
+        runCatching {
+            val snap = postRef.collection("comments").limit(200).get().await()
+            snap.documents.forEach { comment ->
+                deleteSubcollectionDocsBestEffort(comment.reference.collection("likes"))
+            }
+        }
+    }
 
     private suspend fun deleteSubcollectionDocsBestEffort(
         collection: CollectionReference,
@@ -261,10 +272,11 @@ class SocialAndMediaRepository(
             val mediaDurationSec = (d["mediaDurationSec"] as? Number)?.toLong() ?: 0L
             val mediaByteSize = (d["mediaByteSize"] as? Number)?.toLong() ?: 0L
             val chunkCount = (d["chunkCount"] as? Number)?.toLong() ?: 0L
-            val rawLiked = d["likedByUids"] as? List<*>
-            val likedByUids = rawLiked?.mapNotNull { it as? String } ?: emptyList()
-            val rawSaved = d["savedByUids"] as? List<*>
-            val savedByUids = rawSaved?.mapNotNull { it as? String } ?: emptyList()
+            // Reactions moved to /likes and /saves subcollections; arrays are only read as legacy data.
+            val legacyLikeCount = (d["likedByUids"] as? List<*>)?.size?.toLong() ?: 0L
+            val legacySaveCount = (d["savedByUids"] as? List<*>)?.size?.toLong() ?: 0L
+            val likeCount = (d["likeCount"] as? Number)?.toLong() ?: legacyLikeCount
+            val saveCount = (d["saveCount"] as? Number)?.toLong() ?: legacySaveCount
             val commentCount = (d["commentCount"] as? Number)?.toLong()
                 ?: (d["commentsCount"] as? Number)?.toLong() ?: 0L
             val createdAt = d["createdAt"] as? Timestamp
@@ -290,8 +302,8 @@ class SocialAndMediaRepository(
                 mediaDurationSec = mediaDurationSec,
                 mediaByteSize = mediaByteSize,
                 chunkCount = chunkCount,
-                likedByUids = likedByUids,
-                savedByUids = savedByUids,
+                likeCount = likeCount,
+                saveCount = saveCount,
                 commentCount = commentCount,
                 createdAt = createdAt
             )
@@ -323,10 +335,11 @@ class SocialAndMediaRepository(
             val mediaDurationSec = (d["mediaDurationSec"] as? Number)?.toLong() ?: 0L
             val mediaByteSize = (d["mediaByteSize"] as? Number)?.toLong() ?: 0L
             val chunkCount = (d["chunkCount"] as? Number)?.toLong() ?: 0L
-            val rawLiked = d["likedByUids"] as? List<*>
-            val likedByUids = rawLiked?.mapNotNull { it as? String } ?: emptyList()
-            val rawSaved = d["savedByUids"] as? List<*>
-            val savedByUids = rawSaved?.mapNotNull { it as? String } ?: emptyList()
+            // Reactions moved to /likes and /saves subcollections; arrays are only read as legacy data.
+            val legacyLikeCount = (d["likedByUids"] as? List<*>)?.size?.toLong() ?: 0L
+            val legacySaveCount = (d["savedByUids"] as? List<*>)?.size?.toLong() ?: 0L
+            val likeCount = (d["likeCount"] as? Number)?.toLong() ?: legacyLikeCount
+            val saveCount = (d["saveCount"] as? Number)?.toLong() ?: legacySaveCount
             val commentCount = (d["commentCount"] as? Number)?.toLong() ?: 0L
             val createdAt = d["createdAt"] as? Timestamp
             VideoPost(
@@ -344,8 +357,8 @@ class SocialAndMediaRepository(
                 mediaDurationSec = mediaDurationSec,
                 mediaByteSize = mediaByteSize,
                 chunkCount = chunkCount,
-                likedByUids = likedByUids,
-                savedByUids = savedByUids,
+                likeCount = likeCount,
+                saveCount = saveCount,
                 commentCount = commentCount,
                 createdAt = createdAt
             )
@@ -1625,8 +1638,10 @@ class SocialAndMediaRepository(
         return combine(
             liveFlow,
             refreshedVideoFeedFlow.onStart { emit(emptyList()) },
-            deletedVideoPostIdsFlow
-        ) { live, refreshed, deletedIds ->
+            deletedVideoPostIdsFlow,
+            observeViewerReactionIds(viewerUid, "likedPosts"),
+            observeViewerReactionIds(viewerUid, "savedPosts")
+        ) { live, refreshed, deletedIds, likedPostIds, savedPostIds ->
             val base = if (refreshed.isNotEmpty()) {
                 val newestRefreshedSeconds = refreshed.maxOfOrNull { it.createdAt?.seconds ?: 0L } ?: 0L
                 val refreshedMap = refreshed.associateBy { it.id }.toMutableMap()
@@ -1642,7 +1657,13 @@ class SocialAndMediaRepository(
             } else {
                 live
             }
-            if (deletedIds.isEmpty()) base else base.filter { it.id !in deletedIds }
+            val visible = if (deletedIds.isEmpty()) base else base.filter { it.id !in deletedIds }
+            visible.map { reel ->
+                reel.copy(
+                    likedByViewer = reel.id in likedPostIds,
+                    savedByViewer = reel.id in savedPostIds
+                )
+            }
         }
     }
 
@@ -1708,8 +1729,8 @@ class SocialAndMediaRepository(
                     "mediaDurationSec" to prepared.durationSec.coerceAtLeast(1L),
                     "mediaByteSize" to prepared.sizeBytes.coerceAtLeast(0L),
                     "chunkCount" to resolvedVideo.chunks.size.toLong(),
-                    "likedByUids" to emptyList<String>(),
-                    "savedByUids" to emptyList<String>(),
+                    "likeCount" to 0L,
+                    "saveCount" to 0L,
                     "commentCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -1748,14 +1769,74 @@ class SocialAndMediaRepository(
         }
     }
 
-    suspend fun toggleVideoPostLike(postId: String, currentlyLiked: Boolean): Result<Unit> {
-        var docPath = "videoPosts/$postId"
+    /**
+     * Reactions live in `/likes` and `/saves` subcollections keyed by the reacting UID, so a post
+     * is never limited by how many entries fit inside its own document. The parent document keeps
+     * `likeCount` / `saveCount` counters and `/users/{uid}/likedPosts|savedPosts` mirror docs keep
+     * the viewer's own list cheap to read.
+     */
+    private enum class PostReaction(
+        val subcollection: String,
+        val mirrorCollection: String,
+        val counterField: String,
+        val legacyArrayField: String
+    ) {
+        LIKE("likes", "likedPosts", "likeCount", "likedByUids"),
+        SAVE("saves", "savedPosts", "saveCount", "savedByUids")
+    }
+
+    private suspend fun togglePostReaction(
+        root: String,
+        postId: String,
+        currentlyActive: Boolean,
+        reaction: PostReaction
+    ): Result<Unit> {
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Post ID is missing."))
+        }
+        var docPath = "$root/$cleanPostId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("videoPosts").document(postId)
-            docPath = ref.path
-            val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
-            ref.update("likedByUids", op).await()
+            val postRef = db.collection(root).document(cleanPostId)
+            docPath = postRef.path
+            val reactionRef = postRef.collection(reaction.subcollection).document(uid)
+            val mirrorRef = db.collection("users").document(uid)
+                .collection(reaction.mirrorCollection).document(cleanPostId)
+            db.runTransaction { txn ->
+                val snap = txn.get(postRef)
+                // Legacy posts counted reactions in arrays; use that as the baseline the first time
+                // a counter is seeded so the visible number never drops back to zero.
+                val legacyCount = (snap.get(reaction.legacyArrayField) as? List<*>)?.size?.toLong() ?: 0L
+                val currentCount = (snap.get(reaction.counterField) as? Number)?.toLong() ?: legacyCount
+                val nextCount = if (currentlyActive) {
+                    (currentCount - 1L).coerceAtLeast(0L)
+                } else {
+                    currentCount + 1L
+                }
+                if (currentlyActive) {
+                    txn.delete(reactionRef)
+                    txn.delete(mirrorRef)
+                } else {
+                    txn.set(
+                        reactionRef,
+                        mapOf(
+                            "userId" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    txn.set(
+                        mirrorRef,
+                        mapOf(
+                            "postId" to cleanPostId,
+                            "parent" to root,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                txn.update(postRef, reaction.counterField, nextCount)
+                Unit
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1765,22 +1846,40 @@ class SocialAndMediaRepository(
         }
     }
 
-    suspend fun toggleVideoPostSave(postId: String, currentlySaved: Boolean): Result<Unit> {
-        var docPath = "videoPosts/$postId"
-        return try {
-            val uid = requireUserId()
-            val ref = db.collection("videoPosts").document(postId)
-            docPath = ref.path
-            val op = if (currentlySaved) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
-            ref.update("savedByUids", op).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
+    private fun observeViewerReactionIds(uid: String, mirrorCollection: String): Flow<Set<String>> {
+        if (uid.isBlank()) return flowOf(emptySet())
+        return db.collection("users").document(uid).collection(mirrorCollection)
+            .snapshots()
+            .map { snap -> snap.documents.map { it.id }.toSet() }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptySet())
+            }
     }
+
+    fun observeViewerLikedPostIds(uid: String): Flow<Set<String>> =
+        observeViewerReactionIds(uid, "likedPosts")
+
+    fun observeViewerSavedPostIds(uid: String): Flow<Set<String>> =
+        observeViewerReactionIds(uid, "savedPosts")
+
+    /** UIDs that currently like a post, sourced from its `/likes` subcollection. */
+    fun observePostLikerUids(root: String, postId: String): Flow<Set<String>> {
+        if (postId.isBlank()) return flowOf(emptySet())
+        return db.collection(root).document(postId).collection("likes")
+            .snapshots()
+            .map { snap -> snap.documents.map { it.id }.toSet() }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptySet())
+            }
+    }
+
+    suspend fun toggleVideoPostLike(postId: String, currentlyLiked: Boolean): Result<Unit> =
+        togglePostReaction("videoPosts", postId, currentlyLiked, PostReaction.LIKE)
+
+    suspend fun toggleVideoPostSave(postId: String, currentlySaved: Boolean): Result<Unit> =
+        togglePostReaction("videoPosts", postId, currentlySaved, PostReaction.SAVE)
 
     suspend fun deleteVideoPost(postId: String): Result<Unit> {
         val cleanPostId = postId.trim()
@@ -1796,8 +1895,11 @@ class SocialAndMediaRepository(
             val storagePaths = runCatching {
                 withTimeoutOrNull(1_500L) { ref.get(Source.DEFAULT).await().extractOwnedStoragePaths() }
             }.getOrNull().orEmpty()
-            // Remove comments before deleting parent doc so Firestore rules verifying parent owner succeed.
+            // Remove children before deleting the parent so rules can still verify post ownership.
+            deleteCommentLikeDocsBestEffort(ref)
             deleteSubcollectionDocsBestEffort(ref.collection("comments"))
+            deleteSubcollectionDocsBestEffort(ref.collection("likes"))
+            deleteSubcollectionDocsBestEffort(ref.collection("saves"))
             ref.delete().await()
             deleteSubcollectionDocsBestEffort(videoPostChunksRef(cleanPostId))
             deleteStoragePathsBestEffort(storagePaths)
@@ -1836,8 +1938,10 @@ class SocialAndMediaRepository(
         return combine(
             liveFlow,
             refreshedFeedPostsFlow.onStart { emit(emptyList()) },
-            deletedFeedPostIdsFlow
-        ) { live, refreshed, deletedIds ->
+            deletedFeedPostIdsFlow,
+            observeViewerReactionIds(viewerUid, "likedPosts"),
+            observeViewerReactionIds(viewerUid, "savedPosts")
+        ) { live, refreshed, deletedIds, likedPostIds, savedPostIds ->
             val base = if (refreshed.isNotEmpty()) {
                 val merged = linkedMapOf<String, FeedPost>()
                 refreshed.forEach { item ->
@@ -1852,9 +1956,15 @@ class SocialAndMediaRepository(
             } else {
                 live
             }
-            if (deletedIds.isEmpty()) base else base.filter {
+            val visible = if (deletedIds.isEmpty()) base else base.filter {
                 val resolvedId = it.id.ifBlank { it.postId }
                 resolvedId !in deletedIds
+            }
+            visible.map { post ->
+                post.copy(
+                    likedByViewer = post.id in likedPostIds,
+                    savedByViewer = post.id in savedPostIds
+                )
             }
         }
     }
@@ -1904,39 +2014,41 @@ class SocialAndMediaRepository(
         }
     }
 
-    fun observePostComments(postId: String, viewerUid: String): Flow<List<FeedComment>> {
+    fun observePostComments(postId: String, viewerUid: String): Flow<List<FeedComment>> =
+        observeComments("feedPosts", postId, viewerUid)
+
+    fun observeVideoPostComments(postId: String, viewerUid: String): Flow<List<FeedComment>> =
+        observeComments("videoPosts", postId, viewerUid)
+
+    private fun observeComments(root: String, postId: String, viewerUid: String): Flow<List<FeedComment>> {
         if (postId.isBlank() || viewerUid.isBlank()) return flowOf(emptyList())
-        val path = "feedPosts/$postId/comments"
-        return flow {
+        val path = "$root/$postId/comments"
+        val liveFlow = flow {
             emitAll(
-                db.collection("feedPosts")
+                db.collection(root)
                     .document(postId)
                     .collection("comments")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjectsSafe<FeedComment>()
-                            .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                        snap.documents.mapNotNull { doc ->
+                            doc.toObjectSafe<FeedComment>()?.let { comment ->
+                                val resolved = if (comment.id.isBlank()) comment.copy(id = doc.id) else comment
+                                if (doc.contains("likeCount")) {
+                                    resolved
+                                } else {
+                                    // Legacy comments counted likes in an array; surface that count until the counter is seeded.
+                                    resolved.copy(
+                                        likeCount = (doc.get("likedByUids") as? List<*>)?.size?.toLong() ?: 0L
+                                    )
+                                }
+                            }
+                        }.sortedBy { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
             )
         }
-    }
-
-    fun observeVideoPostComments(postId: String, viewerUid: String): Flow<List<FeedComment>> {
-        if (postId.isBlank() || viewerUid.isBlank()) return flowOf(emptyList())
-        val path = "videoPosts/$postId/comments"
-        return flow {
-            emitAll(
-                db.collection("videoPosts")
-                    .document(postId)
-                    .collection("comments")
-                    .snapshots()
-                    .map { snap ->
-                        snap.toObjectsSafe<FeedComment>()
-                            .sortedBy { it.createdAt ?: Timestamp(0, 0) }
-                    }
-                    .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
-            )
+        return combine(liveFlow, observeViewerReactionIds(viewerUid, "likedComments")) { comments, likedIds ->
+            comments.map { comment -> comment.copy(likedByViewer = comment.id in likedIds) }
         }
     }
 
@@ -1964,7 +2076,7 @@ class SocialAndMediaRepository(
                 "userId" to uid,
                 "authorName" to (authorProfile?.displayName ?: fallbackName ?: "Kindred Member").take(40),
                 "text" to cleanText,
-                "likedByUids" to emptyList<String>(),
+                "likeCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp()
             )
             val authorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull()
@@ -2002,6 +2114,7 @@ class SocialAndMediaRepository(
             docPath = commentRef.path
             val postSnap = runCatching { postRef.get().await() }.getOrNull()
             val currentCount = postSnap?.getLong("commentCount") ?: 0L
+            deleteSubcollectionDocsBestEffort(commentRef.collection("likes"))
             val batch = db.batch()
             batch.delete(commentRef)
             if (currentCount > 0L) {
@@ -2058,8 +2171,8 @@ class SocialAndMediaRepository(
                     "authorName" to (authorProfile?.displayName ?: fallbackName ?: "Kindred Member").take(40),
                     "mediaType" to mediaType,
                     "caption" to cleanCaption,
-                    "likedByUids" to emptyList<String>(),
-                    "savedByUids" to emptyList<String>(),
+                    "likeCount" to 0L,
+                    "saveCount" to 0L,
                     "commentCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -2170,39 +2283,11 @@ class SocialAndMediaRepository(
         }
     }
 
-    suspend fun toggleFeedPostLike(postId: String, currentlyLiked: Boolean): Result<Unit> {
-        var docPath = "feedPosts/$postId"
-        return try {
-            val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(postId)
-            docPath = ref.path
-            val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
-            ref.update("likedByUids", op).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
+    suspend fun toggleFeedPostLike(postId: String, currentlyLiked: Boolean): Result<Unit> =
+        togglePostReaction("feedPosts", postId, currentlyLiked, PostReaction.LIKE)
 
-    suspend fun toggleFeedPostSave(postId: String, currentlySaved: Boolean): Result<Unit> {
-        var docPath = "feedPosts/$postId"
-        return try {
-            val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(postId)
-            docPath = ref.path
-            val op = if (currentlySaved) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
-            ref.update("savedByUids", op).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
+    suspend fun toggleFeedPostSave(postId: String, currentlySaved: Boolean): Result<Unit> =
+        togglePostReaction("feedPosts", postId, currentlySaved, PostReaction.SAVE)
 
     suspend fun addFeedPostComment(
         postId: String,
@@ -2228,7 +2313,7 @@ class SocialAndMediaRepository(
                 "userId" to uid,
                 "authorName" to (authorProfile?.displayName ?: fallbackName ?: "Kindred Member").take(40),
                 "text" to cleanText,
-                "likedByUids" to emptyList<String>(),
+                "likeCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp()
             )
             val authorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull()
@@ -2266,6 +2351,7 @@ class SocialAndMediaRepository(
             docPath = commentRef.path
             val postSnap = runCatching { postRef.get().await() }.getOrNull()
             val currentCount = postSnap?.getLong("commentCount") ?: 0L
+            deleteSubcollectionDocsBestEffort(commentRef.collection("likes"))
             val batch = db.batch()
             batch.delete(commentRef)
             if (currentCount > 0L) {
@@ -2281,14 +2367,68 @@ class SocialAndMediaRepository(
         }
     }
 
-    suspend fun toggleCommentLike(postId: String, commentId: String, currentlyLiked: Boolean): Result<Unit> {
-        var docPath = "feedPosts/$postId/comments/$commentId"
+    suspend fun toggleCommentLike(postId: String, commentId: String, currentlyLiked: Boolean): Result<Unit> =
+        toggleCommentReaction("feedPosts", postId, commentId, currentlyLiked)
+
+    suspend fun toggleVideoCommentLike(postId: String, commentId: String, currentlyLiked: Boolean): Result<Unit> =
+        toggleCommentReaction("videoPosts", postId, commentId, currentlyLiked)
+
+    /**
+     * Comment likes follow the same model as post reactions: one document per reacting member under
+     * `/comments/{commentId}/likes`, a `likeCount` counter on the comment, and a `/users/{uid}/likedComments`
+     * mirror so the filled/outline state stays cheap to read.
+     */
+    private suspend fun toggleCommentReaction(
+        root: String,
+        postId: String,
+        commentId: String,
+        currentlyLiked: Boolean
+    ): Result<Unit> {
+        if (postId.isBlank() || commentId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Comment ID is missing."))
+        }
+        var docPath = "$root/$postId/comments/$commentId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(postId).collection("comments").document(commentId)
-            docPath = ref.path
-            val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
-            ref.update("likedByUids", op).await()
+            val commentRef = db.collection(root).document(postId)
+                .collection("comments").document(commentId)
+            docPath = commentRef.path
+            val reactionRef = commentRef.collection("likes").document(uid)
+            val mirrorRef = db.collection("users").document(uid)
+                .collection("likedComments").document(commentId)
+            db.runTransaction { txn ->
+                val snap = txn.get(commentRef)
+                val legacyCount = (snap.get("likedByUids") as? List<*>)?.size?.toLong() ?: 0L
+                val currentCount = (snap.get("likeCount") as? Number)?.toLong() ?: legacyCount
+                val nextCount = if (currentlyLiked) {
+                    (currentCount - 1L).coerceAtLeast(0L)
+                } else {
+                    currentCount + 1L
+                }
+                if (currentlyLiked) {
+                    txn.delete(reactionRef)
+                    txn.delete(mirrorRef)
+                } else {
+                    txn.set(
+                        reactionRef,
+                        mapOf(
+                            "userId" to uid,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    txn.set(
+                        mirrorRef,
+                        mapOf(
+                            "commentId" to commentId,
+                            "postId" to postId,
+                            "parent" to root,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                txn.update(commentRef, "likeCount", nextCount)
+                Unit
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2312,8 +2452,11 @@ class SocialAndMediaRepository(
             val storagePaths = runCatching {
                 withTimeoutOrNull(1_500L) { ref.get(Source.DEFAULT).await().extractOwnedStoragePaths() }
             }.getOrNull().orEmpty()
-            // Remove comments before deleting parent doc so Firestore rules verifying parent owner succeed.
+            // Remove children before deleting the parent so rules can still verify post ownership.
+            deleteCommentLikeDocsBestEffort(ref)
             deleteSubcollectionDocsBestEffort(ref.collection("comments"))
+            deleteSubcollectionDocsBestEffort(ref.collection("likes"))
+            deleteSubcollectionDocsBestEffort(ref.collection("saves"))
             ref.delete().await()
             deleteSubcollectionDocsBestEffort(feedPostChunksRef(cleanPostId))
             deleteStoragePathsBestEffort(storagePaths)

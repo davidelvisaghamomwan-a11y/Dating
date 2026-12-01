@@ -140,6 +140,7 @@ fun VideoFeedScreen(
     observeComments: (String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
     onAddComment: (String, String, FeedComment?) -> Unit = { _, _, _ -> },
     onDeleteComment: (String, String) -> Unit = { _, _ -> },
+    onToggleCommentLike: (String, String, Boolean) -> Unit = { _, _, _ -> },
     isModerator: Boolean = false,
     onModeratorDeletePost: ((post: VideoPost, reason: String, details: String) -> Unit)? = null,
     initialPostId: String? = null,
@@ -318,8 +319,8 @@ fun VideoFeedScreen(
                             isMuted = !isMuted
                             muteToastCounter++
                         },
-                        onToggleLike = { onToggleLike(post.id, currentUserId in post.likedByUids) },
-                        onToggleSave = { onToggleSave(post.id, currentUserId in post.savedByUids) },
+                        onToggleLike = { onToggleLike(post.id, post.likedByViewer) },
+                        onToggleSave = { onToggleSave(post.id, post.savedByViewer) },
                         onDelete = { onDeletePost(post.id) },
                         onOpenAuthor = { onOpenAuthorProfile(post.userId) },
                         onToggleFollow = { onToggleFollow(post.userId) },
@@ -576,8 +577,10 @@ fun VideoFeedScreen(
                 mediaType = "VIDEO",
                 mediaDataUrl = livePost.mediaDataUrl,
                 thumbnailDataUrl = livePost.thumbnailDataUrl,
-                likedByUids = livePost.likedByUids,
-                savedByUids = livePost.savedByUids,
+                likeCount = livePost.likeCount,
+                saveCount = livePost.saveCount,
+                likedByViewer = livePost.likedByViewer,
+                savedByViewer = livePost.savedByViewer,
                 commentCount = livePost.commentCount,
                 createdAt = livePost.createdAt
             ),
@@ -590,6 +593,7 @@ fun VideoFeedScreen(
                 onDone()
             },
             onDeleteComment = onDeleteComment,
+            onToggleCommentLike = onToggleCommentLike,
             onOpenProfile = { uid ->
                 activeCommentsVideoPost = null
                 onOpenAuthorProfile(uid)
@@ -642,8 +646,8 @@ private fun ReelPageItem(
     val likeScale = remember { Animatable(1f) }
 
     val shouldPlay = isActive && !userPaused && !holdPaused && !showDeleteConfirm && !showModeratorDeleteDialog
-    val isLiked = currentUserId in post.likedByUids
-    val isSaved = currentUserId in post.savedByUids
+    val isLiked = post.likedByViewer
+    val isSaved = post.savedByViewer
     val isOwner = post.userId == currentUserId
 
     fun triggerDoubleTapHeart() {
@@ -1028,7 +1032,7 @@ private fun ReelPageItem(
                         )
                     }
                     Text(
-                        text = "${post.likedByUids.size}",
+                        text = "${post.likeCount}",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
