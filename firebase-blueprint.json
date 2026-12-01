@@ -1255,11 +1255,11 @@
         "chunkCount": {
           "type": "integer"
         },
-        "likedByUids": {
-          "type": "array"
+        "likeCount": {
+          "type": "integer"
         },
-        "savedByUids": {
-          "type": "array"
+        "saveCount": {
+          "type": "integer"
         },
         "commentCount": {
           "type": "integer"
@@ -1297,8 +1297,8 @@
         "text": {
           "type": "string"
         },
-        "likedByUids": {
-          "type": "array"
+        "likeCount": {
+          "type": "integer"
         },
         "replyToCommentId": {
           "type": "string"
@@ -1366,8 +1366,11 @@
         "chunkCount": {
           "type": "integer"
         },
-        "likedByUids": {
-          "type": "array"
+        "likeCount": {
+          "type": "integer"
+        },
+        "saveCount": {
+          "type": "integer"
         },
         "createdAt": {
           "type": "string",
@@ -1380,6 +1383,81 @@
         "caption",
         "mediaDurationSec",
         "chunkCount",
+        "createdAt"
+      ]
+    },
+    "PostReaction": {
+      "title": "PostReaction",
+      "description": "One like or save from a single member, stored in a post subcollection instead of inside the post document so a post is never capped by an embedded UID list.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Member who reacted; matches the reaction document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "createdAt"
+      ]
+    },
+    "ReactionMirror": {
+      "title": "ReactionMirror",
+      "description": "Owner-only shortcut listing the post IDs a member has liked or saved, so reaction state renders without reading the post document.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string",
+          "enum": [
+            "feedPosts",
+            "videoPosts"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "postId",
+        "parent",
+        "createdAt"
+      ]
+    },
+    "CommentReactionMirror": {
+      "title": "CommentReactionMirror",
+      "description": "Owner-only shortcut listing the comment IDs a member has liked, so comment like state renders without reading each comment.",
+      "type": "object",
+      "properties": {
+        "commentId": {
+          "type": "string"
+        },
+        "postId": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string",
+          "enum": [
+            "feedPosts",
+            "videoPosts"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "commentId",
+        "postId",
+        "parent",
         "createdAt"
       ]
     },
@@ -1622,6 +1700,51 @@
     "/feedPosts/{postId}/comments/{commentId}": {
       "schema": {
         "$ref": "#/entities/FeedComment"
+      }
+    },
+    "/feedPosts/{postId}/likes/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PostReaction"
+      }
+    },
+    "/feedPosts/{postId}/saves/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PostReaction"
+      }
+    },
+    "/videoPosts/{postId}/likes/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PostReaction"
+      }
+    },
+    "/videoPosts/{postId}/saves/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PostReaction"
+      }
+    },
+    "/feedPosts/{postId}/comments/{commentId}/likes/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PostReaction"
+      }
+    },
+    "/videoPosts/{postId}/comments/{commentId}/likes/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PostReaction"
+      }
+    },
+    "/users/{userId}/likedComments/{commentId}": {
+      "schema": {
+        "$ref": "#/entities/CommentReactionMirror"
+      }
+    },
+    "/users/{userId}/likedPosts/{postId}": {
+      "schema": {
+        "$ref": "#/entities/ReactionMirror"
+      }
+    },
+    "/users/{userId}/savedPosts/{postId}": {
+      "schema": {
+        "$ref": "#/entities/ReactionMirror"
       }
     }
   }

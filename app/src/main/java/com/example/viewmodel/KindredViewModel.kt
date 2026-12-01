@@ -918,6 +918,38 @@ class KindredViewModel(
             }
         }
 
+    private val myPostLikesActivityFlow: Flow<List<Pair<FeedPost, Set<String>>>> = feedPostsState
+        .map { posts -> posts.filter { it.userId == currentUserId }.take(10) }
+        .distinctUntilChanged { a, b -> a.map { it.id } == b.map { it.id } }
+        .flatMapLatest { myPosts ->
+            if (myPosts.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                val perPost = myPosts.map { post ->
+                    socialRepo.observePostLikerUids("feedPosts", post.id)
+                        .catch { emit(emptySet()) }
+                        .map { likerUids -> post to likerUids }
+                }
+                combine(perPost) { it.toList() }
+            }
+        }
+
+    private val myReelLikesActivityFlow: Flow<List<Pair<VideoPost, Set<String>>>> = videoFeedState
+        .map { reels -> reels.filter { it.userId == currentUserId }.take(10) }
+        .distinctUntilChanged { a, b -> a.map { it.id } == b.map { it.id } }
+        .flatMapLatest { myReels ->
+            if (myReels.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                val perReel = myReels.map { reel ->
+                    socialRepo.observePostLikerUids("videoPosts", reel.id)
+                        .catch { emit(emptySet()) }
+                        .map { likerUids -> reel to likerUids }
+                }
+                combine(perReel) { it.toList() }
+            }
+        }
+
     private val myReelCommentsActivityFlow: Flow<List<Pair<VideoPost, List<FeedComment>>>> = videoFeedState
         .map { reels -> reels.filter { it.userId == currentUserId }.take(10) }
         .distinctUntilChanged { a, b -> a.map { it.id } == b.map { it.id } }
@@ -965,7 +997,9 @@ class KindredViewModel(
         allProfilesFlow,
         blockingStateFlow,
         moderationNoticesState,
-        dismissedActivityIdsFlow
+        dismissedActivityIdsFlow,
+        myPostLikesActivityFlow,
+        myReelLikesActivityFlow
     ) { values ->
         runCatching {
             @Suppress("UNCHECKED_CAST")
@@ -985,6 +1019,10 @@ class KindredViewModel(
             val modNotices = values[7] as List<ModerationNoticeRecord>
             @Suppress("UNCHECKED_CAST")
             val dismissedActivityIds = values[8] as Set<String>
+            @Suppress("UNCHECKED_CAST")
+            val postLikePairs = values[9] as List<Pair<FeedPost, Set<String>>>
+            @Suppress("UNCHECKED_CAST")
+            val reelLikePairs = values[10] as List<Pair<VideoPost, Set<String>>>
 
             val blocked = blocking.allBlockedIds
             val profileMap = profiles.associateBy { it.userId }
@@ -1004,11 +1042,10 @@ class KindredViewModel(
                     )
                 }
 
-            // Likes on user's posts
-            posts.filter { it.userId == currentUserId }
-                .forEach { post ->
+            // Likes on user's posts (read from each post's /likes subcollection)
+            postLikePairs.forEach { (post, likerUids) ->
                     val baseTs = post.createdAt?.toDate()?.time ?: 0L
-                    post.likedByUids.filter { it != currentUserId && it !in blocked }
+                    likerUids.filter { it != currentUserId && it !in blocked }
                         .forEach { likerUid ->
                             val actor = profileMap[likerUid]
                             items += SocialActivityItem.PostLike(
@@ -1022,11 +1059,10 @@ class KindredViewModel(
                         }
                 }
 
-            // Likes on user's reels
-            reels.filter { it.userId == currentUserId }
-                .forEach { reel ->
+            // Likes on user's reels (read from each reel's /likes subcollection)
+            reelLikePairs.forEach { (reel, likerUids) ->
                     val baseTs = reel.createdAt?.toDate()?.time ?: 0L
-                    reel.likedByUids.filter { it != currentUserId && it !in blocked }
+                    likerUids.filter { it != currentUserId && it !in blocked }
                         .forEach { likerUid ->
                             val actor = profileMap[likerUid]
                             items += SocialActivityItem.ReelLike(
@@ -2858,6 +2894,12 @@ class KindredViewModel(
     fun toggleCommentLike(postId: String, commentId: String, currentlyLiked: Boolean) {
         viewModelScope.launch {
             socialRepo.toggleCommentLike(postId, commentId, currentlyLiked)
+        }
+    }
+
+    fun toggleVideoCommentLike(postId: String, commentId: String, currentlyLiked: Boolean) {
+        viewModelScope.launch {
+            socialRepo.toggleVideoCommentLike(postId, commentId, currentlyLiked)
         }
     }
 

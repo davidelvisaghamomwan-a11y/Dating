@@ -147,6 +147,79 @@ class HomeFeedReelsUiTest {
     }
 
     @Test
+    fun homeFeedScreen_reelCommentLikeUsesVideoCommentHandler() {
+        val currentUser = PublicProfile(userId = "me_1", displayName = "Me")
+        val otherUser = PublicProfile(userId = "user_2", displayName = "Elena Vance")
+        val reel = VideoPost(
+            id = "reel_like_1",
+            userId = otherUser.userId,
+            authorName = otherUser.displayName,
+            caption = "Reel with comments",
+            mediaDurationSec = 9L,
+            commentCount = 1L,
+            createdAt = Timestamp(300L, 0)
+        )
+        val reelComment = FeedComment(
+            id = "reel_comment_1",
+            postId = reel.id,
+            userId = otherUser.userId,
+            authorId = otherUser.userId,
+            authorName = otherUser.displayName,
+            text = "Great clip",
+            likeCount = 2L,
+            createdAt = Timestamp(200L, 0)
+        )
+
+        val videoCommentLikes = mutableListOf<Triple<String, String, Boolean>>()
+        val feedCommentLikes = mutableListOf<Triple<String, String, Boolean>>()
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    HomeFeedScreen(
+                        myProfile = currentUser,
+                        currentUserId = currentUser.userId,
+                        feedPosts = emptyList(),
+                        videoPosts = listOf(reel),
+                        profilesByUid = mapOf(
+                            currentUser.userId to currentUser,
+                            otherUser.userId to otherUser
+                        ),
+                        observeVideoComments = { flowOf(listOf(reelComment)) },
+                        onToggleVideoCommentLike = { postId, commentId, currentlyLiked ->
+                            videoCommentLikes += Triple(postId, commentId, currentlyLiked)
+                        },
+                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                            feedCommentLikes += Triple(postId, commentId, currentlyLiked)
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // Open the inline reel's comment sheet from the Home timeline.
+        composeTestRule.onNodeWithTag("social_timeline_feed")
+            .performScrollToNode(hasTestTag("home_reel_comment_${reel.id}"))
+        composeTestRule.onNodeWithTag("home_reel_comment_${reel.id}").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("post_comments_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("comment_item_${reelComment.id}").assertIsDisplayed()
+
+        // The reel sheet's like button must call the videoPosts handler, never the feedPosts one.
+        composeTestRule.onNodeWithContentDescription("Like comment").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(
+            listOf(Triple(reel.id, reelComment.id, false)),
+            videoCommentLikes
+        )
+        assertTrue(feedCommentLikes.isEmpty())
+    }
+
+    @Test
     fun homeFeedScreen_deletingOwnPostRemovesItImmediatelyAfterConfirm() {
         val currentUser = PublicProfile(userId = "me_1", displayName = "Me")
         val myPost = FeedPost(
@@ -229,7 +302,8 @@ class HomeFeedReelsUiTest {
             authorName = "Maya",
             caption = "Portrait 4:5 video",
             mediaType = "VIDEO",
-            likedByUids = emptyList(),
+            likeCount = 0L,
+            saveCount = 0L,
             createdAt = Timestamp(500L, 0)
         )
         val postState = androidx.compose.runtime.mutableStateOf(initialVideoPost)
@@ -243,13 +317,10 @@ class HomeFeedReelsUiTest {
                         currentUserId = currentUser.userId,
                         resolveVideoFile = { Result.failure(IllegalStateException("none")) },
                         onToggleLike = {
-                            val liked = currentUser.userId in postState.value.likedByUids
+                            val liked = postState.value.likedByViewer
                             postState.value = postState.value.copy(
-                                likedByUids = if (liked) {
-                                    postState.value.likedByUids - currentUser.userId
-                                } else {
-                                    postState.value.likedByUids + currentUser.userId
-                                }
+                                likedByViewer = !liked,
+                                likeCount = postState.value.likeCount + if (liked) -1L else 1L
                             )
                         },
                         onToggleSave = {},
@@ -277,7 +348,7 @@ class HomeFeedReelsUiTest {
         composeTestRule.waitForIdle()
         assertTrue(
             "Single tap should like the post",
-            currentUser.userId in postState.value.likedByUids
+            postState.value.likedByViewer
         )
 
         // Second tap on same post -> unlikes it
@@ -285,7 +356,7 @@ class HomeFeedReelsUiTest {
         composeTestRule.waitForIdle()
         assertTrue(
             "Second tap on the same post should unlike it",
-            currentUser.userId !in postState.value.likedByUids
+            !postState.value.likedByViewer
         )
     }
 

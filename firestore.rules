@@ -72,6 +72,19 @@ service cloud.firestore {
       return paths is list && paths.size() <= maxLen && (paths.size() == 0 || isValidStoragePath(paths[0]));
     }
 
+    /**
+     * Like/save counters live on the post document, but only ever move by one and only when the
+     * acting viewer's own reaction document changes in the same commit. Posts therefore never
+     * accumulate an unbounded list of UIDs, and no client can inflate a counter on its own.
+     * Legacy documents that still carry a UID array use that array's size as the starting value.
+     */
+    function isReactionCountChange(counterField, legacyArrayField, reactionDocPath) {
+      let base = existing().get(counterField, existing().get(legacyArrayField, []).size());
+      let next = incoming().get(counterField, 0);
+      return (next == base + 1 && existsAfter(reactionDocPath)) ||
+             (next == base - 1 && !existsAfter(reactionDocPath));
+    }
+
     function isValidCommentReplyFields(data) {
       return (!('replyToCommentId' in data) || (data.replyToCommentId is string && isValidId(data.replyToCommentId))) &&
              (!('replyToAuthorName' in data) || (data.replyToAuthorName is string && data.replyToAuthorName.size() >= 1 && data.replyToAuthorName.size() <= 40)) &&
@@ -442,6 +455,57 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['read']);
 
         allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(noticeId);
+      }
+
+      // 2f. Owner-only reaction mirrors: /users/{userId}/likedPosts/{postId} and savedPosts/{postId}
+      // These keep "did I like this?" and the Saved tab down to one listener on the viewer's own data.
+      match /likedPosts/{postId} {
+        allow get, list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(postId) &&
+                                 incoming().postId == postId &&
+                                 incoming().parent in ['feedPosts', 'videoPosts'] &&
+                                 exists(/databases/$(database)/documents/$(incoming().parent)/$(postId)) &&
+                                 incoming().keys().hasAll(['postId', 'parent', 'createdAt']) &&
+                                 incoming().keys().hasOnly(['postId', 'parent', 'createdAt']) &&
+                                 isValidTimestamp(incoming().createdAt);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(postId);
+      }
+
+      match /likedComments/{commentId} {
+        allow get, list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(commentId) &&
+                                 incoming().commentId == commentId &&
+                                 isValidId(incoming().postId) &&
+                                 incoming().parent in ['feedPosts', 'videoPosts'] &&
+                                 exists(/databases/$(database)/documents/$(incoming().parent)/$(incoming().postId)/comments/$(commentId)) &&
+                                 incoming().keys().hasAll(['commentId', 'postId', 'parent', 'createdAt']) &&
+                                 incoming().keys().hasOnly(['commentId', 'postId', 'parent', 'createdAt']) &&
+                                 isValidTimestamp(incoming().createdAt);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(commentId);
+      }
+
+      match /savedPosts/{postId} {
+        allow get, list: if isOwner(userId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(postId) &&
+                                 incoming().postId == postId &&
+                                 incoming().parent in ['feedPosts', 'videoPosts'] &&
+                                 exists(/databases/$(database)/documents/$(incoming().parent)/$(postId)) &&
+                                 incoming().keys().hasAll(['postId', 'parent', 'createdAt']) &&
+                                 incoming().keys().hasOnly(['postId', 'parent', 'createdAt']) &&
+                                 isValidTimestamp(incoming().createdAt);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(postId);
       }
 
       // 2e. Owner-only dismissed Activity notifications (/users/{userId}/dismissedActivity/{activityId})
@@ -1147,6 +1211,8 @@ service cloud.firestore {
              (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 1000)) &&
              (!('likedByUids' in data) || (data.likedByUids is list && data.likedByUids.size() <= 1000)) &&
              (!('savedByUids' in data) || (data.savedByUids is list && data.savedByUids.size() <= 1000)) &&
+             (!('likeCount' in data) || (data.likeCount is int && data.likeCount >= 0)) &&
+             (!('saveCount' in data) || (data.saveCount is int && data.saveCount >= 0)) &&
              (!('commentCount' in data) || (data.commentCount is int && data.commentCount >= 0));
     }
 
@@ -1238,23 +1304,67 @@ service cloud.firestore {
                        (!('savedByUids' in incoming()) || (incoming().savedByUids is list && incoming().savedByUids.size() <= 1000)) &&
                        (!('commentCount' in incoming()) || (incoming().commentCount is int && incoming().commentCount >= 0)) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'caption', 'mediaDurationSec', 'chunkCount', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'caption', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'caption', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'likeCount', 'saveCount', 'commentCount', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       (!('likedByUids' in incoming()) || (incoming().likedByUids is list && incoming().likedByUids.size() <= 1000)) &&
-                       (!('savedByUids' in incoming()) || (incoming().savedByUids is list && incoming().savedByUids.size() <= 1000)) &&
                        (!('commentCount' in incoming()) || (incoming().commentCount is int && incoming().commentCount >= 0)) &&
                        (
                          isOwner(existing().userId) ||
                          isAdmin() ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'savedByUids', 'commentCount'])
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'saveCount', 'commentCount']) &&
+                           (incoming().get('likeCount', 0) == existing().get('likeCount', 0) ||
+                             isReactionCountChange('likeCount', 'likedByUids', /databases/$(database)/documents/videoPosts/$(postId)/likes/$(request.auth.uid))) &&
+                           (incoming().get('saveCount', 0) == existing().get('saveCount', 0) ||
+                             isReactionCountChange('saveCount', 'savedByUids', /databases/$(database)/documents/videoPosts/$(postId)/saves/$(request.auth.uid)))
+                         )
                        );
 
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
+
+      // 17a. Likes and saves live in subcollections keyed by the reacting UID, so a reel is never
+      // capped by how many reactions fit inside one document.
+      match /likes/{likeUid} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(likeUid) &&
+                         likeUid == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(likeUid) && (
+          likeUid == request.auth.uid ||
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/videoPosts/$(postId)) &&
+            get(/databases/$(database)/documents/videoPosts/$(postId)).data.userId == request.auth.uid)
+        );
+      }
+
+      match /saves/{saveUid} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(saveUid) &&
+                         saveUid == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(saveUid) && (
+          saveUid == request.auth.uid ||
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/videoPosts/$(postId)) &&
+            get(/databases/$(database)/documents/videoPosts/$(postId)).data.userId == request.auth.uid)
+        );
+      }
 
       match /mediaChunks/{chunkId} {
         allow get, list: if isSignedIn() && isValidId(postId);
@@ -1280,10 +1390,10 @@ service cloud.firestore {
                          incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 40 &&
                          (!('authorPhoto' in incoming()) || (incoming().authorPhoto is string && incoming().authorPhoto.size() <= 180000)) &&
                          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 500 &&
-                         (!('likedByUids' in incoming()) || (incoming().likedByUids is list && incoming().likedByUids.size() <= 1000)) &&
+                         (!('likeCount' in incoming()) || (incoming().likeCount is int && incoming().likeCount >= 0)) &&
                          isValidCommentReplyFields(incoming()) &&
                          incoming().keys().hasAll(['postId', 'userId', 'authorName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['postId', 'userId', 'authorName', 'authorPhoto', 'text', 'likedByUids', 'replyToCommentId', 'replyToAuthorName', 'replyToText', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'userId', 'authorName', 'authorPhoto', 'text', 'likeCount', 'replyToCommentId', 'replyToAuthorName', 'replyToText', 'createdAt']) &&
                          isValidTimestamp(incoming().createdAt);
 
         allow update: if isSignedIn() &&
@@ -1292,13 +1402,39 @@ service cloud.firestore {
                          incoming().postId == existing().postId &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().likedByUids is list && incoming().likedByUids.size() <= 1000 &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']);
+                         (!('likeCount' in incoming()) || (incoming().likeCount is int && incoming().likeCount >= 0)) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['likeCount']) &&
+                         (incoming().get('likeCount', 0) == existing().get('likeCount', 0) ||
+                           isReactionCountChange('likeCount', 'likedByUids', /databases/$(database)/documents/videoPosts/$(postId)/comments/$(commentId)/likes/$(request.auth.uid)));
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && (
           isOwner(existing().userId) ||
           isAdmin() ||
-          get(/databases/$(database)/documents/videoPosts/$(postId)).data.userId == request.auth.uid
+          (exists(/databases/$(database)/documents/videoPosts/$(postId)) &&
+            get(/databases/$(database)/documents/videoPosts/$(postId)).data.userId == request.auth.uid)
         );
+
+        // Comment likes: one document per reacting member plus a likeCount counter.
+        match /likes/{likeUid} {
+          allow get, list: if isSignedIn() && isValidId(postId) && isValidId(commentId);
+          allow create: if isSignedIn() &&
+                           isValidId(postId) &&
+                           isValidId(commentId) &&
+                           isValidId(likeUid) &&
+                           likeUid == request.auth.uid &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                           isValidTimestamp(incoming().createdAt);
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && isValidId(likeUid) && (
+            likeUid == request.auth.uid ||
+            isAdmin() ||
+            (exists(/databases/$(database)/documents/videoPosts/$(postId)/comments/$(commentId)) &&
+              get(/databases/$(database)/documents/videoPosts/$(postId)/comments/$(commentId)).data.userId == request.auth.uid) ||
+            (exists(/databases/$(database)/documents/videoPosts/$(postId)) &&
+              get(/databases/$(database)/documents/videoPosts/$(postId)).data.userId == request.auth.uid)
+          );
+        }
       }
     }
 
@@ -1311,7 +1447,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        isValidFeedPost(incoming()) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'caption', 'mediaType', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'authorCity', 'caption', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'mediaUrls', 'mediaStoragePaths', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'authorCity', 'caption', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'mediaUrls', 'mediaStoragePaths', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'likeCount', 'saveCount', 'commentCount', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
@@ -1322,10 +1458,56 @@ service cloud.firestore {
                        (
                          isOwner(existing().userId) ||
                          isAdmin() ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'savedByUids', 'commentCount'])
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likeCount', 'saveCount', 'commentCount']) &&
+                           (incoming().get('likeCount', 0) == existing().get('likeCount', 0) ||
+                             isReactionCountChange('likeCount', 'likedByUids', /databases/$(database)/documents/feedPosts/$(postId)/likes/$(request.auth.uid))) &&
+                           (incoming().get('saveCount', 0) == existing().get('saveCount', 0) ||
+                             isReactionCountChange('saveCount', 'savedByUids', /databases/$(database)/documents/feedPosts/$(postId)/saves/$(request.auth.uid)))
+                         )
                        );
 
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
+
+      // 18a. Likes and saves live in subcollections keyed by the reacting UID, so a post is never
+      // capped by how many reactions fit inside one document.
+      match /likes/{likeUid} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(likeUid) &&
+                         likeUid == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(likeUid) && (
+          likeUid == request.auth.uid ||
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/feedPosts/$(postId)) &&
+            get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid)
+        );
+      }
+
+      match /saves/{saveUid} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(saveUid) &&
+                         saveUid == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(saveUid) && (
+          saveUid == request.auth.uid ||
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/feedPosts/$(postId)) &&
+            get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid)
+        );
+      }
 
       match /mediaChunks/{chunkId} {
         allow get, list: if isSignedIn() && isValidId(postId);
@@ -1351,10 +1533,10 @@ service cloud.firestore {
                          incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 40 &&
                          (!('authorPhoto' in incoming()) || (incoming().authorPhoto is string && incoming().authorPhoto.size() <= 180000)) &&
                          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 500 &&
-                         (!('likedByUids' in incoming()) || (incoming().likedByUids is list && incoming().likedByUids.size() <= 1000)) &&
+                         (!('likeCount' in incoming()) || (incoming().likeCount is int && incoming().likeCount >= 0)) &&
                          isValidCommentReplyFields(incoming()) &&
                          incoming().keys().hasAll(['postId', 'userId', 'authorName', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['postId', 'userId', 'authorName', 'authorPhoto', 'text', 'likedByUids', 'replyToCommentId', 'replyToAuthorName', 'replyToText', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'userId', 'authorName', 'authorPhoto', 'text', 'likeCount', 'replyToCommentId', 'replyToAuthorName', 'replyToText', 'createdAt']) &&
                          isValidTimestamp(incoming().createdAt);
 
         allow update: if isSignedIn() &&
@@ -1363,14 +1545,40 @@ service cloud.firestore {
                          incoming().postId == existing().postId &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().likedByUids is list && incoming().likedByUids.size() <= 1000 &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']);
+                         (!('likeCount' in incoming()) || (incoming().likeCount is int && incoming().likeCount >= 0)) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['likeCount']) &&
+                         (incoming().get('likeCount', 0) == existing().get('likeCount', 0) ||
+                           isReactionCountChange('likeCount', 'likedByUids', /databases/$(database)/documents/feedPosts/$(postId)/comments/$(commentId)/likes/$(request.auth.uid)));
 
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && (
           isOwner(existing().userId) ||
           isAdmin() ||
-          get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid
+          (exists(/databases/$(database)/documents/feedPosts/$(postId)) &&
+            get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid)
         );
+
+        // Comment likes: one document per reacting member plus a likeCount counter.
+        match /likes/{likeUid} {
+          allow get, list: if isSignedIn() && isValidId(postId) && isValidId(commentId);
+          allow create: if isSignedIn() &&
+                           isValidId(postId) &&
+                           isValidId(commentId) &&
+                           isValidId(likeUid) &&
+                           likeUid == request.auth.uid &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                           isValidTimestamp(incoming().createdAt);
+          allow update: if false;
+          allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && isValidId(likeUid) && (
+            likeUid == request.auth.uid ||
+            isAdmin() ||
+            (exists(/databases/$(database)/documents/feedPosts/$(postId)/comments/$(commentId)) &&
+              get(/databases/$(database)/documents/feedPosts/$(postId)/comments/$(commentId)).data.userId == request.auth.uid) ||
+            (exists(/databases/$(database)/documents/feedPosts/$(postId)) &&
+              get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid)
+          );
+        }
       }
     }
   }

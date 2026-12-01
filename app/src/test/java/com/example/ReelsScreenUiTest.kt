@@ -9,16 +9,19 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import com.example.model.FeedComment
 import com.example.model.PublicProfile
 import com.example.model.VideoPost
 import com.example.ui.screens.VideoFeedScreen
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,8 +59,8 @@ class ReelsScreenUiTest {
             authorName = creator1.displayName,
             caption = "Morning coffee run through Soho #london #reels",
             mediaDurationSec = 12L,
-            likedByUids = emptyList(),
-            savedByUids = emptyList(),
+            likeCount = 0L,
+            saveCount = 0L,
             commentCount = 4L,
             createdAt = Timestamp(500L, 0)
         )
@@ -67,8 +70,8 @@ class ReelsScreenUiTest {
             authorName = creator2.displayName,
             caption = "Golden hour skate session",
             mediaDurationSec = 18L,
-            likedByUids = listOf("other_1"),
-            savedByUids = emptyList(),
+            likeCount = 1L,
+            saveCount = 0L,
             commentCount = 9L,
             createdAt = Timestamp(400L, 0)
         )
@@ -93,11 +96,8 @@ class ReelsScreenUiTest {
                             reelsState.value = reelsState.value.map { post ->
                                 if (post.id == postId) {
                                     post.copy(
-                                        likedByUids = if (currentlyLiked) {
-                                            post.likedByUids - "me_1"
-                                        } else {
-                                            post.likedByUids + "me_1"
-                                        }
+                                        likedByViewer = !currentlyLiked,
+                                        likeCount = post.likeCount + if (currentlyLiked) -1L else 1L
                                     )
                                 } else post
                             }
@@ -106,11 +106,8 @@ class ReelsScreenUiTest {
                             reelsState.value = reelsState.value.map { post ->
                                 if (post.id == postId) {
                                     post.copy(
-                                        savedByUids = if (currentlySaved) {
-                                            post.savedByUids - "me_1"
-                                        } else {
-                                            post.savedByUids + "me_1"
-                                        }
+                                        savedByViewer = !currentlySaved,
+                                        saveCount = post.saveCount + if (currentlySaved) -1L else 1L
                                     )
                                 } else post
                             }
@@ -152,16 +149,17 @@ class ReelsScreenUiTest {
         assertTrue(creator1.userId in followingState.value)
         composeTestRule.onNodeWithText("Following").assertIsDisplayed()
 
-        // Toggle Like -> updates likedByUids
+        // Toggle Like -> marks the viewer's reaction and bumps the like counter
         composeTestRule.onNodeWithTag("reel_like_btn_reel_a").performClick()
         composeTestRule.waitForIdle()
-        assertTrue("me_1" in reelsState.value.first().likedByUids)
+        assertTrue(reelsState.value.first().likedByViewer)
+        assertEquals(1L, reelsState.value.first().likeCount)
 
-        // Toggle Save -> updates savedByUids and label becomes Saved
+        // Toggle Save -> marks the viewer's save and label becomes Saved
         composeTestRule.onAllNodesWithText("Save")[0].assertIsDisplayed()
         composeTestRule.onNodeWithTag("reel_save_btn_reel_a").performClick()
         composeTestRule.waitForIdle()
-        assertTrue("me_1" in reelsState.value.first().savedByUids)
+        assertTrue(reelsState.value.first().savedByViewer)
         composeTestRule.onNodeWithText("Saved").assertIsDisplayed()
 
         // Toggle Mute / Unmute
@@ -178,6 +176,66 @@ class ReelsScreenUiTest {
         composeTestRule.onAllNodesWithText("@mateo.films", substring = true)[0].assertIsDisplayed()
         composeTestRule.onNodeWithText("Golden hour skate session").assertIsDisplayed()
         assertFalse(commentsOpened)
+    }
+
+    @Test
+    fun videoFeedScreen_reelCommentLikeDispatchesToCommentLikeHandler() {
+        val creator = PublicProfile(userId = "creator_1", displayName = "Elena Vance")
+        val reel = VideoPost(
+            id = "reel_comments_1",
+            userId = creator.userId,
+            authorName = creator.displayName,
+            caption = "Full screen reel with comments",
+            mediaDurationSec = 11L,
+            commentCount = 1L,
+            createdAt = Timestamp(600L, 0)
+        )
+        val reelComment = FeedComment(
+            id = "reel_fullscreen_comment_1",
+            postId = reel.id,
+            userId = creator.userId,
+            authorName = "Fan",
+            text = "Full-screen comment",
+            likeCount = 3L,
+            createdAt = Timestamp(590L, 0)
+        )
+        val commentLikes = mutableListOf<Triple<String, String, Boolean>>()
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    VideoFeedScreen(
+                        videoPosts = listOf(reel),
+                        currentUserId = "me_1",
+                        profilesByUid = mapOf(creator.userId to creator),
+                        resolveVideoFile = { Result.failure(IllegalStateException("Offline test")) },
+                        onPublishVideoPost = { _, _ -> },
+                        onToggleLike = { _, _ -> },
+                        onDeletePost = {},
+                        onOpenAuthorProfile = {},
+                        onBack = {},
+                        observeComments = { flowOf(listOf(reelComment)) },
+                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                            commentLikes += Triple(postId, commentId, currentlyLiked)
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // Open the full-screen reel's comments sheet.
+        composeTestRule.onNodeWithTag("reel_comment_btn_${reel.id}").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("post_comments_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("comment_item_${reelComment.id}").assertIsDisplayed()
+
+        composeTestRule.onNodeWithContentDescription("Like comment").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf(Triple(reel.id, reelComment.id, false)), commentLikes)
     }
 
     @Test

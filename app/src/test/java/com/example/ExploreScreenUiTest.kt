@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -159,6 +160,78 @@ class ExploreScreenUiTest {
     }
 
     @Test
+    fun exploreSearchScreen_reelCommentLikeUsesVideoCommentHandler() {
+        val creator = PublicProfile(userId = "u_creator", displayName = "Mateo Silva")
+        val reel = VideoPost(
+            id = "reel_explore_comments",
+            userId = creator.userId,
+            authorName = creator.displayName,
+            caption = "Explore reel with comments",
+            mediaDataUrl = "https://example.com/explore_reel.mp4",
+            thumbnailDataUrl = "https://example.com/explore_reel_thumb.jpg",
+            mediaDurationSec = 8L,
+            commentCount = 1L,
+            createdAt = Timestamp(400L, 0)
+        )
+        val reelComment = FeedComment(
+            id = "reel_explore_comment_1",
+            postId = reel.id,
+            userId = creator.userId,
+            authorName = "Fan",
+            text = "Seen on Explore",
+            likeCount = 1L,
+            createdAt = Timestamp(390L, 0)
+        )
+        val videoCommentLikes = mutableListOf<Triple<String, String, Boolean>>()
+        val feedCommentLikes = mutableListOf<Triple<String, String, Boolean>>()
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    ExploreSearchScreen(
+                        currentUserId = "me_1",
+                        myProfile = PublicProfile(userId = "me_1", displayName = "Me"),
+                        searchableProfiles = emptyList(),
+                        feedPosts = emptyList(),
+                        videoPosts = listOf(reel),
+                        profilesByUid = mapOf(creator.userId to creator),
+                        onOpenUserProfile = {},
+                        onToggleFeedPostLike = { _, _ -> },
+                        onToggleFeedPostSave = { _, _ -> },
+                        observeVideoComments = { flowOf(listOf(reelComment)) },
+                        resolveFeedPostVideoFile = { Result.failure(IllegalStateException("none")) },
+                        resolveVideoPostFile = { Result.failure(IllegalStateException("none")) },
+                        onToggleVideoCommentLike = { postId, commentId, currentlyLiked ->
+                            videoCommentLikes += Triple(postId, commentId, currentlyLiked)
+                        },
+                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                            feedCommentLikes += Triple(postId, commentId, currentlyLiked)
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // Open the reel from the Explore grid, then its comments from the full-screen viewer.
+        composeTestRule.onNodeWithTag("explore_grid_tile_reel_${reel.id}").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("explore_fullscreen_viewer").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("explore_fullscreen_comments").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("post_comments_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("comment_item_${reelComment.id}").assertIsDisplayed()
+
+        composeTestRule.onNodeWithContentDescription("Like comment").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf(Triple(reel.id, reelComment.id, false)), videoCommentLikes)
+        assertTrue(feedCommentLikes.isEmpty())
+    }
+
+    @Test
     fun exploreSearchScreen_searchesUsersByHandleAndPostsAndOpensFullScreenMode() {
         val creator = PublicProfile(
             userId = "u_creator",
@@ -180,8 +253,8 @@ class ExploreScreenUiTest {
             caption = "Atlantic dawn surf session",
             mediaType = "PHOTO",
             mediaDataUrl = "https://example.com/surf.jpg",
-            likedByUids = emptyList(),
-            savedByUids = emptyList(),
+            likeCount = 0L,
+            saveCount = 0L,
             createdAt = Timestamp(300L, 0)
         )
         val reelPost = VideoPost(
@@ -204,13 +277,13 @@ class ExploreScreenUiTest {
                         searchableProfiles = listOf(DiscoveryCandidate(profile = creator, distanceKm = 8.0)),
                         feedPosts = listOf(
                             photoPost.copy(
-                                likedByUids = if (likedPhoto.value) listOf("me_1") else emptyList(),
-                                savedByUids = if (savedPhoto.value) listOf("me_1") else emptyList()
+                                likedByViewer = likedPhoto.value,
+                                savedByViewer = savedPhoto.value
                             )
                         ),
                         videoPosts = listOf(
                             reelPost.copy(
-                                savedByUids = if (savedReel.value) listOf("me_1") else emptyList()
+                                savedByViewer = savedReel.value
                             )
                         ),
                         profilesByUid = mapOf(creator.userId to creator),

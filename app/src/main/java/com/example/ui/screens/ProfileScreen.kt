@@ -946,13 +946,13 @@ fun ProfileScreen(
                                 onToggleLike = {
                                     onToggleFeedPostLike(
                                         livePost.id,
-                                        currentUserId in livePost.likedByUids
+                                        livePost.likedByViewer
                                     )
                                 },
                                 onToggleSave = {
                                     onToggleFeedPostSave(
                                         livePost.id,
-                                        currentUserId in livePost.savedByUids
+                                        livePost.savedByViewer
                                     )
                                 },
                                 onOpenComments = { activeCommentsPost = livePost },

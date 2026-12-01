@@ -49,7 +49,7 @@ class KindredBackgroundService : Service() {
     private var matchesInitialized = false
 
     private val knownPostLikes = mutableMapOf<String, Set<String>>()
-    private var postsInitialized = false
+    private val postLikeRegistrations = mutableMapOf<String, ListenerRegistration>()
 
     private val initializedCommentPosts = mutableSetOf<String>()
     private val seenCommentIds = mutableSetOf<String>()
@@ -185,7 +185,7 @@ class KindredBackgroundService : Service() {
                                 ?.let { if (it.id.isBlank()) it.copy(id = doc.id) else it }
                         }.orEmpty()
 
-                        handleMyPostsLikesUpdate(db, uid, myPosts)
+                        syncPostLikeListeners(db, uid, myPosts)
                         syncPostCommentsListeners(db, uid, myPosts)
                     }.onFailure { err ->
                         Log.w(TAG, "Posts listener processing failed", err)
@@ -365,36 +365,54 @@ class KindredBackgroundService : Service() {
         }
     }
 
-    private fun handleMyPostsLikesUpdate(
+    /**
+     * Likes live in each post's /likes subcollection, so notifications follow that subcollection
+     * instead of diffing an array embedded in the post document.
+     */
+    private fun syncPostLikeListeners(
         db: FirebaseFirestore,
         uid: String,
         myPosts: List<FeedPost>
     ) {
-        if (!postsInitialized) {
-            myPosts.forEach { post ->
-                knownPostLikes[post.id] = post.likedByUids.toSet()
-            }
-            postsInitialized = true
-            return
+        // Track likes on the 15 most recent posts to stay lightweight
+        val trackedPostIds = myPosts.take(15).map { it.id }.toSet()
+        val removed = postLikeRegistrations.keys - trackedPostIds
+        removed.forEach { oldPostId ->
+            postLikeRegistrations.remove(oldPostId)?.remove()
+            knownPostLikes.remove(oldPostId)
         }
 
-        myPosts.forEach { post ->
-            val prevLikes = knownPostLikes[post.id]
-            val currentLikes = post.likedByUids.toSet()
-            knownPostLikes[post.id] = currentLikes
+        trackedPostIds.forEach { postId ->
+            if (postId !in postLikeRegistrations) {
+                postLikeRegistrations[postId] = db.collection("feedPosts")
+                    .document(postId)
+                    .collection("likes")
+                    .addSnapshotListener { likeSnap, likeErr ->
+                        if (likeErr != null) {
+                            Log.w(TAG, "Background likes listener error for $postId", likeErr)
+                            return@addSnapshotListener
+                        }
+                        runCatching {
+                            val likerUids = likeSnap?.documents?.map { it.id }?.toSet().orEmpty()
+                            val previous = knownPostLikes[postId]
+                            knownPostLikes[postId] = likerUids
+                            if (previous == null) return@runCatching
 
-            if (prevLikes != null) {
-                val newlyAdded = (currentLikes - prevLikes).filter { it != uid }
-                newlyAdded.forEach { likerUid ->
-                    resolveDisplayName(db, likerUid, "Kindred Member") { likerName ->
-                        KindredNotificationHelper.showPostLikeNotification(
-                            context = this,
-                            postId = post.id,
-                            likerName = likerName,
-                            postPreview = post.caption
-                        )
+                            val caption = myPosts.firstOrNull { it.id == postId }?.caption.orEmpty()
+                            (likerUids - previous).filter { it != uid }.forEach { likerUid ->
+                                resolveDisplayName(db, likerUid, "Kindred Member") { likerName ->
+                                    KindredNotificationHelper.showPostLikeNotification(
+                                        context = this,
+                                        postId = postId,
+                                        likerName = likerName,
+                                        postPreview = caption
+                                    )
+                                }
+                            }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Likes listener processing failed for $postId", err)
+                        }
                     }
-                }
             }
         }
     }
@@ -538,6 +556,8 @@ class KindredBackgroundService : Service() {
         callRegistrations.clear()
         commentRegistrations.values.forEach { it.remove() }
         commentRegistrations.clear()
+        postLikeRegistrations.values.forEach { it.remove() }
+        postLikeRegistrations.clear()
         activeRingingCallIds.clear()
         knownLastMessageMs.clear()
         knownPostLikes.clear()

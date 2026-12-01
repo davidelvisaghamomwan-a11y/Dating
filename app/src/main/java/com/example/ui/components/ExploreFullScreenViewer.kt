@@ -277,10 +277,10 @@ fun ExploreFullScreenViewerDialog(
                                 muteToastCounter++
                             },
                             onToggleLike = {
-                                onToggleFeedPostLike(livePost.id, currentUserId in livePost.likedByUids)
+                                onToggleFeedPostLike(livePost.id, livePost.likedByViewer)
                             },
                             onToggleSave = {
-                                onToggleFeedPostSave(livePost.id, currentUserId in livePost.savedByUids)
+                                onToggleFeedPostSave(livePost.id, livePost.savedByViewer)
                             },
                             onToggleFollow = {
                                 val target = authorProfile ?: PublicProfile(
@@ -324,10 +324,10 @@ fun ExploreFullScreenViewerDialog(
                                 muteToastCounter++
                             },
                             onToggleLike = {
-                                onToggleVideoPostLike(liveReel.id, currentUserId in liveReel.likedByUids)
+                                onToggleVideoPostLike(liveReel.id, liveReel.likedByViewer)
                             },
                             onToggleSave = {
-                                onToggleVideoPostSave(liveReel.id, currentUserId in liveReel.savedByUids)
+                                onToggleVideoPostSave(liveReel.id, liveReel.savedByViewer)
                             },
                             onToggleFollow = {
                                 val target = authorProfile ?: PublicProfile(
@@ -471,10 +471,10 @@ private fun ExploreFullScreenFeedPage(
     val photoUrls = remember(post.id, post.mediaDataUrl, post.mediaUrls) {
         if (isVideo) emptyList() else post.allPhotoUrls()
     }
-    val isLiked = currentUserId in post.likedByUids
-    val isSaved = currentUserId in post.savedByUids
+    val isLiked = post.likedByViewer
+    val isSaved = post.savedByViewer
     val isOwner = post.userId == currentUserId
-    val likeCount = maxOf(post.likedByUids.size.toLong(), post.likesCount)
+    val likeCount = post.likeCount
     val commentCount = maxOf(post.commentCount, post.commentsCount)
 
     var showMenu by remember(post.id) { mutableStateOf(false) }
@@ -878,7 +878,7 @@ private fun ExploreFullScreenReelPage(
     var showHeartPop by remember(videoPost.id) { mutableStateOf(false) }
     val heartScale = remember { Animatable(0f) }
     val heartAlpha = remember { Animatable(0f) }
-    val currentIsLiked by rememberUpdatedState(currentUserId in videoPost.likedByUids)
+    val currentIsLiked by rememberUpdatedState(videoPost.likedByViewer)
     val currentOnToggleLike by rememberUpdatedState(onToggleLike)
 
     fun triggerDoubleTapLike() {
@@ -914,8 +914,8 @@ private fun ExploreFullScreenReelPage(
         if (!isActive) userPaused = false
     }
 
-    val isLiked = currentUserId in videoPost.likedByUids
-    val isSaved = currentUserId in videoPost.savedByUids
+    val isLiked = videoPost.likedByViewer
+    val isSaved = videoPost.savedByViewer
     val isOwner = videoPost.userId == currentUserId
     val anyModalOpen = hasActiveModal || showMenu || confirmDelete || showModeratorDeleteDialog
     val shouldPlay = isActive && !userPaused && !anyModalOpen
@@ -1044,7 +1044,7 @@ private fun ExploreFullScreenReelPage(
             isOwner = isOwner,
             isFollowing = isFollowing,
             isLiked = isLiked,
-            likeCount = videoPost.likedByUids.size.toLong(),
+            likeCount = videoPost.likeCount,
             isSaved = isSaved,
             commentCount = videoPost.commentCount,
             isVideo = true,

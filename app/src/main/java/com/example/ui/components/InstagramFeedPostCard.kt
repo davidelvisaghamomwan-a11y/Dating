@@ -147,8 +147,8 @@ fun InstagramFeedPostCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isLiked = currentUserId in post.likedByUids
-    val isSaved = currentUserId in post.savedByUids
+    val isLiked = post.likedByViewer
+    val isSaved = post.savedByViewer
     val isOwner = post.userId == currentUserId
 
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
@@ -787,9 +787,9 @@ fun InstagramFeedPostCard(
                             .size(25.dp)
                             .scale(likeScale.value)
                     )
-                    if (post.likedByUids.isNotEmpty()) {
+                    if (post.likeCount > 0L) {
                         Text(
-                            text = "${post.likedByUids.size}",
+                            text = "${post.likeCount}",
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = FeedCardPrimaryInk
@@ -960,7 +960,7 @@ fun InstagramFeedPostCard(
                             val cProfile = profilesByUidSafe(authorProfile, c)
                             val cAuthor = c.authorName.ifBlank { cProfile?.displayName ?: "Member" }
                             val cPhoto = c.authorPhoto ?: cProfile?.allProfilePhotos()?.firstOrNull()
-                            val cLiked = currentUserId in c.likedByUids
+                            val cLiked = c.likedByViewer
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
