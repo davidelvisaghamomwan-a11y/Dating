@@ -80,6 +80,7 @@ import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface KindredPushAlert {
     data class NewMessage(val matchId: String, val senderName: String, val messageText: String) : KindredPushAlert
@@ -128,6 +129,17 @@ private data class BlockingSnapshot(
         get() = usersIBlocked.map { it.blockedUid }.toSet() +
             usersWhoBlockedMe.map { it.blockerUid }.toSet()
 }
+
+private data class OptimisticProfilePhotoOverride(
+    val token: Long,
+    val photoUrl: String,
+    val allPhotos: List<String>? = null
+)
+
+private data class OptimisticLikeEntry(
+    val token: Long,
+    val liked: Boolean
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class KindredViewModel(
@@ -192,6 +204,32 @@ class KindredViewModel(
         Triple(priv, pub, live)
     }
 
+    private val optimisticTokenGenerator = AtomicLong(0L)
+    private val _optimisticProfilePhotoOverride = MutableStateFlow<OptimisticProfilePhotoOverride?>(null)
+
+    private val effectiveProfileLocationFlow = combine(
+        effectiveLocationFlow,
+        _optimisticProfilePhotoOverride
+    ) { locationTriple, photoOverride ->
+        val baseProfile = locationTriple.second
+        val effectiveProfile = if (photoOverride != null) {
+            val mergedPhotos = (photoOverride.allPhotos ?: buildList {
+                add(photoOverride.photoUrl)
+                baseProfile?.profilePhotos?.filter { it != photoOverride.photoUrl }?.let { addAll(it) }
+            }).distinct().take(KindredConstants.MAX_PROFILE_PHOTOS)
+            (baseProfile ?: PublicProfile(
+                userId = currentUserId,
+                displayName = defaultDisplayName?.takeIf { it.isNotBlank() } ?: "Kindred Member"
+            )).copy(
+                photoDataUrl = photoOverride.photoUrl,
+                profilePhotos = mergedPhotos
+            )
+        } else {
+            baseProfile
+        }
+        Triple(locationTriple.first, effectiveProfile, locationTriple.third)
+    }
+
     // Real-time GeoHash cell stream keyed by the user's live/stored location and search radius
     private val spatialGeoCellsFlow: Flow<GeoHashSpatialSnapshot?> = effectiveLocationFlow
         .map { (priv, pub, live) ->
@@ -244,7 +282,7 @@ class KindredViewModel(
         }
 
     val dashboardState: StateFlow<UiState<DashboardSnapshot>> = combine(
-        effectiveLocationFlow,
+        effectiveProfileLocationFlow,
         allProfilesFlow,
         spatialGeoCellsFlow,
         sortedMatchesFlow,
@@ -743,16 +781,55 @@ class KindredViewModel(
             initialValue = emptyList()
         )
 
-    val profileLikesState: StateFlow<List<ProfileLikeRecord>> = socialRepo.observeProfileLikes(currentUserId)
-        .catch { error ->
+    private val _optimisticFeedPostLikes = MutableStateFlow<Map<String, OptimisticLikeEntry>>(emptyMap())
+    private val _optimisticVideoPostLikes = MutableStateFlow<Map<String, OptimisticLikeEntry>>(emptyMap())
+    private val _optimisticProfileLikes = MutableStateFlow<Map<String, OptimisticLikeEntry>>(emptyMap())
+    private val _optimisticCommentLikes = MutableStateFlow<Map<String, OptimisticLikeEntry>>(emptyMap())
+
+    private fun applyOptimisticLikeList(
+        likedByUids: List<String>,
+        overrideEntry: OptimisticLikeEntry?
+    ): List<String> {
+        if (overrideEntry == null || currentUserId.isBlank()) return likedByUids
+        return if (overrideEntry.liked) {
+            if (currentUserId in likedByUids) likedByUids else likedByUids + currentUserId
+        } else {
+            if (currentUserId !in likedByUids) likedByUids else likedByUids.filterNot { it == currentUserId }
+        }
+    }
+
+    val profileLikesState: StateFlow<List<ProfileLikeRecord>> = combine(
+        socialRepo.observeProfileLikes(currentUserId).catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
+        },
+        _optimisticProfileLikes
+    ) { likes, overrides ->
+        if (overrides.isEmpty() || currentUserId.isBlank()) {
+            likes
+        } else {
+            val filtered = likes.filter { record ->
+                if (record.fromUid != currentUserId) true
+                else overrides[record.toUid]?.liked ?: true
+            }.toMutableList()
+            overrides.forEach { (targetUid, entry) ->
+                if (entry.liked && filtered.none { it.fromUid == currentUserId && it.toUid == targetUid }) {
+                    filtered.add(
+                        ProfileLikeRecord(
+                            id = "${currentUserId}_$targetUid",
+                            fromUid = currentUserId,
+                            toUid = targetUid
+                        )
+                    )
+                }
+            }
+            filtered
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = emptyList()
-        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
 
     val favoritesState: StateFlow<List<FavoriteRecord>> = socialRepo.observeFavorites(currentUserId)
         .catch { error ->
@@ -794,10 +871,16 @@ class KindredViewModel(
     val videoFeedState: StateFlow<List<VideoPost>> = combine(
         socialRepo.observeVideoFeed(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
-        _pendingDeletedVideoPostIds
-    ) { posts, blocking, deletedVideoIds ->
+        _pendingDeletedVideoPostIds,
+        _optimisticVideoPostLikes
+    ) { posts, blocking, deletedVideoIds, likeOverrides ->
         val blocked = blocking.allBlockedIds
-        posts.filter { it.userId !in blocked && it.id !in deletedVideoIds }
+        posts
+            .filter { it.userId !in blocked && it.id !in deletedVideoIds }
+            .map { post ->
+                val entry = likeOverrides[post.id]
+                if (entry == null) post else post.copy(likedByUids = applyOptimisticLikeList(post.likedByUids, entry))
+            }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -877,13 +960,20 @@ class KindredViewModel(
     val feedPostsState: StateFlow<List<FeedPost>> = combine(
         socialRepo.observeFeedPosts(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
-        _pendingDeletedFeedPostIds
-    ) { posts, blocking, deletedPostIds ->
+        _pendingDeletedFeedPostIds,
+        _optimisticFeedPostLikes
+    ) { posts, blocking, deletedPostIds, likeOverrides ->
         val blocked = blocking.allBlockedIds
-        posts.filter { post ->
-            val resolvedId = post.id.ifBlank { post.postId }
-            post.userId !in blocked && resolvedId !in deletedPostIds
-        }
+        posts
+            .filter { post ->
+                val resolvedId = post.id.ifBlank { post.postId }
+                post.userId !in blocked && resolvedId !in deletedPostIds
+            }
+            .map { post ->
+                val resolvedId = post.id.ifBlank { post.postId }
+                val entry = likeOverrides[resolvedId]
+                if (entry == null) post else post.copy(likedByUids = applyOptimisticLikeList(post.likedByUids, entry))
+            }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -1099,8 +1189,19 @@ class KindredViewModel(
             initialValue = emptyList()
         )
 
-    fun observeFeedComments(postId: String): Flow<List<FeedComment>> =
-        socialRepo.observePostComments(postId, currentUserId).catch { emit(emptyList()) }
+    fun observeFeedComments(postId: String): Flow<List<FeedComment>> {
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) return flowOf(emptyList())
+        return combine(
+            socialRepo.observePostComments(cleanPostId, currentUserId).catch { emit(emptyList()) },
+            _optimisticCommentLikes
+        ) { comments, overrides ->
+            comments.map { comment ->
+                val entry = overrides["feed:$cleanPostId:${comment.id}"]
+                if (entry == null) comment else comment.copy(likedByUids = applyOptimisticLikeList(comment.likedByUids, entry))
+            }
+        }
+    }
 
     // --- Admin Moderation ---
 
@@ -1997,6 +2098,16 @@ class KindredViewModel(
         onComplete: () -> Unit = {},
         onCompleteResult: ((Boolean, String?) -> Unit)? = null
     ) {
+        val cleanedPhotos = profilePhotos.map { it.trim() }.filter { it.isNotBlank() }
+        val photoToken = if (cleanedPhotos.isNotEmpty()) {
+            optimisticTokenGenerator.incrementAndGet().also { token ->
+                _optimisticProfilePhotoOverride.value = OptimisticProfilePhotoOverride(
+                    token = token,
+                    photoUrl = cleanedPhotos.first(),
+                    allPhotos = cleanedPhotos
+                )
+            }
+        } else null
         viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
@@ -2028,7 +2139,18 @@ class KindredViewModel(
                         _actionStatusMessage.value = "Profile updated"
                         onComplete()
                         onCompleteResult?.invoke(true, null)
+                        if (photoToken != null) {
+                            viewModelScope.launch {
+                                delay(1_500L)
+                                if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                                    _optimisticProfilePhotoOverride.value = null
+                                }
+                            }
+                        }
                     }.onFailure { err ->
+                        if (photoToken != null && _optimisticProfilePhotoOverride.value?.token == photoToken) {
+                            _optimisticProfilePhotoOverride.value = null
+                        }
                         val msg = if (err is IllegalArgumentException || err is IllegalStateException) {
                             err.localizedMessage?.takeIf { it.isNotBlank() }
                                 ?: CloudMediaStorageService.formatUploadError(err)
@@ -2041,6 +2163,9 @@ class KindredViewModel(
                     }
                 }
             } catch (e: TimeoutCancellationException) {
+                if (photoToken != null && _optimisticProfilePhotoOverride.value?.token == photoToken) {
+                    _optimisticProfilePhotoOverride.value = null
+                }
                 val msg = CloudMediaStorageService.formatUploadError(e)
                 Log.e(CloudMediaStorageService.TAG, "updateProfileContent timed out", e)
                 _actionStatusMessage.value = msg
@@ -2048,6 +2173,9 @@ class KindredViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (photoToken != null && _optimisticProfilePhotoOverride.value?.token == photoToken) {
+                    _optimisticProfilePhotoOverride.value = null
+                }
                 val msg = CloudMediaStorageService.formatUploadError(e)
                 Log.e(CloudMediaStorageService.TAG, "updateProfileContent error: $msg", e)
                 _actionStatusMessage.value = msg
@@ -2064,46 +2192,79 @@ class KindredViewModel(
         photoDataUrl: String,
         onComplete: (Boolean, String?) -> Unit
     ) {
+        val cleanPhoto = photoDataUrl.trim()
+        val uid = currentUserId
+        if (uid.isBlank() || cleanPhoto.isBlank()) {
+            _actionStatusMessage.value = "Please sign in before uploading profile picture."
+            onComplete(false, "User is not signed in.")
+            return
+        }
+        val photoToken = optimisticTokenGenerator.incrementAndGet()
+        _optimisticProfilePhotoOverride.value = OptimisticProfilePhotoOverride(
+            token = photoToken,
+            photoUrl = cleanPhoto
+        )
         viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
             _uploadProgress.value = 0.05f
-            val uid = currentUserId
-            if (uid.isBlank()) {
-                _isBusy.value = false
-                _isUploadingMedia.value = false
-                _actionStatusMessage.value = "Please sign in before uploading profile picture."
-                onComplete(false, "User is not signed in.")
-                return@launch
-            }
             try {
                 withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
                     val result = repository.uploadSingleProfilePicture(
                         uid = uid,
-                        photoDataUrl = photoDataUrl,
+                        photoDataUrl = cleanPhoto,
                         onProgress = { fraction ->
                             _uploadProgress.value = fraction
                         }
                     )
-                    result.onSuccess {
+                    result.onSuccess { meta ->
+                        if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                            _optimisticProfilePhotoOverride.value = OptimisticProfilePhotoOverride(
+                                token = photoToken,
+                                photoUrl = meta.downloadUrl
+                            )
+                        }
                         _uploadProgress.value = 1f
                         _actionStatusMessage.value = "Profile picture updated!"
                         onComplete(true, null)
+                        viewModelScope.launch {
+                            delay(1_800L)
+                            if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                                _optimisticProfilePhotoOverride.value = null
+                            }
+                        }
                     }.onFailure { err ->
-                        val msg = CloudMediaStorageService.formatUploadError(err)
+                        if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                            _optimisticProfilePhotoOverride.value = null
+                        }
+                        val msg = CloudMediaStorageService.formatUploadError(
+                            error = err,
+                            operation = "profile picture update",
+                            documentPath = "publicProfiles/$uid"
+                        )
                         Log.e(CloudMediaStorageService.TAG, "uploadProfilePicture error: $msg", err)
                         _actionStatusMessage.value = msg
                         onComplete(false, msg)
                     }
                 }
             } catch (e: TimeoutCancellationException) {
+                if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                    _optimisticProfilePhotoOverride.value = null
+                }
                 val msg = "Upload timed out. Please check your internet connection."
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = CloudMediaStorageService.formatUploadError(e)
+                if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                    _optimisticProfilePhotoOverride.value = null
+                }
+                val msg = CloudMediaStorageService.formatUploadError(
+                    error = e,
+                    operation = "profile picture update",
+                    documentPath = "publicProfiles/$uid"
+                )
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
@@ -2188,12 +2349,27 @@ class KindredViewModel(
     // --- Favorites & Profile Views ---
 
     fun toggleProfileLike(targetUid: String) {
+        val cleanTarget = targetUid.trim()
+        if (cleanTarget.isBlank() || currentUserId.isBlank() || cleanTarget == currentUserId) return
+        val currentlyLiked = profileLikesState.value.any { it.fromUid == currentUserId && it.toUid == cleanTarget }
+        val desiredLiked = !currentlyLiked
+        val token = optimisticTokenGenerator.incrementAndGet()
+        _optimisticProfileLikes.update { it + (cleanTarget to OptimisticLikeEntry(token, desiredLiked)) }
         viewModelScope.launch {
-            socialRepo.toggleProfileLike(targetUid)
+            socialRepo.toggleProfileLike(cleanTarget)
                 .onSuccess { liked ->
                     _actionStatusMessage.value = if (liked) "Profile liked" else "Removed profile like"
+                    delay(800L)
+                    _optimisticProfileLikes.update { current ->
+                        if (current[cleanTarget]?.token == token) current - cleanTarget else current
+                    }
                 }
-                .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not update like" }
+                .onFailure { err ->
+                    _optimisticProfileLikes.update { current ->
+                        if (current[cleanTarget]?.token == token) current - cleanTarget else current
+                    }
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update like"
+                }
         }
     }
 
@@ -2672,14 +2848,41 @@ class KindredViewModel(
     }
 
     fun toggleVideoPostLike(postId: String, currentlyLiked: Boolean) {
-        viewModelScope.launch { socialRepo.toggleVideoPostLike(postId, currentlyLiked) }
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank() || currentUserId.isBlank()) {
+            _actionStatusMessage.value = "Unable to update like for this reel."
+            return
+        }
+        val desiredLiked = !currentlyLiked
+        val token = optimisticTokenGenerator.incrementAndGet()
+        _optimisticVideoPostLikes.update { it + (cleanPostId to OptimisticLikeEntry(token, desiredLiked)) }
+        viewModelScope.launch {
+            socialRepo.toggleVideoPostLike(cleanPostId, currentlyLiked)
+                .onSuccess {
+                    delay(800L)
+                    _optimisticVideoPostLikes.update { current ->
+                        if (current[cleanPostId]?.token == token) current - cleanPostId else current
+                    }
+                }
+                .onFailure { err ->
+                    _optimisticVideoPostLikes.update { current ->
+                        if (current[cleanPostId]?.token == token) current - cleanPostId else current
+                    }
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update reel like"
+                }
+        }
     }
 
     fun toggleVideoPostSave(postId: String, currentlySaved: Boolean) {
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) return
         viewModelScope.launch {
-            socialRepo.toggleVideoPostSave(postId, currentlySaved)
+            socialRepo.toggleVideoPostSave(cleanPostId, currentlySaved)
                 .onSuccess {
                     _actionStatusMessage.value = if (!currentlySaved) "Saved reel" else "Removed from saved"
+                }
+                .onFailure { err ->
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update saved reel"
                 }
         }
     }
@@ -2711,12 +2914,23 @@ class KindredViewModel(
         )
     }
 
-    fun observeVideoPostComments(postId: String): Flow<List<FeedComment>> =
-        socialRepo.observeVideoPostComments(postId, currentUserId)
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(emptyList())
+    fun observeVideoPostComments(postId: String): Flow<List<FeedComment>> {
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) return flowOf(emptyList())
+        return combine(
+            socialRepo.observeVideoPostComments(cleanPostId, currentUserId)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(emptyList())
+                },
+            _optimisticCommentLikes
+        ) { comments, overrides ->
+            comments.map { comment ->
+                val entry = overrides["video:$cleanPostId:${comment.id}"]
+                if (entry == null) comment else comment.copy(likedByUids = applyOptimisticLikeList(comment.likedByUids, entry))
             }
+        }
+    }
 
     fun addVideoPostComment(
         postId: String,
@@ -2822,14 +3036,41 @@ class KindredViewModel(
     }
 
     fun toggleFeedPostLike(postId: String, currentlyLiked: Boolean) {
-        viewModelScope.launch { socialRepo.toggleFeedPostLike(postId, currentlyLiked) }
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank() || currentUserId.isBlank()) {
+            _actionStatusMessage.value = "Unable to update like for this post."
+            return
+        }
+        val desiredLiked = !currentlyLiked
+        val token = optimisticTokenGenerator.incrementAndGet()
+        _optimisticFeedPostLikes.update { it + (cleanPostId to OptimisticLikeEntry(token, desiredLiked)) }
+        viewModelScope.launch {
+            socialRepo.toggleFeedPostLike(cleanPostId, currentlyLiked)
+                .onSuccess {
+                    delay(800L)
+                    _optimisticFeedPostLikes.update { current ->
+                        if (current[cleanPostId]?.token == token) current - cleanPostId else current
+                    }
+                }
+                .onFailure { err ->
+                    _optimisticFeedPostLikes.update { current ->
+                        if (current[cleanPostId]?.token == token) current - cleanPostId else current
+                    }
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update post like"
+                }
+        }
     }
 
     fun toggleFeedPostSave(postId: String, currentlySaved: Boolean) {
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) return
         viewModelScope.launch {
-            socialRepo.toggleFeedPostSave(postId, currentlySaved)
+            socialRepo.toggleFeedPostSave(cleanPostId, currentlySaved)
                 .onSuccess {
                     _actionStatusMessage.value = if (!currentlySaved) "Saved post" else "Removed from saved"
+                }
+                .onFailure { err ->
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update saved post"
                 }
         }
     }
@@ -2856,8 +3097,52 @@ class KindredViewModel(
     }
 
     fun toggleCommentLike(postId: String, commentId: String, currentlyLiked: Boolean) {
+        val cleanPostId = postId.trim()
+        val cleanCommentId = commentId.trim()
+        if (cleanPostId.isBlank() || cleanCommentId.isBlank() || currentUserId.isBlank()) return
+        val key = "feed:$cleanPostId:$cleanCommentId"
+        val desiredLiked = !currentlyLiked
+        val token = optimisticTokenGenerator.incrementAndGet()
+        _optimisticCommentLikes.update { it + (key to OptimisticLikeEntry(token, desiredLiked)) }
         viewModelScope.launch {
-            socialRepo.toggleCommentLike(postId, commentId, currentlyLiked)
+            socialRepo.toggleCommentLike(cleanPostId, cleanCommentId, currentlyLiked)
+                .onSuccess {
+                    delay(800L)
+                    _optimisticCommentLikes.update { current ->
+                        if (current[key]?.token == token) current - key else current
+                    }
+                }
+                .onFailure { err ->
+                    _optimisticCommentLikes.update { current ->
+                        if (current[key]?.token == token) current - key else current
+                    }
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update comment like"
+                }
+        }
+    }
+
+    fun toggleVideoCommentLike(postId: String, commentId: String, currentlyLiked: Boolean) {
+        val cleanPostId = postId.trim()
+        val cleanCommentId = commentId.trim()
+        if (cleanPostId.isBlank() || cleanCommentId.isBlank() || currentUserId.isBlank()) return
+        val key = "video:$cleanPostId:$cleanCommentId"
+        val desiredLiked = !currentlyLiked
+        val token = optimisticTokenGenerator.incrementAndGet()
+        _optimisticCommentLikes.update { it + (key to OptimisticLikeEntry(token, desiredLiked)) }
+        viewModelScope.launch {
+            socialRepo.toggleVideoCommentLike(cleanPostId, cleanCommentId, currentlyLiked)
+                .onSuccess {
+                    delay(800L)
+                    _optimisticCommentLikes.update { current ->
+                        if (current[key]?.token == token) current - key else current
+                    }
+                }
+                .onFailure { err ->
+                    _optimisticCommentLikes.update { current ->
+                        if (current[key]?.token == token) current - key else current
+                    }
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not update comment like"
+                }
         }
     }
 

@@ -1243,13 +1243,13 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                       (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
                        (!('likedByUids' in incoming()) || (incoming().likedByUids is list && incoming().likedByUids.size() <= 1000)) &&
                        (!('savedByUids' in incoming()) || (incoming().savedByUids is list && incoming().savedByUids.size() <= 1000)) &&
                        (!('commentCount' in incoming()) || (incoming().commentCount is int && incoming().commentCount >= 0)) &&
                        (
-                         isOwner(existing().userId) ||
+                         isOwner(existing().get('userId', '')) ||
                          isAdmin() ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'savedByUids', 'commentCount'])
                        );
@@ -1289,9 +1289,9 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
-                         incoming().postId == existing().postId &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
+                         (!('postId' in existing()) || incoming().postId == existing().postId) &&
+                         (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
                          incoming().likedByUids is list && incoming().likedByUids.size() <= 1000 &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']);
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && (
@@ -1316,12 +1316,13 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(postId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidFeedPost(incoming()) &&
+                       (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                       (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                       (!('likedByUids' in incoming()) || (incoming().likedByUids is list && incoming().likedByUids.size() <= 1000)) &&
+                       (!('savedByUids' in incoming()) || (incoming().savedByUids is list && incoming().savedByUids.size() <= 1000)) &&
+                       (!('commentCount' in incoming()) || (incoming().commentCount is int && incoming().commentCount >= 0)) &&
                        (
-                         isOwner(existing().userId) ||
-                         isAdmin() ||
+                         ((isOwner(existing().get('userId', '')) || isAdmin()) && isValidFeedPost(incoming())) ||
                          incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids', 'savedByUids', 'commentCount'])
                        );
 
@@ -1360,9 +1361,9 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(commentId) &&
-                         incoming().postId == existing().postId &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
+                         (!('postId' in existing()) || incoming().postId == existing().postId) &&
+                         (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
                          incoming().likedByUids is list && incoming().likedByUids.size() <= 1000 &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']);
 

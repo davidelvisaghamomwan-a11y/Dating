@@ -202,15 +202,21 @@ fun EditProfileScreen(
         initialUsername.isBlank() || remainingUsernameChanges > 0
     }
 
-    var editableName by remember(myProfile) { mutableStateOf(initialName) }
-    var editableUsername by remember(myProfile) { mutableStateOf(initialUsername) }
-    var editablePronouns by remember(myProfile) { mutableStateOf(initialPronouns) }
-    var bio by remember(myProfile) { mutableStateOf(initialBio) }
-    var editableLink by remember(myProfile) { mutableStateOf(initialLink) }
-    var editableGender by remember(myProfile) { mutableStateOf(initialGender) }
-    var profilePhotos by remember(myProfile) { mutableStateOf(initialPhotos) }
-
+    val profileStateKey = myProfile?.userId
+    var editableName by remember(profileStateKey) { mutableStateOf(initialName) }
+    var editableUsername by remember(profileStateKey) { mutableStateOf(initialUsername) }
+    var editablePronouns by remember(profileStateKey) { mutableStateOf(initialPronouns) }
+    var bio by remember(profileStateKey) { mutableStateOf(initialBio) }
+    var editableLink by remember(profileStateKey) { mutableStateOf(initialLink) }
+    var editableGender by remember(profileStateKey) { mutableStateOf(initialGender) }
+    var profilePhotos by remember(profileStateKey) { mutableStateOf(initialPhotos) }
     var isUploadingDirectPhoto by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialPhotos, isUploadingDirectPhoto) {
+        if (!isUploadingDirectPhoto && initialPhotos.isNotEmpty()) {
+            profilePhotos = initialPhotos
+        }
+    }
     var isSavingProfile by remember { mutableStateOf(false) }
     var directUploadError by remember { mutableStateOf<String?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }

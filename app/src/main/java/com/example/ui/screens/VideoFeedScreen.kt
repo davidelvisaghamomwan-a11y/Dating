@@ -140,6 +140,7 @@ fun VideoFeedScreen(
     observeComments: (String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
     onAddComment: (String, String, FeedComment?) -> Unit = { _, _, _ -> },
     onDeleteComment: (String, String) -> Unit = { _, _ -> },
+    onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     isModerator: Boolean = false,
     onModeratorDeletePost: ((post: VideoPost, reason: String, details: String) -> Unit)? = null,
     initialPostId: String? = null,
@@ -590,6 +591,7 @@ fun VideoFeedScreen(
                 onDone()
             },
             onDeleteComment = onDeleteComment,
+            onToggleCommentLike = onToggleCommentLike,
             onOpenProfile = { uid ->
                 activeCommentsVideoPost = null
                 onOpenAuthorProfile(uid)
@@ -645,9 +647,11 @@ private fun ReelPageItem(
     val isLiked = currentUserId in post.likedByUids
     val isSaved = currentUserId in post.savedByUids
     val isOwner = post.userId == currentUserId
+    val currentIsLiked by androidx.compose.runtime.rememberUpdatedState(isLiked)
+    val currentOnToggleLike by androidx.compose.runtime.rememberUpdatedState(onToggleLike)
 
     fun triggerDoubleTapHeart() {
-        if (!isLiked) onToggleLike()
+        if (!currentIsLiked) currentOnToggleLike()
         scope.launch {
             showHeartPop = true
             heartScale.snapTo(0.45f)

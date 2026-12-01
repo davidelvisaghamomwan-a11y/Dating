@@ -977,6 +977,37 @@ test("Social features: up to 12 photos, friends, views, likes, favorites, storie
       commentCount: 1,
     })
   );
+  await assertSucceeds(
+    bobDb.collection("videoPosts").doc("post_1").collection("comments").doc("vc_reply_1").update({
+      likedByUids: [BOB_UID],
+    })
+  );
+  // Liking/saving a feedPost with legacy null optional fields must still succeed
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await adminDb.collection("feedPosts").doc("feed_legacy").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      authorPhoto: null,
+      mediaType: "PHOTO",
+      caption: "Legacy shot",
+      mediaDataUrl: "https://example.com/legacy.jpg",
+      likedByUids: [],
+      savedByUids: [],
+      commentCount: 0,
+      createdAt: pastDate(120),
+    });
+  });
+  await assertSucceeds(
+    bobDb.collection("feedPosts").doc("feed_legacy").update({
+      likedByUids: [BOB_UID],
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("feedPosts").doc("feed_legacy").update({
+      savedByUids: [BOB_UID],
+    })
+  );
   await assertFails(
     bobDb.collection("feedPosts").doc("feed_1").delete()
   );

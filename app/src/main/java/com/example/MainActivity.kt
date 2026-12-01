@@ -880,13 +880,13 @@ private fun MainKindredApp(
                                 adminAllProfilesState
                             ) {
                                 buildMap<String, PublicProfile> {
-                                    data.myProfile?.let { put(it.userId, it) }
                                     data.searchableProfiles.forEach { put(it.profile.userId, it.profile) }
                                     data.matches.forEach { thread ->
                                         thread.partnerProfile?.let { put(it.userId, it) }
                                     }
                                     activeMembersState.forEach { put(it.profile.userId, it.profile) }
                                     adminAllProfilesState.forEach { put(it.userId, it) }
+                                    data.myProfile?.let { put(it.userId, it) }
                                 }
                             }
                             val distanceByUid = remember(data.searchableProfiles, data.matches) {
@@ -1037,6 +1037,9 @@ private fun MainKindredApp(
                                         onDeleteVideoComment = { postId, commentId ->
                                             viewModel.deleteVideoPostComment(postId, commentId)
                                         },
+                                        onToggleVideoCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleVideoCommentLike(postId, commentId, currentlyLiked)
+                                        },
                                         onOpenReelInVideoFeed = { reelId ->
                                             initialReelIdForVideoFeed = reelId
                                             navController.navigate(ROUTE_VIDEO_FEED) {
@@ -1156,6 +1159,9 @@ private fun MainKindredApp(
                                         },
                                         onToggleCommentLike = { postId, commentId, currentlyLiked ->
                                             viewModel.toggleCommentLike(postId, commentId, currentlyLiked)
+                                        },
+                                        onToggleVideoCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleVideoCommentLike(postId, commentId, currentlyLiked)
                                         },
                                         onOpenReelInVideoFeed = { reelId ->
                                             initialReelIdForVideoFeed = reelId
@@ -1440,6 +1446,9 @@ private fun MainKindredApp(
                                         },
                                         onDeleteFeedPostComment = { postId, commentId ->
                                             viewModel.deleteFeedPostComment(postId, commentId)
+                                        },
+                                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleCommentLike(postId, commentId, currentlyLiked)
                                         },
                                         onDeleteFeedPost = { postId ->
                                             viewModel.deleteFeedPost(postId)
@@ -1838,6 +1847,9 @@ private fun MainKindredApp(
                                         },
                                         onDeleteComment = { postId, commentId ->
                                             viewModel.deleteVideoPostComment(postId, commentId)
+                                        },
+                                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleVideoCommentLike(postId, commentId, currentlyLiked)
                                         },
                                         isModerator = isAdminUser,
                                         onModeratorDeletePost = { post, reason, details ->

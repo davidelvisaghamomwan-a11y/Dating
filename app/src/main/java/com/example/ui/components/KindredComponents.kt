@@ -105,6 +105,13 @@ fun ProfileAvatarImage(
                 filterQuality = FilterQuality.High
             )
         } else if (isRemoteHttp && !photoDataUrl.isNullOrBlank()) {
+            Text(
+                text = initials,
+                fontFamily = PlayfairDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = initialsFontSizeSp.sp,
+                color = Color.White
+            )
             AsyncImage(
                 model = photoDataUrl,
                 contentDescription = stringResource(R.string.cd_profile_photo),

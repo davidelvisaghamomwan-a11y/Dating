@@ -182,6 +182,7 @@ fun ProfileScreen(
     observeFeedComments: (postId: String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
     onAddFeedPostComment: (postId: String, text: String, replyTo: FeedComment?, onDone: () -> Unit) -> Unit = { _, _, _, _ -> },
     onDeleteFeedPostComment: (postId: String, commentId: String) -> Unit = { _, _ -> },
+    onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     onDeleteFeedPost: (postId: String) -> Unit = {},
     resolveFeedPostVideoFile: suspend (FeedPost) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     resolveProfileVideoFile: suspend (ProfileVideoItem) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
@@ -944,14 +945,16 @@ fun ProfileScreen(
                                 },
                                 resolveVideoFile = resolveFeedPostVideoFile,
                                 onToggleLike = {
+                                    val resolvedPostId = livePost.id.ifBlank { livePost.postId }
                                     onToggleFeedPostLike(
-                                        livePost.id,
+                                        resolvedPostId,
                                         currentUserId in livePost.likedByUids
                                     )
                                 },
                                 onToggleSave = {
+                                    val resolvedPostId = livePost.id.ifBlank { livePost.postId }
                                     onToggleFeedPostSave(
-                                        livePost.id,
+                                        resolvedPostId,
                                         currentUserId in livePost.savedByUids
                                     )
                                 },
@@ -966,7 +969,9 @@ fun ProfileScreen(
                                         onOpenUserProfile(livePost.userId)
                                     }
                                 },
-                                isVisibleForAutoPlay = true
+                                isVisibleForAutoPlay = true,
+                                observeComments = observeFeedComments,
+                                onToggleCommentLike = onToggleCommentLike
                             )
                         }
                     }
@@ -977,14 +982,19 @@ fun ProfileScreen(
 
     // Comments Sheet when tapping comment inside Post Detail Dialog
     activeCommentsPost?.let { postForComments ->
+        val resolvedPostId = postForComments.id.ifBlank { postForComments.postId }
+        val livePost = (myPosts + savedPosts).firstOrNull {
+            it.id.ifBlank { it.postId } == resolvedPostId
+        } ?: postForComments
         PostCommentsSheet(
-            post = postForComments,
+            post = livePost,
             currentUserId = currentUserId,
             myProfile = myProfile,
             profilesByUid = profilesByUid,
             observeComments = observeFeedComments,
             onAddComment = onAddFeedPostComment,
             onDeleteComment = onDeleteFeedPostComment,
+            onToggleCommentLike = onToggleCommentLike,
             onOpenProfile = { uid ->
                 activeCommentsPost = null
                 selectedFeedPost = null

@@ -233,4 +233,46 @@ class EditProfileAndUsernameTest {
         composeTestRule.onNodeWithTag("edit_username_limit_hint")
             .assertTextEquals("Monthly username limit reached (3/3 used this month).")
     }
+
+    @Test
+    fun editProfileScreen_preservesUnsavedTextWhenProfilePhotoUpdates() {
+        val profileState = mutableStateOf(
+            PublicProfile(
+                userId = "u_1",
+                displayName = "Alex Mercer",
+                username = "alex_m",
+                bio = "Initial bio",
+                photoDataUrl = "https://example.com/old.jpg",
+                profilePhotos = listOf("https://example.com/old.jpg")
+            )
+        )
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    EditProfileScreen(
+                        myProfile = profileState.value,
+                        defaultDisplayName = "Alex Mercer",
+                        isBusy = false,
+                        onBack = {},
+                        onSaveChanges = { _, _, _, _, _ -> },
+                        onStatusMessage = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("edit_bio_input").performTextReplacement("Unsaved draft bio")
+        composeTestRule.waitForIdle()
+
+        // Simulate immediate profile picture update flowing from ViewModel/Firestore
+        profileState.value = profileState.value.copy(
+            photoDataUrl = "https://example.com/new_avatar.jpg",
+            profilePhotos = listOf("https://example.com/new_avatar.jpg")
+        )
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("edit_bio_input").assertTextEquals("Unsaved draft bio")
+    }
 }

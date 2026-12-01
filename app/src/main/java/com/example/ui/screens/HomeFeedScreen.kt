@@ -257,6 +257,7 @@ fun HomeFeedScreen(
     observeVideoComments: (postId: String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
     onAddVideoComment: (postId: String, text: String, replyTo: FeedComment?, onDone: () -> Unit) -> Unit = { _, _, _, cb -> cb() },
     onDeleteVideoComment: (postId: String, commentId: String) -> Unit = { _, _ -> },
+    onToggleVideoCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     onOpenReelInVideoFeed: (reelId: String) -> Unit = { onOpenVideoFeed() },
     isFeedRefreshing: Boolean = false,
     onRefreshFeed: () -> Unit = {},
@@ -820,10 +821,12 @@ fun HomeFeedScreen(
                                         },
                                         resolveVideoFile = resolveFeedPostVideoFile,
                                         onToggleLike = {
-                                            onToggleFeedPostLike(post.id, currentUserId in post.likedByUids)
+                                            val resolvedPostId = post.id.ifBlank { post.postId }
+                                            onToggleFeedPostLike(resolvedPostId, currentUserId in post.likedByUids)
                                         },
                                         onToggleSave = {
-                                            onToggleFeedPostSave(post.id, currentUserId in post.savedByUids)
+                                            val resolvedPostId = post.id.ifBlank { post.postId }
+                                            onToggleFeedPostSave(resolvedPostId, currentUserId in post.savedByUids)
                                         },
                                         onOpenComments = { activeCommentsPost = post },
                                         onDeletePost = { onDeleteFeedPost(post.id.ifBlank { post.postId }) },
@@ -1066,6 +1069,7 @@ fun HomeFeedScreen(
             observeComments = observeVideoComments,
             onAddComment = onAddVideoComment,
             onDeleteComment = onDeleteVideoComment,
+            onToggleCommentLike = onToggleVideoCommentLike,
             onOpenProfile = { uid ->
                 activeCommentsReel = null
                 onOpenUserProfileById(uid)
@@ -1558,7 +1562,7 @@ private fun HomeReelPostCard(
                 .pointerInput(reel.id) {
                     detectTapGestures(
                         onDoubleTap = {
-                            if (!isLiked) handleReelTapLikeToggle()
+                            if (!currentIsLiked) handleReelTapLikeToggle()
                         },
                         onTap = {
                             userPaused = !userPaused

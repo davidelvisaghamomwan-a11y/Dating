@@ -133,6 +133,7 @@ class KindredRepository(
                         if (!CloudMediaStorageService.isRemoteHttpUrl(meta.downloadUrl)) {
                             throw IllegalStateException("Profile photo ${index + 1} upload returned an invalid URL.")
                         }
+                        MediaImageHelper.registerRemoteUrlAlias(meta.downloadUrl, photo)
                         resolvedUrls += meta.downloadUrl.take(2048)
                         resolvedPaths += meta.storagePath.takeIf { it.startsWith("users/") || it.startsWith("profile_pictures/") }.orEmpty()
                     },
@@ -206,6 +207,7 @@ class KindredRepository(
 
             val downloadUrl = meta.downloadUrl
             val storagePath = meta.storagePath
+            MediaImageHelper.registerRemoteUrlAlias(downloadUrl, photoDataUrl)
 
             val publicRef = db.collection("publicProfiles").document(uid)
             val publicSnap = publicRef.get().await()
@@ -221,20 +223,19 @@ class KindredRepository(
                 existingPublic?.photoStoragePaths?.filter { it != storagePath }?.take(11)?.let { addAll(it) }
             }.take(12)
 
-            val updates = mutableMapOf<String, Any>(
-                "photoDataUrl" to downloadUrl,
-                "profilePhotos" to updatedPhotos,
-                "photoStoragePaths" to updatedPaths,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (storagePath.isNotBlank()) {
-                updates["photoStoragePath"] = storagePath
-            }
-
             val batch = db.batch()
-            batch.update(publicRef, updates)
+            if (publicSnap.exists() && existingPublic != null) {
+                val updates = mutableMapOf<String, Any>(
+                    "photoDataUrl" to downloadUrl,
+                    "profilePhotos" to updatedPhotos,
+                    "photoStoragePaths" to updatedPaths,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (storagePath.isNotBlank()) {
+                    updates["photoStoragePath"] = storagePath
+                }
+                batch.update(publicRef, updates)
 
-            if (existingPublic != null) {
                 val geohash = existingPublic.geohash.ifBlank {
                     GeoHashUtils.encode(
                         existingPublic.coarseLatitude,
@@ -272,12 +273,86 @@ class KindredRepository(
                     baseProfileFields = geoProfilePayload,
                     createMissingCells = true
                 )
+            } else {
+                val privateSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
+                val existingPrivate = privateSnap?.toObjectSafe<PrivateUser>()
+                val fallbackName = existingPrivate?.email?.substringBefore("@")
+                    ?.trim()?.take(40)?.takeIf { it.length >= 2 }
+                    ?: "Kindred Member"
+                val lat = existingPrivate?.exactLatitude ?: 37.7749
+                val lng = existingPrivate?.exactLongitude ?: -122.4194
+                val geohash = GeoHashUtils.encode(lat, lng, precision = 7)
+                val geohash3 = geohash.take(3)
+                val geohash4 = geohash.take(4)
+
+                val createPayload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "displayName" to fallbackName,
+                    "age" to 25L,
+                    "gender" to "Woman",
+                    "bio" to "",
+                    "cityLabel" to "San Francisco",
+                    "country" to "United States",
+                    "coarseLatitude" to lat,
+                    "coarseLongitude" to lng,
+                    "geohash" to geohash,
+                    "geohash3" to geohash3,
+                    "geohash4" to geohash4,
+                    "interests" to emptyList<String>(),
+                    "photoDataUrl" to downloadUrl,
+                    "profilePhotos" to updatedPhotos,
+                    "photoStoragePaths" to updatedPaths,
+                    "avatarSeed" to uid.take(40),
+                    "discoverable" to true,
+                    "profileCompleted" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (storagePath.isNotBlank()) {
+                    createPayload["photoStoragePath"] = storagePath
+                }
+                batch.set(publicRef, createPayload)
+
+                val geoProfilePayload = buildGeoCellPayload(
+                    uid = uid,
+                    displayName = fallbackName,
+                    age = 25L,
+                    gender = "Woman",
+                    bio = "",
+                    cityLabel = "San Francisco",
+                    country = "United States",
+                    coarseLat = lat,
+                    coarseLng = lng,
+                    interests = emptyList(),
+                    photoDataUrl = downloadUrl,
+                    photoStoragePath = storagePath.takeIf { it.isNotBlank() },
+                    profilePhotos = updatedPhotos,
+                    photoStoragePaths = updatedPaths,
+                    discoverable = true,
+                    dateOfBirth = "",
+                    profileCompleted = false,
+                    existingPublic = null
+                )
+                geoService.stageGeoCellIndexMutations(
+                    batch = batch,
+                    userId = uid,
+                    geohash = geohash,
+                    discoverable = true,
+                    previousGeoHash3 = null,
+                    previousGeoHash4 = null,
+                    baseProfileFields = geoProfilePayload,
+                    createMissingCells = true
+                )
             }
 
             batch.commit().await()
             Result.success(meta)
         } catch (e: Exception) {
-            val msg = CloudMediaStorageService.formatUploadError(e)
+            val msg = CloudMediaStorageService.formatUploadError(
+                error = e,
+                operation = "profile picture update",
+                documentPath = "publicProfiles/$uid"
+            )
             Log.e(CloudMediaStorageService.TAG, "uploadSingleProfilePicture failed: $msg", e)
             Result.failure(IllegalStateException(msg, e))
         }

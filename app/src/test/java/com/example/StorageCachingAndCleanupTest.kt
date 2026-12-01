@@ -106,4 +106,20 @@ class StorageCachingAndCleanupTest {
         assertFalse("Partial staging file should not remain after failed prep", expectedStagingFile.exists())
         emptySource.delete()
     }
+
+    @Test
+    fun registerRemoteUrlAlias_makesUploadedRemoteAvatarImmediatelyDecodable() {
+        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        val base64 = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        val dataUrl = "data:image/png;base64,$base64"
+        val remoteUrl = "https://firebasestorage.googleapis.com/v0/b/test/o/avatar_1.jpg?alt=media"
+
+        com.example.util.MediaImageHelper.registerRemoteUrlAlias(remoteUrl, dataUrl)
+        val decoded = com.example.util.MediaImageHelper.decodeBitmapFromDataUrl(remoteUrl)
+
+        assertTrue("Expected cached bitmap for newly uploaded remote avatar URL", decoded != null)
+        assertEquals(16, decoded!!.width)
+    }
 }

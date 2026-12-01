@@ -277,10 +277,12 @@ fun ExploreFullScreenViewerDialog(
                                 muteToastCounter++
                             },
                             onToggleLike = {
-                                onToggleFeedPostLike(livePost.id, currentUserId in livePost.likedByUids)
+                                val resolvedId = livePost.id.ifBlank { livePost.postId }
+                                onToggleFeedPostLike(resolvedId, currentUserId in livePost.likedByUids)
                             },
                             onToggleSave = {
-                                onToggleFeedPostSave(livePost.id, currentUserId in livePost.savedByUids)
+                                val resolvedId = livePost.id.ifBlank { livePost.postId }
+                                onToggleFeedPostSave(resolvedId, currentUserId in livePost.savedByUids)
                             },
                             onToggleFollow = {
                                 val target = authorProfile ?: PublicProfile(

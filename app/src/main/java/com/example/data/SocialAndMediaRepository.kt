@@ -75,9 +75,9 @@ class SocialAndMediaRepository(
     private val auth: FirebaseAuth = Firebase.auth,
     private val cloudStorage: CloudMediaStorageService = CloudMediaStorageService(authProvider = { auth })
 ) {
-    private val refreshedFeedPostsFlow = MutableSharedFlow<List<FeedPost>>(replay = 1, extraBufferCapacity = 16)
+    private val refreshedFeedPostsFlow = MutableSharedFlow<Pair<Long, List<FeedPost>>>(replay = 1, extraBufferCapacity = 16)
     private val refreshedStoriesFlow = MutableSharedFlow<List<StoryItem>>(replay = 1, extraBufferCapacity = 16)
-    private val refreshedVideoFeedFlow = MutableSharedFlow<List<VideoPost>>(replay = 1, extraBufferCapacity = 16)
+    private val refreshedVideoFeedFlow = MutableSharedFlow<Pair<Long, List<VideoPost>>>(replay = 1, extraBufferCapacity = 16)
 
     private val feedPostsLimitFlow = MutableStateFlow(FEED_PAGE_SIZE)
     private val _hasMoreFeedPosts = MutableStateFlow(false)
@@ -1616,7 +1616,7 @@ class SocialAndMediaRepository(
                 db.collection("videoPosts")
                     .snapshots()
                     .map { snap ->
-                        snap.documents.mapNotNull { it.toVideoPostSafe() }
+                        System.nanoTime() to snap.documents.mapNotNull { it.toVideoPostSafe() }
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "videoPosts", viewerUid) }
@@ -1624,21 +1624,19 @@ class SocialAndMediaRepository(
         }
         return combine(
             liveFlow,
-            refreshedVideoFeedFlow.onStart { emit(emptyList()) },
+            refreshedVideoFeedFlow.onStart { emit(0L to emptyList()) },
             deletedVideoPostIdsFlow
-        ) { live, refreshed, deletedIds ->
+        ) { (liveTs, live), (refreshedTs, refreshed), deletedIds ->
             val base = if (refreshed.isNotEmpty()) {
-                val newestRefreshedSeconds = refreshed.maxOfOrNull { it.createdAt?.seconds ?: 0L } ?: 0L
-                val refreshedMap = refreshed.associateBy { it.id }.toMutableMap()
-                for (item in live) {
-                    if (item.id.isNotBlank() && !refreshedMap.containsKey(item.id)) {
-                        val itemSeconds = item.createdAt?.seconds ?: 0L
-                        if (itemSeconds >= newestRefreshedSeconds) {
-                            refreshedMap[item.id] = item
-                        }
-                    }
+                val merged = linkedMapOf<String, VideoPost>()
+                if (liveTs >= refreshedTs) {
+                    refreshed.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                    live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                } else {
+                    live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                    refreshed.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
                 }
-                refreshedMap.values.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                merged.values.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
             } else {
                 live
             }
@@ -1658,7 +1656,7 @@ class SocialAndMediaRepository(
             val list = snap.documents.mapNotNull { it.toVideoPostSafe() }
                 .filter { it.id !in deleted }
                 .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            refreshedVideoFeedFlow.tryEmit(list)
+            refreshedVideoFeedFlow.tryEmit(System.nanoTime() to list)
             Result.success(list)
         } catch (e: CancellationException) {
             throw e
@@ -1749,10 +1747,14 @@ class SocialAndMediaRepository(
     }
 
     suspend fun toggleVideoPostLike(postId: String, currentlyLiked: Boolean): Result<Unit> {
-        var docPath = "videoPosts/$postId"
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Reel ID is missing."))
+        }
+        var docPath = "videoPosts/$cleanPostId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("videoPosts").document(postId)
+            val ref = db.collection("videoPosts").document(cleanPostId)
             docPath = ref.path
             val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             ref.update("likedByUids", op).await()
@@ -1766,10 +1768,14 @@ class SocialAndMediaRepository(
     }
 
     suspend fun toggleVideoPostSave(postId: String, currentlySaved: Boolean): Result<Unit> {
-        var docPath = "videoPosts/$postId"
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Reel ID is missing."))
+        }
+        var docPath = "videoPosts/$cleanPostId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("videoPosts").document(postId)
+            val ref = db.collection("videoPosts").document(cleanPostId)
             docPath = ref.path
             val op = if (currentlySaved) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             ref.update("savedByUids", op).await()
@@ -1826,7 +1832,7 @@ class SocialAndMediaRepository(
                         .snapshots()
                         .map { snap ->
                             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
-                            snap.documents.mapNotNull { it.toFeedPostSafe() }
+                            System.nanoTime() to snap.documents.mapNotNull { it.toFeedPostSafe() }
                                 .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                         }
                         .catch { handleStreamError(it, OperationType.LIST, "feedPosts", viewerUid) }
@@ -1835,18 +1841,29 @@ class SocialAndMediaRepository(
         }
         return combine(
             liveFlow,
-            refreshedFeedPostsFlow.onStart { emit(emptyList()) },
+            refreshedFeedPostsFlow.onStart { emit(0L to emptyList()) },
             deletedFeedPostIdsFlow
-        ) { live, refreshed, deletedIds ->
+        ) { (liveTs, live), (refreshedTs, refreshed), deletedIds ->
             val base = if (refreshed.isNotEmpty()) {
                 val merged = linkedMapOf<String, FeedPost>()
-                refreshed.forEach { item ->
-                    val resolvedId = item.id.ifBlank { item.postId }
-                    if (resolvedId.isNotBlank()) merged[resolvedId] = item
-                }
-                live.forEach { item ->
-                    val resolvedId = item.id.ifBlank { item.postId }
-                    if (resolvedId.isNotBlank()) merged[resolvedId] = item
+                if (liveTs >= refreshedTs) {
+                    refreshed.forEach { item ->
+                        val resolvedId = item.id.ifBlank { item.postId }
+                        if (resolvedId.isNotBlank()) merged[resolvedId] = item
+                    }
+                    live.forEach { item ->
+                        val resolvedId = item.id.ifBlank { item.postId }
+                        if (resolvedId.isNotBlank()) merged[resolvedId] = item
+                    }
+                } else {
+                    live.forEach { item ->
+                        val resolvedId = item.id.ifBlank { item.postId }
+                        if (resolvedId.isNotBlank()) merged[resolvedId] = item
+                    }
+                    refreshed.forEach { item ->
+                        val resolvedId = item.id.ifBlank { item.postId }
+                        if (resolvedId.isNotBlank()) merged[resolvedId] = item
+                    }
                 }
                 merged.values.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
             } else {
@@ -1879,7 +1896,7 @@ class SocialAndMediaRepository(
                     resolvedId !in deleted
                 }
                 .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            refreshedFeedPostsFlow.tryEmit(list)
+            refreshedFeedPostsFlow.tryEmit(System.nanoTime() to list)
             Result.success(list)
         } catch (e: CancellationException) {
             throw e
@@ -2171,10 +2188,14 @@ class SocialAndMediaRepository(
     }
 
     suspend fun toggleFeedPostLike(postId: String, currentlyLiked: Boolean): Result<Unit> {
-        var docPath = "feedPosts/$postId"
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Post ID is missing."))
+        }
+        var docPath = "feedPosts/$cleanPostId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(postId)
+            val ref = db.collection("feedPosts").document(cleanPostId)
             docPath = ref.path
             val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             ref.update("likedByUids", op).await()
@@ -2188,10 +2209,14 @@ class SocialAndMediaRepository(
     }
 
     suspend fun toggleFeedPostSave(postId: String, currentlySaved: Boolean): Result<Unit> {
-        var docPath = "feedPosts/$postId"
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Post ID is missing."))
+        }
+        var docPath = "feedPosts/$cleanPostId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(postId)
+            val ref = db.collection("feedPosts").document(cleanPostId)
             docPath = ref.path
             val op = if (currentlySaved) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             ref.update("savedByUids", op).await()
@@ -2282,10 +2307,37 @@ class SocialAndMediaRepository(
     }
 
     suspend fun toggleCommentLike(postId: String, commentId: String, currentlyLiked: Boolean): Result<Unit> {
-        var docPath = "feedPosts/$postId/comments/$commentId"
+        val cleanPostId = postId.trim()
+        val cleanCommentId = commentId.trim()
+        if (cleanPostId.isBlank() || cleanCommentId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Comment ID is missing."))
+        }
+        var docPath = "feedPosts/$cleanPostId/comments/$cleanCommentId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(postId).collection("comments").document(commentId)
+            val ref = db.collection("feedPosts").document(cleanPostId).collection("comments").document(cleanCommentId)
+            docPath = ref.path
+            val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
+            ref.update("likedByUids", op).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleVideoCommentLike(postId: String, commentId: String, currentlyLiked: Boolean): Result<Unit> {
+        val cleanPostId = postId.trim()
+        val cleanCommentId = commentId.trim()
+        if (cleanPostId.isBlank() || cleanCommentId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Comment ID is missing."))
+        }
+        var docPath = "videoPosts/$cleanPostId/comments/$cleanCommentId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("videoPosts").document(cleanPostId).collection("comments").document(cleanCommentId)
             docPath = ref.path
             val op = if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
             ref.update("likedByUids", op).await()

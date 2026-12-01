@@ -88,6 +88,8 @@ class HomeFeedReelsUiTest {
 
         var openedReelId: String? = null
         var likedReelId: String? = null
+        var likedFeedPostId: String? = null
+        var likedFeedPostCurrentState: Boolean? = null
 
         composeTestRule.setContent {
             MaterialTheme {
@@ -101,6 +103,10 @@ class HomeFeedReelsUiTest {
                             currentUser.userId to currentUser,
                             otherUser.userId to otherUser
                         ),
+                        onToggleFeedPostLike = { postId, currentlyLiked ->
+                            likedFeedPostId = postId
+                            likedFeedPostCurrentState = currentlyLiked
+                        },
                         onToggleVideoPostLike = { postId, _ -> likedReelId = postId },
                         onOpenReelInVideoFeed = { reelId -> openedReelId = reelId }
                     )
@@ -110,8 +116,12 @@ class HomeFeedReelsUiTest {
 
         composeTestRule.waitForIdle()
 
-        // Picture post at top
+        // Picture post at top & its like button
         composeTestRule.onNodeWithTag("feed_post_card_pic_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feed_like_button_pic_1").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("pic_1", likedFeedPostId)
+        assertEquals(false, likedFeedPostCurrentState)
 
         // Suggested Reels shelf appears right under first post showing other user's reel
         composeTestRule.onNodeWithTag("social_timeline_feed")

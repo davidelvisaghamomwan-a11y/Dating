@@ -187,19 +187,37 @@ object MediaImageHelper {
     private fun cacheKeyForDataUrl(dataUrl: String): String =
         sha256Hex(dataUrl.toByteArray(Charsets.UTF_8))
 
+    fun registerRemoteUrlAlias(remoteUrl: String?, sourceDataUrl: String?) {
+        val cleanRemote = remoteUrl?.trim().orEmpty()
+        val cleanSource = sourceDataUrl?.trim().orEmpty()
+        if (cleanRemote.isBlank() || cleanSource.isBlank()) return
+        if (!(cleanRemote.startsWith("http://", ignoreCase = true) ||
+                cleanRemote.startsWith("https://", ignoreCase = true))
+        ) return
+        val bmp = if (cleanSource.startsWith("data:image", ignoreCase = true)) {
+            decodeBitmapFromDataUrl(cleanSource)
+        } else {
+            decodedBitmapCache.get(cacheKeyForDataUrl(cleanSource))?.takeIf { !it.isRecycled }
+        } ?: return
+        decodedBitmapCache.put(cacheKeyForDataUrl(cleanRemote), bmp)
+    }
+
     fun decodeBase64DataUrl(dataUrl: String?): ImageBitmap? {
         return decodeBitmapFromDataUrl(dataUrl)?.asImageBitmap()
     }
 
     fun decodeBitmapFromDataUrl(dataUrl: String?): Bitmap? {
         if (dataUrl.isNullOrBlank()) return null
-        if (!dataUrl.startsWith("data:image", ignoreCase = true) &&
-            (dataUrl.startsWith("http://", ignoreCase = true) || dataUrl.startsWith("https://", ignoreCase = true))
+        val clean = dataUrl.trim()
+        if (!clean.startsWith("data:image", ignoreCase = true) &&
+            (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true))
         ) {
-            return null
+            return runCatching {
+                decodedBitmapCache.get(cacheKeyForDataUrl(clean))?.takeIf { !it.isRecycled }
+            }.getOrNull()
         }
         return try {
-            val key = cacheKeyForDataUrl(dataUrl)
+            val key = cacheKeyForDataUrl(clean)
             decodedBitmapCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
 
             val cacheFile = diskImageCacheDir?.let { File(it, "$key.bin") }
