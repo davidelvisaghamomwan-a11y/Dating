@@ -7,6 +7,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.security.configureAppCheck
+import com.example.util.KindredTelemetry
 import com.example.util.MediaImageHelper
 import com.google.firebase.FirebaseApp
 import java.io.File
@@ -77,6 +78,10 @@ class KindredApplication : Application(), ImageLoaderFactory {
         }.onFailure { err ->
             Log.w(TAG, "configureAppCheck failed in Application.onCreate", err)
         }
+
+        // 3b. Best-effort remote crash reporting and product analytics. No-ops when the build has
+        // no Firebase project config, and never throws into startup.
+        KindredTelemetry.initialize(this)
 
         // 4. Early image cache initialization
         runCatching {

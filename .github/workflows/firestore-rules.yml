@@ -1,0 +1,44 @@
+name: Firestore rules
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Emulator rules suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up JDK 21 (Firestore emulator runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install rules test tooling
+        run: >-
+          npm install --no-save --no-package-lock
+          @firebase/rules-unit-testing@3.0.4
+          firebase-tools@13.35.1
+
+      - name: Run rules tests against the Firestore emulator
+        run: >-
+          npx --no-install firebase emulators:exec
+          --only firestore
+          --project demo-no-project
+          --config firebase.rules-test.json
+          "node --test firestore.test.js"

@@ -991,10 +991,15 @@ fun InstagramFeedPostCard(
                                 )
                                 Icon(
                                     imageVector = if (cLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Like comment",
+                                    contentDescription = if (cLiked) {
+                                        "Remove like from comment by ${c.authorName.ifBlank { "Member" }}"
+                                    } else {
+                                        "Like comment by ${c.authorName.ifBlank { "Member" }}"
+                                    },
                                     tint = if (cLiked) CoralRose else FeedCardSecondaryInk,
                                     modifier = Modifier
                                         .size(15.dp)
+                                        .testTag("feed_comment_like_btn_${c.id}")
                                         .clickable { onToggleCommentLike(post.id, c.id, cLiked) }
                                 )
                             }

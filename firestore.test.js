@@ -1696,3 +1696,91 @@ test("Post reactions live in subcollections with per-viewer counters", async () 
   assert.strictEqual(finalPost.data().likeCount, 0);
   assert.strictEqual(finalPost.data().saveCount, 1);
 });
+
+test("Reel comment likes use per-viewer subcollections on videoPosts and reject counter abuse", async () => {
+  const created = pastDate(3000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("videoPosts").doc("reel_comment_likes").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      caption: "Reel comment likes",
+      mediaDurationSec: 12,
+      chunkCount: 0,
+      likeCount: 0,
+      saveCount: 0,
+      commentCount: 1,
+      createdAt: created,
+    });
+    await db.collection("videoPosts").doc("reel_comment_likes").collection("comments")
+      .doc("reel_comment").set({
+        postId: "reel_comment_likes",
+        userId: ALICE_UID,
+        authorName: "Alice",
+        text: "Nice reel",
+        likeCount: 0,
+        createdAt: created,
+      });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const bobComment = () => bobDb.collection("videoPosts").doc("reel_comment_likes")
+    .collection("comments").doc("reel_comment");
+  const charlieComment = () => charlieDb.collection("videoPosts").doc("reel_comment_likes")
+    .collection("comments").doc("reel_comment");
+
+  // Liking a reel comment writes the reaction, the videoPosts mirror and the counter together.
+  const bobLike = bobDb.batch();
+  bobLike.set(bobComment().collection("likes").doc(BOB_UID), {
+    userId: BOB_UID,
+    createdAt: pastDate(2900),
+  });
+  bobLike.set(bobDb.collection("users").doc(BOB_UID).collection("likedComments").doc("reel_comment"), {
+    commentId: "reel_comment",
+    postId: "reel_comment_likes",
+    parent: "videoPosts",
+    createdAt: pastDate(2900),
+  });
+  bobLike.update(bobComment(), { likeCount: 1 });
+  await assertSucceeds(bobLike.commit());
+
+  // A reel comment reaction cannot be created under another member's UID.
+  await assertFails(
+    bobComment().collection("likes").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      createdAt: pastDate(2800),
+    })
+  );
+
+  // The counter only moves for the viewer who owns a reaction document...
+  await assertFails(charlieComment().update({ likeCount: 2 }));
+  // ...never by more than one per reaction...
+  await assertFails(charlieComment().update({ likeCount: 50 }));
+  // ...and never through the legacy UID array.
+  await assertFails(bobComment().update({ likedByUids: [BOB_UID] }));
+
+  // likedComments mirrors must point at a comment that actually exists.
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("likedComments").doc("missing_comment").set({
+      commentId: "missing_comment",
+      postId: "reel_comment_likes",
+      parent: "videoPosts",
+      createdAt: pastDate(2700),
+    })
+  );
+
+  // Unlike removes the reaction and mirror, and decrements the counter by one.
+  const bobUnlike = bobDb.batch();
+  bobUnlike.delete(bobComment().collection("likes").doc(BOB_UID));
+  bobUnlike.delete(bobDb.collection("users").doc(BOB_UID).collection("likedComments").doc("reel_comment"));
+  bobUnlike.update(bobComment(), { likeCount: 0 });
+  await assertSucceeds(bobUnlike.commit());
+
+  let finalComment;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    finalComment = await ctx.firestore().collection("videoPosts").doc("reel_comment_likes")
+      .collection("comments").doc("reel_comment").get();
+  });
+  assert.strictEqual(finalComment.data().likeCount, 0);
+});

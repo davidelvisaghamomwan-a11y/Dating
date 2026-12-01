@@ -8,6 +8,7 @@ import com.example.auth.PendingRegistrationData
 import com.example.data.CloudMediaStorageService
 import com.example.data.KindredRepository
 import com.example.data.SocialAndMediaRepository
+import com.example.util.KindredTelemetry
 import com.example.model.ActiveMemberPresenceItem
 import com.example.model.BlockRecord
 import com.example.model.BlockedUserItem
@@ -1640,7 +1641,15 @@ class KindredViewModel(
                             if (hasMediaAttachment) _uploadProgress.value = progress
                         }
                     )
-                    result.onFailure { err ->
+                    result
+                        .onSuccess {
+                            KindredTelemetry.event(
+                                "message_sent",
+                                "message_type" to messageType,
+                                "has_media" to hasMediaAttachment
+                            )
+                        }
+                        .onFailure { err ->
                         val msg = CloudMediaStorageService.formatUploadError(err)
                         Log.e(CloudMediaStorageService.TAG, "sendMessage failed: $msg", err)
                         _actionStatusMessage.value = msg
@@ -2708,7 +2717,16 @@ class KindredViewModel(
     }
 
     fun toggleVideoPostLike(postId: String, currentlyLiked: Boolean) {
-        viewModelScope.launch { socialRepo.toggleVideoPostLike(postId, currentlyLiked) }
+        viewModelScope.launch {
+            socialRepo.toggleVideoPostLike(postId, currentlyLiked)
+                .onSuccess {
+                    KindredTelemetry.event(
+                        "post_like_toggled",
+                        "surface" to "reel",
+                        "liked" to !currentlyLiked
+                    )
+                }
+        }
     }
 
     fun toggleVideoPostSave(postId: String, currentlySaved: Boolean) {
@@ -2716,6 +2734,11 @@ class KindredViewModel(
             socialRepo.toggleVideoPostSave(postId, currentlySaved)
                 .onSuccess {
                     _actionStatusMessage.value = if (!currentlySaved) "Saved reel" else "Removed from saved"
+                    KindredTelemetry.event(
+                        "post_save_toggled",
+                        "surface" to "reel",
+                        "saved" to !currentlySaved
+                    )
                 }
         }
     }
@@ -2763,7 +2786,14 @@ class KindredViewModel(
         val snap = (dashboardState.value as? UiState.Success)?.data
         viewModelScope.launch {
             socialRepo.addVideoPostComment(postId, snap?.myProfile, defaultDisplayName, text, replyToComment)
-                .onSuccess { onComplete() }
+                .onSuccess {
+                    KindredTelemetry.event(
+                        "comment_created",
+                        "surface" to "reel",
+                        "is_reply" to (replyToComment != null)
+                    )
+                    onComplete()
+                }
                 .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not add comment" }
         }
     }
@@ -2827,6 +2857,15 @@ class KindredViewModel(
                     )
                     res.onSuccess {
                         _actionStatusMessage.value = "Shared to your timeline!"
+                        KindredTelemetry.event(
+                            "post_published",
+                            "surface" to "feed",
+                            "media_type" to when {
+                                preparedVideo != null -> "video"
+                                !photoDataUrl.isNullOrBlank() || photoUrls.isNotEmpty() -> "photo"
+                                else -> "text"
+                            }
+                        )
                         autoRefreshFeed()
                         onComplete(true, null)
                     }.onFailure { err ->
@@ -2858,7 +2897,16 @@ class KindredViewModel(
     }
 
     fun toggleFeedPostLike(postId: String, currentlyLiked: Boolean) {
-        viewModelScope.launch { socialRepo.toggleFeedPostLike(postId, currentlyLiked) }
+        viewModelScope.launch {
+            socialRepo.toggleFeedPostLike(postId, currentlyLiked)
+                .onSuccess {
+                    KindredTelemetry.event(
+                        "post_like_toggled",
+                        "surface" to "feed",
+                        "liked" to !currentlyLiked
+                    )
+                }
+        }
     }
 
     fun toggleFeedPostSave(postId: String, currentlySaved: Boolean) {
@@ -2866,6 +2914,11 @@ class KindredViewModel(
             socialRepo.toggleFeedPostSave(postId, currentlySaved)
                 .onSuccess {
                     _actionStatusMessage.value = if (!currentlySaved) "Saved post" else "Removed from saved"
+                    KindredTelemetry.event(
+                        "post_save_toggled",
+                        "surface" to "feed",
+                        "saved" to !currentlySaved
+                    )
                 }
         }
     }
@@ -2879,7 +2932,14 @@ class KindredViewModel(
         val snap = (dashboardState.value as? UiState.Success)?.data
         viewModelScope.launch {
             socialRepo.addFeedPostComment(postId, snap?.myProfile, defaultDisplayName, text, replyToComment)
-                .onSuccess { onDone() }
+                .onSuccess {
+                    KindredTelemetry.event(
+                        "comment_created",
+                        "surface" to "feed",
+                        "is_reply" to (replyToComment != null)
+                    )
+                    onDone()
+                }
                 .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not post comment" }
         }
     }
@@ -2894,12 +2954,26 @@ class KindredViewModel(
     fun toggleCommentLike(postId: String, commentId: String, currentlyLiked: Boolean) {
         viewModelScope.launch {
             socialRepo.toggleCommentLike(postId, commentId, currentlyLiked)
+                .onSuccess {
+                    KindredTelemetry.event(
+                        "comment_like_toggled",
+                        "surface" to "feed",
+                        "liked" to !currentlyLiked
+                    )
+                }
         }
     }
 
     fun toggleVideoCommentLike(postId: String, commentId: String, currentlyLiked: Boolean) {
         viewModelScope.launch {
             socialRepo.toggleVideoCommentLike(postId, commentId, currentlyLiked)
+                .onSuccess {
+                    KindredTelemetry.event(
+                        "comment_like_toggled",
+                        "surface" to "reel",
+                        "liked" to !currentlyLiked
+                    )
+                }
         }
     }
 

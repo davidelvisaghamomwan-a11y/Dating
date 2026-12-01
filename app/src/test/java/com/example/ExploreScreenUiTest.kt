@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -224,7 +223,7 @@ class ExploreScreenUiTest {
         composeTestRule.onNodeWithTag("post_comments_sheet").assertIsDisplayed()
         composeTestRule.onNodeWithTag("comment_item_${reelComment.id}").assertIsDisplayed()
 
-        composeTestRule.onNodeWithContentDescription("Like comment").performClick()
+        composeTestRule.onNodeWithTag("comment_like_btn_${reelComment.id}").performClick()
         composeTestRule.waitForIdle()
 
         assertEquals(listOf(Triple(reel.id, reelComment.id, false)), videoCommentLikes)
