@@ -80,7 +80,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +150,7 @@ import com.example.util.PresenceUtils
 import com.example.viewmodel.KindredPushAlert
 import com.example.viewmodel.KindredViewModel
 import com.google.firebase.Firebase
+import com.example.util.ActivityBadge
 import com.example.util.KindredTelemetry
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -722,14 +722,22 @@ private fun MainKindredApp(
     val unreadInboxCount = successData?.matches
         ?.count { it.match.isUnreadFor(viewModel.currentUserId) } ?: 0
     val activeOnlineCount = activeMembersState.count { it.isOnline }
-    var lastSeenActivityCount by rememberSaveable(user.uid) { mutableStateOf(0) }
-    LaunchedEffect(currentRoute, socialActivityState.size) {
-        if (currentRoute == ROUTE_ACTIVITY) {
-            lastSeenActivityCount = socialActivityState.size
+    var seenActivityIds by remember(user.uid) {
+        mutableStateOf(ActivityBadge.seenIds(context, user.uid))
+    }
+    LaunchedEffect(currentRoute, socialActivityState) {
+        if (currentRoute == ROUTE_ACTIVITY && socialActivityState.isNotEmpty()) {
+            val activityIds = socialActivityState.map { it.id }
+            ActivityBadge.markSeen(context, user.uid, activityIds)
+            seenActivityIds = seenActivityIds + activityIds
         }
     }
     val unreadModNoticesCount = moderationNoticesState.count { !it.read }
-    val activityBadgeCount = maxOf(unreadModNoticesCount, socialActivityState.size - lastSeenActivityCount)
+    val activityBadgeCount = ActivityBadge.badgeCount(
+        activities = socialActivityState,
+        seenIds = seenActivityIds,
+        unreadModerationNoticeCount = unreadModNoticesCount
+    )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 840.dp
