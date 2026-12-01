@@ -39,6 +39,7 @@ import com.example.model.UiState
 import com.example.model.UserPresence
 import com.example.model.VideoPost
 import com.example.model.filterOutDismissedActivity
+import com.example.notifications.ActivityNotificationPrefs
 import com.example.service.GeoHashMatchingService
 import com.example.service.GeoHashSpatialSnapshot
 import com.example.util.GeoHashUtils
@@ -52,10 +53,12 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
@@ -1036,15 +1039,38 @@ class KindredViewModel(
         )
 
     private val locallyDismissedActivityIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _seenActivityIds = MutableStateFlow<Set<String>>(emptySet())
+    val seenActivityIdsState: StateFlow<Set<String>> = _seenActivityIds.asStateFlow()
+
+    fun hydrateActivityPrefs(context: Context) {
+        if (currentUserId.isBlank()) return
+        val persistedSeen = ActivityNotificationPrefs.getSeenIds(context, currentUserId)
+        val persistedDismissed = ActivityNotificationPrefs.getDismissedIds(context, currentUserId)
+        if (persistedSeen.isNotEmpty()) {
+            _seenActivityIds.update { it + persistedSeen }
+        }
+        if (persistedDismissed.isNotEmpty()) {
+            locallyDismissedActivityIds.update { it + persistedDismissed }
+            _seenActivityIds.update { it + persistedDismissed }
+        }
+    }
+
+    fun markActivitiesSeen(context: Context, activityIds: Collection<String>) {
+        val cleanIds = activityIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        _seenActivityIds.update { it + cleanIds }
+        ActivityNotificationPrefs.markSeen(context, currentUserId, cleanIds)
+    }
 
     private val dismissedActivityIdsFlow: Flow<Set<String>> = combine(
-        socialRepo.observeDismissedActivityIds(currentUserId),
+        socialRepo.observeDismissedActivityIds(currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptySet())
+            }
+            .onStart { emit(emptySet()) },
         locallyDismissedActivityIds
     ) { serverIds, localIds -> serverIds + localIds }
-        .catch { error ->
-            if (error is CancellationException) throw error
-            emit(emptySet())
-        }
 
     val socialActivityState: StateFlow<List<SocialActivityItem>> = combine(
         allFollowsState,
@@ -3259,25 +3285,75 @@ class KindredViewModel(
     }
 
     fun markModerationNoticeRead(noticeId: String) {
-        if (noticeId.isBlank()) return
+        val cleanId = noticeId.trim()
+        if (cleanId.isBlank()) return
+        _seenActivityIds.update { it + "modnotice_$cleanId" }
         viewModelScope.launch {
-            socialRepo.markModerationNoticeRead(currentUserId, noticeId)
+            withContext(NonCancellable) {
+                socialRepo.markModerationNoticeRead(currentUserId, cleanId)
+            }
         }
     }
 
-    fun dismissActivity(activityId: String) {
-        if (activityId.isBlank()) return
-        locallyDismissedActivityIds.update { it + activityId }
+    fun dismissActivity(activityId: String, context: Context? = null) {
+        val cleanId = activityId.trim()
+        if (cleanId.isBlank()) return
+        locallyDismissedActivityIds.update { it + cleanId }
+        _seenActivityIds.update { it + cleanId }
+        if (context != null) {
+            ActivityNotificationPrefs.markDismissed(context, currentUserId, listOf(cleanId))
+        }
         viewModelScope.launch {
-            socialRepo.dismissActivity(currentUserId, activityId)
+            withContext(NonCancellable) {
+                socialRepo.dismissActivity(currentUserId, cleanId)
+            }
+        }
+    }
+
+    fun clearAllActivityNotifications(context: Context? = null) {
+        val currentItems = socialActivityState.value
+        val allIds = currentItems.map { it.id.trim() }.filter { it.isNotBlank() }
+        val dismissableIds = currentItems
+            .filter { it !is SocialActivityItem.ModerationRemoval }
+            .map { it.id.trim() }
+            .filter { it.isNotBlank() }
+        val unreadModIds = moderationNoticesState.value
+            .filter { !it.read && it.id.isNotBlank() }
+            .map { it.id.trim() }
+
+        val allSeenIds = (allIds + unreadModIds.map { "modnotice_$it" }).distinct()
+        if (allSeenIds.isNotEmpty()) {
+            _seenActivityIds.update { it + allSeenIds }
+            if (context != null) {
+                ActivityNotificationPrefs.markSeen(context, currentUserId, allSeenIds)
+            }
+        }
+        if (dismissableIds.isNotEmpty()) {
+            locallyDismissedActivityIds.update { it + dismissableIds }
+            if (context != null) {
+                ActivityNotificationPrefs.markDismissed(context, currentUserId, dismissableIds)
+            }
+        }
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                if (dismissableIds.isNotEmpty()) {
+                    socialRepo.dismissAllActivities(currentUserId, dismissableIds)
+                }
+                if (unreadModIds.isNotEmpty()) {
+                    socialRepo.markAllModerationNoticesRead(currentUserId, unreadModIds)
+                }
+            }
         }
     }
 
     fun markAllModerationNoticesRead() {
         val unreadIds = moderationNoticesState.value.filter { !it.read && it.id.isNotBlank() }.map { it.id }
         if (unreadIds.isEmpty()) return
+        _seenActivityIds.update { it + unreadIds.map { id -> "modnotice_$id" } }
         viewModelScope.launch {
-            socialRepo.markAllModerationNoticesRead(currentUserId, unreadIds)
+            withContext(NonCancellable) {
+                socialRepo.markAllModerationNoticesRead(currentUserId, unreadIds)
+            }
         }
     }
 

@@ -98,6 +98,7 @@ fun ActivityNotificationsScreen(
     onOpenExplore: () -> Unit,
     onMarkModerationNoticeRead: (String) -> Unit = {},
     onDismissActivity: (String) -> Unit = {},
+    onClearAllActivity: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -154,6 +155,20 @@ fun ActivityNotificationsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                },
+                actions = {
+                    if (activities.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearAllActivity,
+                            modifier = Modifier.testTag("activity_clear_all_button")
+                        ) {
+                            Text(
+                                text = "Clear all",
+                                color = InstagramBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -433,7 +448,10 @@ private fun ActivityNotificationRow(
                 seed = item.actorUid,
                 modifier = Modifier
                     .size(46.dp)
-                    .clickable(onClick = onOpenProfile),
+                    .clickable {
+                        onDismissActivity()
+                        onOpenProfile()
+                    },
                 initialsFontSizeSp = 18
             )
         }

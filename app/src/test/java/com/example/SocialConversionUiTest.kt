@@ -94,6 +94,7 @@ class SocialConversionUiTest {
         )
 
         var toggledFollowUid: String? = null
+        var clearedAll = false
 
         composeTestRule.setContent {
             MaterialTheme {
@@ -106,7 +107,8 @@ class SocialConversionUiTest {
                         onToggleFollow = { toggledFollowUid = it },
                         onOpenProfile = {},
                         onOpenReels = {},
-                        onOpenExplore = {}
+                        onOpenExplore = {},
+                        onClearAllActivity = { clearedAll = true }
                     )
                 }
             }
@@ -117,6 +119,7 @@ class SocialConversionUiTest {
         composeTestRule.onNodeWithTag("activity_item_act_follow_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("activity_item_act_like_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("activity_item_act_comment_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("activity_clear_all_button").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("activity_follow_btn_${follower.userId}").performClick()
         assertEquals(follower.userId, toggledFollowUid)
@@ -125,6 +128,24 @@ class SocialConversionUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("activity_item_act_comment_1").assertIsDisplayed()
         composeTestRule.onAllNodesWithTag("activity_item_act_follow_1").assertCountEquals(0)
+
+        composeTestRule.onNodeWithTag("activity_clear_all_button").performClick()
+        composeTestRule.waitForIdle()
+        org.junit.Assert.assertTrue(clearedAll)
+    }
+
+    @Test
+    fun activityNotificationPrefs_persistsSeenAndDismissedIdsPerUser() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.example.notifications.ActivityNotificationPrefs.markSeen(context, "user_a", listOf("act_1", "act_2"))
+        com.example.notifications.ActivityNotificationPrefs.markDismissed(context, "user_a", listOf("act_2", "act_3"))
+
+        val seen = com.example.notifications.ActivityNotificationPrefs.getSeenIds(context, "user_a")
+        val dismissed = com.example.notifications.ActivityNotificationPrefs.getDismissedIds(context, "user_a")
+
+        assertEquals(setOf("act_1", "act_2", "act_3"), seen)
+        assertEquals(setOf("act_2", "act_3"), dismissed)
+        assertEquals(emptySet<String>(), com.example.notifications.ActivityNotificationPrefs.getSeenIds(context, "user_b"))
     }
 
     @Test

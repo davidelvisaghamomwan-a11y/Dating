@@ -385,6 +385,22 @@ fun List<SocialActivityItem>.filterOutDismissedActivity(dismissedIds: Set<String
     }
 }
 
+/**
+ * Counts only activity items and unread moderation notices the user has not yet seen,
+ * so previously viewed notifications do not re-trigger the top-bar badge on app reopen.
+ */
+fun computeActivityBadgeCount(
+    activities: List<SocialActivityItem>,
+    seenActivityIds: Set<String>,
+    moderationNotices: List<ModerationNoticeRecord> = emptyList()
+): Int {
+    val unseenActivities = activities.count { it.id !in seenActivityIds }
+    val unseenUnreadNotices = moderationNotices.count {
+        !it.read && "modnotice_${it.id}" !in seenActivityIds
+    }
+    return maxOf(unseenActivities, unseenUnreadNotices)
+}
+
 @Keep
 @IgnoreExtraProperties
 data class ProfileViewRecord(

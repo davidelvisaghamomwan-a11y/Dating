@@ -2531,6 +2531,45 @@ class SocialAndMediaRepository(
         }
     }
 
+    suspend fun dismissAllActivities(userId: String, activityIds: List<String>): Result<Unit> {
+        val cleanUid = userId.trim()
+        val ids = activityIds.map { it.trim() }
+            .filter { it.isNotBlank() && !it.contains('/') && it.length <= 200 }
+            .distinct()
+        if (cleanUid.isBlank() || ids.isEmpty()) return Result.success(Unit)
+        val docPath = "users/$cleanUid/dismissedActivity"
+        return try {
+            val uid = requireUserId()
+            if (uid != cleanUid) {
+                return Result.failure(SecurityException("Cannot dismiss another user's activity."))
+            }
+            ids.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { cleanActivityId ->
+                    val ref = db.collection("users")
+                        .document(cleanUid)
+                        .collection("dismissedActivity")
+                        .document(cleanActivityId)
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "userId" to cleanUid,
+                            "activityId" to cleanActivityId,
+                            "dismissedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun markModerationNoticeRead(userId: String, noticeId: String): Result<Unit> {
         val cleanUid = userId.trim()
         val cleanNoticeId = noticeId.trim()

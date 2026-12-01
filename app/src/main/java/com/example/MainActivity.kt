@@ -117,6 +117,7 @@ import com.example.data.KindredRepository
 import com.example.model.ModerationNoticeRecord
 import com.example.model.PublicProfile
 import com.example.model.UiState
+import com.example.model.computeActivityBadgeCount
 import com.example.notifications.KindredBackgroundService
 import com.example.notifications.KindredNotificationHelper
 import com.example.security.configureAppCheck
@@ -365,7 +366,9 @@ private fun MainKindredApp(
                     currentUserId = user.uid,
                     userEmail = user.email,
                     defaultDisplayName = user.displayName
-                )
+                ).apply {
+                    hydrateActivityPrefs(app)
+                }
             }
         }
     )
@@ -387,6 +390,7 @@ private fun MainKindredApp(
     val followerIdsState by viewModel.followerIdsState.collectAsStateWithLifecycle()
     val suggestedProfilesState by viewModel.suggestedProfilesState.collectAsStateWithLifecycle()
     val socialActivityState by viewModel.socialActivityState.collectAsStateWithLifecycle()
+    val seenActivityIdsState by viewModel.seenActivityIdsState.collectAsStateWithLifecycle()
     val profileViewsState by viewModel.profileViewsState.collectAsStateWithLifecycle()
     val profileLikesState by viewModel.profileLikesState.collectAsStateWithLifecycle()
     val favoritesState by viewModel.favoritesState.collectAsStateWithLifecycle()
@@ -715,14 +719,18 @@ private fun MainKindredApp(
     val unreadInboxCount = successData?.matches
         ?.count { it.match.isUnreadFor(viewModel.currentUserId) } ?: 0
     val activeOnlineCount = activeMembersState.count { it.isOnline }
-    var lastSeenActivityCount by rememberSaveable(user.uid) { mutableStateOf(0) }
-    LaunchedEffect(currentRoute, socialActivityState.size) {
-        if (currentRoute == ROUTE_ACTIVITY) {
-            lastSeenActivityCount = socialActivityState.size
+    LaunchedEffect(currentRoute, socialActivityState) {
+        if (currentRoute == ROUTE_ACTIVITY && socialActivityState.isNotEmpty()) {
+            viewModel.markActivitiesSeen(context, socialActivityState.map { it.id })
         }
     }
-    val unreadModNoticesCount = moderationNoticesState.count { !it.read }
-    val activityBadgeCount = maxOf(unreadModNoticesCount, socialActivityState.size - lastSeenActivityCount)
+    val activityBadgeCount = remember(socialActivityState, seenActivityIdsState, moderationNoticesState) {
+        computeActivityBadgeCount(
+            activities = socialActivityState,
+            seenActivityIds = seenActivityIdsState,
+            moderationNotices = moderationNoticesState
+        )
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 840.dp
@@ -1197,7 +1205,10 @@ private fun MainKindredApp(
                                             viewModel.markModerationNoticeRead(noticeId)
                                         },
                                         onDismissActivity = { activityId ->
-                                            viewModel.dismissActivity(activityId)
+                                            viewModel.dismissActivity(activityId, context)
+                                        },
+                                        onClearAllActivity = {
+                                            viewModel.clearAllActivityNotifications(context)
                                         },
                                         onBack = {
                                             if (!navController.popBackStack()) {
