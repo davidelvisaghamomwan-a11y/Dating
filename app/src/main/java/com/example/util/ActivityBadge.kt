@@ -12,7 +12,6 @@ import com.example.model.SocialActivityItem
  */
 object ActivityBadge {
     private const val PREFS_NAME = "kindred_activity_badge"
-    private const val MAX_REMEMBERED_IDS = 500
 
     fun seenIds(context: Context, userId: String): Set<String> {
         if (userId.isBlank()) return emptySet()
@@ -23,17 +22,18 @@ object ActivityBadge {
             .orEmpty()
     }
 
+    /**
+     * Records exactly the activity ids present on the last Activity visit. The stored set is
+     * replaced rather than merged so it always mirrors the list the member actually saw: a cap
+     * would eventually evict ids that are still listed and make read notifications unread again.
+     */
     fun markSeen(context: Context, userId: String, activityIds: Collection<String>) {
-        val newIds = activityIds.filter { it.isNotBlank() }
-        if (userId.isBlank() || newIds.isEmpty()) return
-        // Keep the most recently seen ids so the stored set cannot grow without bound.
-        val bounded = (seenIds(context, userId) + newIds).toList()
-            .takeLast(MAX_REMEMBERED_IDS)
-            .toSet()
+        if (userId.isBlank()) return
+        val idsPresent = activityIds.filter { it.isNotBlank() }.toSet()
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putStringSet(prefsKey(userId), bounded)
+            .putStringSet(prefsKey(userId), idsPresent)
             .apply()
     }
 
