@@ -155,6 +155,7 @@ import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
 import com.example.ui.theme.GrandHotelFamily
 import com.example.util.CountryFlagHelper
+import com.example.util.resolvePeopleToFollow
 import com.example.util.LocationAndGeoHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
@@ -377,12 +378,18 @@ fun HomeFeedScreen(
         (if (others.isNotEmpty()) others else validReels).take(15)
     }
 
-    val peopleToKnow = remember(suggestedProfiles, candidates) {
-        (if (suggestedProfiles.isNotEmpty()) suggestedProfiles else candidates)
-            .filter { it.profile.userId.isNotBlank() }
-            .distinctBy { it.profile.userId }
-            .take(20)
+    // Follow state is read during composition so the strip drops somebody the moment they are
+    // followed; caching this behind remember(...) would keep already-followed people listed.
+    val followedUids = buildSet {
+        candidates.forEach { if (isFollowingUid(it.profile.userId)) add(it.profile.userId) }
+        suggestedProfiles.forEach { if (isFollowingUid(it.profile.userId)) add(it.profile.userId) }
     }
+    val peopleToKnow = resolvePeopleToFollow(
+        suggestedProfiles = suggestedProfiles,
+        candidates = candidates,
+        currentUserId = currentUserId,
+        isFollowing = { it in followedUids }
+    )
 
     LaunchedEffect(displayedTimelineItems, stories, profilesByUid) {
         val urlsToWarm = buildList {
