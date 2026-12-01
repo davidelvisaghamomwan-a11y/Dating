@@ -4,17 +4,19 @@ import android.content.Context
 import android.os.Bundle
 import android.util.Log
 import com.google.firebase.analytics.FirebaseAnalytics
-import com.google.firebase.crashlytics.FirebaseCrashlytics
 
 /**
- * Thin, crash-safe access point for Firebase Analytics and Crashlytics.
+ * Thin, crash-safe access point for Firebase Analytics.
  *
  * Telemetry must never break a user flow, so every call is best-effort: initialization and logging
  * failures are swallowed and only logged at debug level. The application context is captured once
  * in [initialize] so callers (view models, composables) do not need to pass a Context.
  *
- * Analytics and Crashlytics are only available when the build ships a google-services.json for a
- * Firebase project that has them enabled; locally built APKs without that file simply no-op.
+ * Remote crash reporting is intentionally not wired here. Firebase Crashlytics requires its Gradle
+ * plugin to generate a build id; adding only the SDK makes FirebaseInitProvider throw
+ * "The Crashlytics build ID is missing" while the process starts, which crashes the app before any
+ * code in this class runs. Non-fatal failures are logged locally, and the Application keeps the
+ * last fatal crash in preferences until Crashlytics (plugin included) is adopted properly.
  */
 object KindredTelemetry {
     private const val TAG = "KindredTelemetry"
@@ -22,20 +24,12 @@ object KindredTelemetry {
     @Volatile
     private var analytics: FirebaseAnalytics? = null
 
-    @Volatile
-    private var crashlytics: FirebaseCrashlytics? = null
-
     /** Called once from [com.example.KindredApplication.onCreate]. Safe to call repeatedly. */
     fun initialize(context: Context) {
         val appContext = context.applicationContext
         if (analytics == null) {
             analytics = runCatching { FirebaseAnalytics.getInstance(appContext) }
                 .onFailure { Log.d(TAG, "Firebase Analytics unavailable", it) }
-                .getOrNull()
-        }
-        if (crashlytics == null) {
-            crashlytics = runCatching { FirebaseCrashlytics.getInstance() }
-                .onFailure { Log.d(TAG, "Firebase Crashlytics unavailable", it) }
                 .getOrNull()
         }
     }
@@ -63,31 +57,20 @@ object KindredTelemetry {
         }.onFailure { Log.d(TAG, "logEvent($name) failed", it) }
     }
 
-    /** Records a handled failure without crashing the app or alerting the user. */
+    /** Records a handled failure locally without crashing the app or alerting the user. */
     fun recordNonFatal(throwable: Throwable, context: String? = null) {
-        val crashlytics = crashlytics ?: return
-        runCatching {
-            if (!context.isNullOrBlank()) crashlytics.log(context)
-            crashlytics.recordException(throwable)
-        }.onFailure { Log.d(TAG, "recordNonFatal failed", it) }
+        Log.e(TAG, context ?: "Non-fatal error", throwable)
     }
 
-    /** Attaches an arbitrary breadcrumb to future crash reports. */
+    /** Attaches a breadcrumb to subsequent local crash logs. */
     fun crashKey(key: String, value: String) {
-        val crashlytics = crashlytics ?: return
-        runCatching { crashlytics.setCustomKey(key, value) }
-            .onFailure { Log.d(TAG, "setCustomKey($key) failed", it) }
+        Log.d(TAG, "crashKey $key=$value")
     }
 
-    /** Identifies the signed-in member for crash reports and analytics. */
+    /** Identifies the signed-in member for analytics. */
     fun setUserId(userId: String?) {
-        crashlytics?.let { crashlytics ->
-            runCatching { crashlytics.setUserId(userId.orEmpty()) }
-                .onFailure { Log.d(TAG, "crashlytics.setUserId failed", it) }
-        }
-        analytics?.let { analytics ->
-            runCatching { analytics.setUserId(userId) }
-                .onFailure { Log.d(TAG, "analytics.setUserId failed", it) }
-        }
+        val analytics = analytics ?: return
+        runCatching { analytics.setUserId(userId) }
+            .onFailure { Log.d(TAG, "analytics.setUserId failed", it) }
     }
 }
