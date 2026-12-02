@@ -1666,3 +1666,52 @@ test("Profile verification enforces owner-only records, zero-trust Blue Tick act
   );
 });
 
+test("Profile picture updates via publicProfiles and geoCells batch commit succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("publicProfiles").doc(ALICE_UID).set(makePublicProfile(ALICE_UID, created));
+    await context.firestore().collection("geoCells").doc("9q8y").collection("profiles").doc(ALICE_UID).set(makeGeoCellProfile(ALICE_UID, "9q8y", created));
+    await context.firestore().collection("geoCells").doc("9q8").collection("profiles").doc(ALICE_UID).set(makeGeoCellProfile(ALICE_UID, "9q8", created));
+  });
+
+  const uploadTs = pastDate(500);
+  const photoUrl = "https://kindred-media-api.davidelvisaghamomwan.workers.dev/media/public/users/alice_123/profile_pictures/profile_1712345678.jpg";
+  const storagePath = "users/alice_123/profile_pictures/profile_1712345678.jpg";
+
+  const batch = aliceDb.batch();
+  batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+    photoDataUrl: photoUrl,
+    photoStoragePath: storagePath,
+    profilePhotos: [photoUrl],
+    photoStoragePaths: [storagePath],
+    updatedAt: uploadTs,
+  });
+  batch.set(
+    aliceDb.collection("geoCells").doc("9q8y").collection("profiles").doc(ALICE_UID),
+    {
+      ...makeGeoCellProfile(ALICE_UID, "9q8y", created),
+      photoDataUrl: photoUrl,
+      photoStoragePath: storagePath,
+      profilePhotos: [photoUrl],
+      photoStoragePaths: [storagePath],
+      updatedAt: uploadTs,
+    }
+  );
+  batch.set(
+    aliceDb.collection("geoCells").doc("9q8").collection("profiles").doc(ALICE_UID),
+    {
+      ...makeGeoCellProfile(ALICE_UID, "9q8", created),
+      photoDataUrl: photoUrl,
+      photoStoragePath: storagePath,
+      profilePhotos: [photoUrl],
+      photoStoragePaths: [storagePath],
+      updatedAt: uploadTs,
+    }
+  );
+
+  await assertSucceeds(batch.commit());
+});
+
+
