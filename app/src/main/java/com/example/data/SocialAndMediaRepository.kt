@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.model.AdminActivityLogRecord
 import com.example.model.BlueTickPlan
 import com.example.model.FavoriteRecord
 import com.example.model.FeedComment
@@ -2384,6 +2385,57 @@ class SocialAndMediaRepository(
 
     // --- Admin Moderation ---
 
+    /**
+     * Append-only audit trail for privileged moderator/admin actions. Written best-effort so a
+     * logging failure never blocks the moderation action itself; the collection is admin-read
+     * only per firestore.rules and documents are never updated or deleted by clients.
+     */
+    private suspend fun writeAdminActivityLog(
+        action: String,
+        targetUid: String = "",
+        contentId: String = "",
+        contentType: String = "",
+        reason: String = "",
+        details: String = "",
+        relatedReportId: String? = null
+    ) {
+        runCatching {
+            db.collection("adminActivityLog").add(
+                mapOf(
+                    "actorUid" to (auth.currentUser?.uid ?: ""),
+                    "actorEmail" to (auth.currentUser?.email?.take(200) ?: ""),
+                    "action" to action,
+                    "targetUid" to targetUid.take(128),
+                    "contentId" to contentId.take(128),
+                    "contentType" to contentType.take(24),
+                    "reason" to reason.trim().take(200),
+                    "details" to details.trim().take(500),
+                    "relatedReportId" to relatedReportId?.take(128),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }.onFailure { err ->
+            Log.w("KindredAdminAudit", "Failed to write admin activity log entry", err)
+        }
+    }
+
+    fun observeAdminActivityLog(viewerUid: String, isAdmin: Boolean): Flow<List<AdminActivityLogRecord>> {
+        if (!isAdmin || viewerUid.isBlank()) return flowOf(emptyList())
+        return flow {
+            emitAll(
+                db.collection("adminActivityLog")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(200L)
+                    .snapshots()
+                    .map { snap -> snap.toObjectsSafe<AdminActivityLogRecord>() }
+                    .catch { error ->
+                        handleStreamError(error, OperationType.LIST, "adminActivityLog", viewerUid)
+                        emit(emptyList())
+                    }
+            )
+        }
+    }
+
     suspend fun checkIsAdmin(email: String?): Boolean {
         val uid = auth.currentUser?.uid ?: return false
         if (email != null && email.equals(KindredConstants.ADMIN_EMAIL, ignoreCase = true)) {
@@ -2436,6 +2488,13 @@ class SocialAndMediaRepository(
                     "resolvedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            if (status == "RESOLVED" || status == "DISMISSED") {
+                writeAdminActivityLog(
+                    action = if (status == "RESOLVED") "RESOLVE_REPORT" else "DISMISS_REPORT",
+                    contentId = reportId,
+                    contentType = "REPORT"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2458,6 +2517,11 @@ class SocialAndMediaRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            writeAdminActivityLog(
+                action = if (suspended) "SUSPEND_USER" else "REINSTATE_USER",
+                targetUid = targetUserId,
+                contentType = "MEMBER"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2706,6 +2770,15 @@ class SocialAndMediaRepository(
                     details = details
                 )
             }
+            writeAdminActivityLog(
+                action = "DELETE_POST",
+                targetUid = targetUid,
+                contentId = cleanPostId,
+                contentType = "POST",
+                reason = cleanReason,
+                details = details,
+                relatedReportId = relatedReportId
+            )
             if (!relatedReportId.isNullOrBlank()) {
                 runCatching { updateReportStatus(relatedReportId, "RESOLVED") }
             }
@@ -2764,6 +2837,15 @@ class SocialAndMediaRepository(
                     details = details
                 )
             }
+            writeAdminActivityLog(
+                action = "DELETE_REEL",
+                targetUid = targetUid,
+                contentId = cleanPostId,
+                contentType = "REEL",
+                reason = cleanReason,
+                details = details,
+                relatedReportId = relatedReportId
+            )
             if (!relatedReportId.isNullOrBlank()) {
                 runCatching { updateReportStatus(relatedReportId, "RESOLVED") }
             }
@@ -2820,6 +2902,14 @@ class SocialAndMediaRepository(
                     details = details
                 )
             }
+            writeAdminActivityLog(
+                action = "DELETE_STORY",
+                targetUid = targetUid,
+                contentId = cleanStoryId,
+                contentType = "STORY",
+                reason = cleanReason,
+                details = details
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             deletedStoryIdsFlow.update { it - cleanStoryId }
@@ -3124,6 +3214,14 @@ class SocialAndMediaRepository(
                 }
 
             batch.commit().await()
+            if (isAdmin) {
+                writeAdminActivityLog(
+                    action = "GRANT_VERIFICATION",
+                    targetUid = uid,
+                    contentType = "MEMBER",
+                    reason = "Moderator Verified (Free)"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3179,6 +3277,12 @@ class SocialAndMediaRepository(
                 )
             }
             batch.commit().await()
+            writeAdminActivityLog(
+                action = if (verified) "GRANT_VERIFICATION" else "REVOKE_VERIFICATION",
+                targetUid = cleanTargetUid,
+                contentType = "MEMBER",
+                reason = if (verified) "tier:$resolvedTier" else ""
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

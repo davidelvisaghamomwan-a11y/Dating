@@ -8,6 +8,7 @@ import com.example.auth.PendingRegistrationData
 import com.example.data.CloudMediaStorageService
 import com.example.data.KindredRepository
 import com.example.data.SocialAndMediaRepository
+import com.example.model.AdminActivityLogRecord
 import com.example.model.ActiveMemberPresenceItem
 import com.example.model.BlockRecord
 import com.example.model.BlockedUserItem
@@ -1306,6 +1307,20 @@ class KindredViewModel(
     val adminVerificationsState: StateFlow<List<ProfileVerificationRecord>> = _isAdminUser
         .flatMapLatest { isAdmin ->
             socialRepo.observeAllVerificationsForAdmin(currentUserId, isAdmin)
+        }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val adminActivityLogState: StateFlow<List<AdminActivityLogRecord>> = _isAdminUser
+        .flatMapLatest { isAdmin ->
+            socialRepo.observeAdminActivityLog(currentUserId, isAdmin)
         }
         .catch { error ->
             if (error is CancellationException) throw error
