@@ -79,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -113,6 +114,34 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 private val InstagramBlue = Color(0xFF0095F6)
+
+/** Frame used until a remote photo's real shape is known (and if it never loads). */
+private const val PHOTO_PLACEHOLDER_ASPECT_RATIO = 4f / 5f
+
+/**
+ * Photo cards take the first photo's aspect ratio so the whole upload is visible.
+ * Only extreme panorama / ultra-tall shapes are bounded; those are letterboxed, never cropped.
+ */
+private const val PHOTO_MIN_ASPECT_RATIO = 0.5f
+private const val PHOTO_MAX_ASPECT_RATIO = 2.4f
+
+/**
+ * Aspect ratios of photos that have already loaded. A photo measured once keeps its correct
+ * frame the next time it is shown (feed re-scroll, profile), so it sizes only once per process.
+ */
+private val photoAspectRatioCache = object : LinkedHashMap<String, Float>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Float>?): Boolean =
+        size > 200
+}
+
+/** Ratio (width / height) known for [url] without waiting for a download. */
+private fun knownPhotoAspectRatio(url: String?, decoded: Map<String, ImageBitmap?>): Float? {
+    val clean = url?.trim().orEmpty()
+    if (clean.isBlank()) return null
+    photoAspectRatioCache[clean]?.let { return it }
+    val bitmap = decoded[clean] ?: return null
+    return if (bitmap.height > 0) bitmap.width.toFloat() / bitmap.height.toFloat() else null
+}
 private val FeedCardSurface = Color(0xFFFFFFFF)
 private val FeedCardPrimaryInk = Color(0xFF111111)
 private val FeedCardSecondaryInk = Color(0xFF737373)
@@ -493,24 +522,37 @@ fun InstagramFeedPostCard(
                 if (url.startsWith("data:image")) MediaImageHelper.decodeBase64DataUrl(url) else null
             }
         }
-        val firstBitmap: ImageBitmap? = photoUrls.firstOrNull()?.let { decodedBitmaps[it] }
         var detectedVideoAspectRatio by remember(post.id) {
             mutableFloatStateOf(KindredConstants.FEED_VIDEO_ASPECT_RATIO)
         }
-        val primaryAspectRatio = remember(post.id, firstBitmap, post.mediaType, detectedVideoAspectRatio) {
-            when {
-                post.mediaType == "VIDEO" -> detectedVideoAspectRatio.coerceIn(0.8f, 1.91f)
-                firstBitmap != null && firstBitmap.height > 0 -> {
-                    (firstBitmap.width.toFloat() / firstBitmap.height.toFloat()).coerceIn(0.8f, 1.91f)
-                }
-                else -> 1f
+        // The frame follows the first photo and then stays put: it is known for inline photos
+        // immediately, and for uploaded photos as soon as they first load. Carousel pages never
+        // resize the card, so the feed does not jump mid-swipe.
+        val firstPhotoUrl = photoUrls.firstOrNull()
+        var measuredFirstPhotoAspectRatio by remember(post.id) { mutableStateOf<Float?>(null) }
+        val decodedFirstPhotoAspectRatio = remember(post.id, firstPhotoUrl, decodedBitmaps) {
+            knownPhotoAspectRatio(firstPhotoUrl, decodedBitmaps)
+        }
+        val recordPhotoAspectRatio: (String, Size) -> Unit = { url, size ->
+            if (size.width > 0f && size.height > 0f) {
+                val ratio = size.width / size.height
+                photoAspectRatioCache[url] = ratio
+                if (url == firstPhotoUrl) measuredFirstPhotoAspectRatio = ratio
             }
+        }
+        val mediaAspectRatio = when {
+            post.mediaType == "TEXT" && photoUrls.isEmpty() -> 1.5f
+            post.mediaType == "VIDEO" -> detectedVideoAspectRatio.coerceIn(0.8f, 1.91f)
+            else -> (measuredFirstPhotoAspectRatio
+                ?: decodedFirstPhotoAspectRatio
+                ?: PHOTO_PLACEHOLDER_ASPECT_RATIO)
+                .coerceIn(PHOTO_MIN_ASPECT_RATIO, PHOTO_MAX_ASPECT_RATIO)
         }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (post.mediaType == "TEXT" && photoUrls.isEmpty()) 1.5f else primaryAspectRatio)
+                .aspectRatio(mediaAspectRatio)
                 .background(if (post.mediaType == "VIDEO") Color(0xFF0D0C10) else FeedCardMediaPlaceholder)
                 .pointerInput(post.id) {
                     detectTapGestures(
@@ -648,7 +690,7 @@ fun InstagramFeedPostCard(
                             Image(
                                 bitmap = bmp,
                                 contentDescription = "Photo ${page + 1}",
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 filterQuality = FilterQuality.High,
                                 modifier = pagerImageModifier
                             )
@@ -659,7 +701,10 @@ fun InstagramFeedPostCard(
                             AsyncImage(
                                 model = optimizedSlideModel,
                                 contentDescription = "Photo ${page + 1}",
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
+                                onSuccess = { success ->
+                                    recordPhotoAspectRatio(url, success.painter.intrinsicSize)
+                                },
                                 modifier = pagerImageModifier
                             )
                         }
@@ -713,7 +758,7 @@ fun InstagramFeedPostCard(
                         Image(
                             bitmap = bmp,
                             contentDescription = "Post photo",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             filterQuality = FilterQuality.High,
                             modifier = singlePhotoModifier
                         )
@@ -724,7 +769,10 @@ fun InstagramFeedPostCard(
                         AsyncImage(
                             model = optimizedPhotoModel,
                             contentDescription = "Post photo",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
+                            onSuccess = { success ->
+                                recordPhotoAspectRatio(url, success.painter.intrinsicSize)
+                            },
                             modifier = singlePhotoModifier
                         )
                     }
