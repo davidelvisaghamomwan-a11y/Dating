@@ -127,7 +127,7 @@ function jsonToBase64Url(value: unknown): string {
 }
 
 async function generateTestRsaKeys() {
-  const keyPair = await crypto.subtle.generateKey(
+  const keyPair = (await crypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
       modulusLength: 2048,
@@ -136,7 +136,7 @@ async function generateTestRsaKeys() {
     },
     true,
     ["sign", "verify"]
-  );
+  )) as CryptoKeyPair;
   const publicJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as JsonWebKey & {
     kid?: string;
     alg?: string;

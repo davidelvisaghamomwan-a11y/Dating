@@ -2,10 +2,15 @@ name: Deploy Kindred Media Worker
 
 on:
   push:
+    branches:
+      - main
     paths:
       - 'worker/**'
       - '.github/workflows/deploy-worker.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   deploy-worker:
