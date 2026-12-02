@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.example.model.DiscoveryCandidate
@@ -29,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -142,6 +146,24 @@ class ExploreScreenUiTest {
 
         // Private post from unfollowed private creator is hidden from public discovery
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_pub_1").assertIsDisplayed()
+
+        // Two-column square thumbnail grid: equal width/height, two tiles per row
+        val firstTile = composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_pub_1")
+            .fetchSemanticsNode().boundsInRoot
+        val secondTile = composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_pub_2")
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Thumbnails must be square, got ${firstTile.width}x${firstTile.height}",
+            abs(firstTile.width - firstTile.height) < 1f
+        )
+        assertEquals("Thumbnails in a row must share a top edge", firstTile.top, secondTile.top, 1f)
+        assertTrue(
+            "Second thumbnail must sit in the right-hand column",
+            secondTile.left >= firstTile.right
+        )
+
+        composeTestRule.onNodeWithTag("explore_grid_list")
+            .performScrollToNode(hasTestTag("explore_grid_tile_reel_reel_pub_1"))
         composeTestRule.onNodeWithTag("explore_grid_tile_reel_reel_pub_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_priv_1").assertDoesNotExist()
 
@@ -154,6 +176,8 @@ class ExploreScreenUiTest {
         // Filter back to Photos only
         composeTestRule.onNodeWithTag("explore_filter_photos").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("explore_grid_list")
+            .performScrollToNode(hasTestTag("explore_grid_tile_feed_fp_pub_1"))
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_pub_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_grid_tile_reel_reel_pub_1").assertDoesNotExist()
     }
@@ -242,27 +266,32 @@ class ExploreScreenUiTest {
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_surf").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_grid_tile_reel_reel_surf").assertDoesNotExist()
 
-        // Open photo post in full-screen mode & verify Like, Save, Follow, Comments, and Close
+        // Tapping a thumbnail opens the full post in the feed card (complete-image framing)
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_surf").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("explore_fullscreen_viewer").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Atlantic dawn surf session").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("discover_post_detail").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feed_post_media_fp_surf").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("feed_comment_button_fp_surf").assertIsDisplayed()
+        // Caption is part of the full card (below a tall photo it is reachable by scrolling).
+        composeTestRule.onNodeWithText("Atlantic dawn surf session", substring = true).assertExists()
 
-        composeTestRule.onNodeWithTag("explore_fullscreen_like").performClick()
-        composeTestRule.onNodeWithTag("explore_fullscreen_save").performClick()
-        composeTestRule.onNodeWithTag("explore_fullscreen_follow").performClick()
+        composeTestRule.onNodeWithTag("feed_like_button_fp_surf").performClick()
+        composeTestRule.onNodeWithTag("feed_save_button_fp_surf").performClick()
+        composeTestRule.onNodeWithTag("post_follow_btn_fp_surf").performClick()
         composeTestRule.waitForIdle()
         assertTrue(likedPhoto.value)
         assertTrue(savedPhoto.value)
         assertTrue(followed.value)
 
-        // Close full-screen viewer, clear search, open Reel in full-screen mode, test Save & Author click
-        composeTestRule.onNodeWithTag("explore_fullscreen_close").performClick()
+        // Close the post, clear search, open Reel in full-screen mode, test Save & Author click
+        composeTestRule.onNodeWithTag("discover_post_detail_close").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("explore_fullscreen_viewer").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("discover_post_detail").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("explore_search_clear").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("explore_grid_list")
+            .performScrollToNode(hasTestTag("explore_grid_tile_reel_reel_surf"))
         composeTestRule.onNodeWithTag("explore_grid_tile_reel_reel_surf").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("explore_fullscreen_viewer").assertIsDisplayed()

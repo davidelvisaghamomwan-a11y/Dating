@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterNone
@@ -64,7 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
@@ -74,6 +75,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.model.ActiveMemberPresenceItem
 import com.example.model.DiscoveryCandidate
@@ -83,6 +86,7 @@ import com.example.model.PublicProfile
 import com.example.model.VideoPost
 import com.example.ui.components.ExploreFullScreenViewerDialog
 import com.example.ui.components.ExplorePostItem
+import com.example.ui.components.InstagramFeedPostCard
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
@@ -111,28 +115,6 @@ private enum class ExploreSearchTab(val label: String, val tag: String) {
     ACCOUNTS("Accounts", "explore_search_tab_accounts"),
     POSTS("Posts", "explore_search_tab_posts"),
     REELS("Reels", "explore_search_tab_reels")
-}
-
-private data class IndexedExploreItem(
-    val index: Int,
-    val item: ExplorePostItem
-)
-
-private sealed interface ExploreGridRowModel {
-    val key: String
-
-    data class MosaicBlock(
-        override val key: String,
-        val squareTiles: List<IndexedExploreItem>,
-        val tallTile: IndexedExploreItem,
-        val tallOnRight: Boolean
-    ) : ExploreGridRowModel
-
-    data class StandardRow(
-        override val key: String,
-        val tiles: List<IndexedExploreItem>,
-        val tallTileRatio: Boolean = false
-    ) : ExploreGridRowModel
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -179,6 +161,8 @@ fun ExploreSearchScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAllRecommendedSheet by remember { mutableStateOf(false) }
     var selectedExploreIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedFeedPostId by remember { mutableStateOf<String?>(null) }
+    var detailCommentsVisible by remember { mutableStateOf(false) }
     var activeCommentsItem by remember { mutableStateOf<ExplorePostItem?>(null) }
     var dismissedRecommendedUids by remember { mutableStateOf<Set<String>>(emptySet()) }
     var sessionInteractedRecUids by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -356,15 +340,9 @@ fun ExploreSearchScreen(
         }
     }
 
-    val isReelsOnlyMode = (cleanQuery.isBlank() && discoveryFilter == ExploreDiscoveryFilter.REELS) ||
-        (cleanQuery.isNotBlank() && searchTab == ExploreSearchTab.REELS)
-
-    val gridRowModels = remember(displayedExplorePosts, isReelsOnlyMode) {
-        buildExploreGridRows(
-            items = displayedExplorePosts,
-            useMosaic = !isReelsOnlyMode,
-            tallTileRatio = isReelsOnlyMode
-        )
+    // Discover grid: two columns of square thumbnails, like Instagram Explore.
+    val exploreGridRows = remember(displayedExplorePosts) {
+        displayedExplorePosts.withIndex().chunked(2)
     }
 
     LaunchedEffect(displayedExplorePosts) {
@@ -511,7 +489,9 @@ fun ExploreSearchScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("explore_grid_list"),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
                 // Active Now Strip
@@ -797,43 +777,38 @@ fun ExploreSearchScreen(
                     }
                 } else {
                     items(
-                        items = gridRowModels,
-                        key = { it.key }
-                    ) { rowModel ->
-                        when (rowModel) {
-                            is ExploreGridRowModel.MosaicBlock -> {
-                                ExploreMosaicBlock(
-                                    block = rowModel,
-                                    onTileClick = { index -> selectedExploreIndex = index }
-                                )
-                            }
-                            is ExploreGridRowModel.StandardRow -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 1.5.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(1.5.dp)
-                                ) {
-                                    val ratio = if (rowModel.tallTileRatio) 0.64f else 0.88f
-                                    for (col in 0 until 3) {
-                                        val entry = rowModel.tiles.getOrNull(col)
-                                        if (entry == null) {
-                                            Spacer(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .aspectRatio(ratio)
-                                            )
-                                        } else {
-                                            ExplorePostGridTile(
-                                                item = entry.item,
-                                                onClick = { selectedExploreIndex = entry.index },
-                                                isTallReelTile = rowModel.tallTileRatio,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .aspectRatio(ratio)
-                                            )
-                                        }
-                                    }
+                        items = exploreGridRows,
+                        key = { row -> row.joinToString("_") { it.value.key } }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            repeat(2) { column ->
+                                val entry = row.getOrNull(column)
+                                if (entry == null) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                } else {
+                                    ExplorePostGridTile(
+                                        item = entry.value,
+                                        onClick = {
+                                            when (val item = entry.value) {
+                                                is ExplorePostItem.FeedEntry -> {
+                                                    detailCommentsVisible = false
+                                                    selectedFeedPostId =
+                                                        item.post.id.ifBlank { item.post.postId }
+                                                }
+                                                is ExplorePostItem.ReelEntry -> {
+                                                    selectedExploreIndex = entry.index
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                    )
                                 }
                             }
                         }
@@ -921,6 +896,133 @@ fun ExploreSearchScreen(
         }
     }
 
+    // Full post opened from a Discover thumbnail: the feed card keeps the complete-image framing.
+    selectedFeedPostId?.let { postId ->
+        val livePost = feedPosts.firstOrNull { it.id == postId || it.postId == postId }
+        if (livePost == null) {
+            LaunchedEffect(postId) {
+                selectedFeedPostId = null
+                detailCommentsVisible = false
+            }
+        } else {
+            val detailAuthor = profilesByUid[livePost.userId]
+            Dialog(
+                onDismissRequest = {
+                    selectedFeedPostId = null
+                    detailCommentsVisible = false
+                },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("discover_post_detail"),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .systemBarsPadding()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    selectedFeedPostId = null
+                                    detailCommentsVisible = false
+                                },
+                                modifier = Modifier.testTag("discover_post_detail_close")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Close post",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "Post",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            InstagramFeedPostCard(
+                                post = livePost,
+                                authorProfile = detailAuthor,
+                                currentUserId = currentUserId,
+                                isFollowing = isFollowingUid(livePost.userId),
+                                resolveVideoFile = resolveFeedPostVideoFile,
+                                onToggleLike = {
+                                    onToggleFeedPostLike(
+                                        livePost.id.ifBlank { livePost.postId },
+                                        currentUserId in livePost.likedByUids
+                                    )
+                                },
+                                onToggleSave = {
+                                    onToggleFeedPostSave(
+                                        livePost.id.ifBlank { livePost.postId },
+                                        currentUserId in livePost.savedByUids
+                                    )
+                                },
+                                onOpenComments = { detailCommentsVisible = true },
+                                onDeletePost = {
+                                    onDeleteFeedPost(livePost.id)
+                                    selectedFeedPostId = null
+                                    detailCommentsVisible = false
+                                },
+                                onOpenAuthor = {
+                                    selectedFeedPostId = null
+                                    detailCommentsVisible = false
+                                    onOpenUserProfile(livePost.userId)
+                                },
+                                onToggleFollow = { detailAuthor?.let(onToggleFollow) },
+                                isModerator = isModerator,
+                                onModeratorDeletePost = if (isModerator) {
+                                    { reason, details ->
+                                        onModeratorDeleteFeedPost(livePost, reason, details)
+                                    }
+                                } else {
+                                    null
+                                },
+                                isVisibleForAutoPlay = true,
+                                observeComments = observeFeedComments,
+                                onToggleCommentLike = onToggleCommentLike
+                            )
+                        }
+                    }
+                }
+
+                if (detailCommentsVisible) {
+                    PostCommentsSheet(
+                        post = livePost,
+                        currentUserId = currentUserId,
+                        myProfile = myProfile,
+                        profilesByUid = profilesByUid,
+                        observeComments = observeFeedComments,
+                        onAddComment = onAddFeedPostComment,
+                        onDeleteComment = onDeleteFeedPostComment,
+                        onToggleCommentLike = onToggleCommentLike,
+                        onOpenProfile = { uid ->
+                            detailCommentsVisible = false
+                            selectedFeedPostId = null
+                            onOpenUserProfile(uid)
+                        },
+                        onDismiss = { detailCommentsVisible = false }
+                    )
+                }
+            }
+        }
+    }
+
     activeCommentsItem?.let { commentTarget ->
         val postForComments = when (commentTarget) {
             is ExplorePostItem.FeedEntry -> {
@@ -964,60 +1066,6 @@ fun ExploreSearchScreen(
             onDismiss = { activeCommentsItem = null }
         )
     }
-}
-
-private fun buildExploreGridRows(
-    items: List<ExplorePostItem>,
-    useMosaic: Boolean,
-    tallTileRatio: Boolean
-): List<ExploreGridRowModel> {
-    if (items.isEmpty()) return emptyList()
-    val indexed = items.mapIndexed { idx, item -> IndexedExploreItem(idx, item) }
-    val rows = mutableListOf<ExploreGridRowModel>()
-    var cursor = 0
-    var mosaicIdx = 0
-    var rowIdx = 0
-
-    while (cursor < indexed.size) {
-        val remaining = indexed.size - cursor
-        if (useMosaic && remaining >= 5) {
-            val slice = indexed.subList(cursor, cursor + 5)
-            val tallCandidate = slice.firstOrNull { it.item.isVideo }
-            if (tallCandidate != null) {
-                val squares = slice.filter { it.index != tallCandidate.index }
-                rows += ExploreGridRowModel.MosaicBlock(
-                    key = "mosaic_${tallCandidate.item.key}_$mosaicIdx",
-                    squareTiles = squares,
-                    tallTile = tallCandidate,
-                    tallOnRight = mosaicIdx % 2 == 0
-                )
-                mosaicIdx++
-                cursor += 5
-                // Follow each mosaic block with a clean 3-item standard row when enough items remain
-                if (indexed.size - cursor >= 3) {
-                    val rowTiles = indexed.subList(cursor, cursor + 3)
-                    rows += ExploreGridRowModel.StandardRow(
-                        key = "row_${rowTiles.first().item.key}_$rowIdx",
-                        tiles = rowTiles,
-                        tallTileRatio = false
-                    )
-                    rowIdx++
-                    cursor += 3
-                }
-                continue
-            }
-        }
-        val takeCount = minOf(3, remaining)
-        val rowTiles = indexed.subList(cursor, cursor + takeCount)
-        rows += ExploreGridRowModel.StandardRow(
-            key = "row_${rowTiles.first().item.key}_$rowIdx",
-            tiles = rowTiles,
-            tallTileRatio = tallTileRatio
-        )
-        rowIdx++
-        cursor += takeCount
-    }
-    return rows
 }
 
 @Composable
@@ -1285,107 +1333,9 @@ private fun ExploreSearchUserRow(
 }
 
 @Composable
-private fun ExploreMosaicBlock(
-    block: ExploreGridRowModel.MosaicBlock,
-    onTileClick: (Int) -> Unit
-) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 1.5.dp)
-            .testTag("explore_mosaic_block_${block.key}")
-    ) {
-        val gap = 1.5.dp
-        val colWidth = ((maxWidth - gap * 2) / 3f).coerceAtLeast(1.dp)
-        val smallHeight = colWidth
-        val tallHeight = colWidth * 2f + gap
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            if (!block.tallOnRight) {
-                ExplorePostGridTile(
-                    item = block.tallTile.item,
-                    onClick = { onTileClick(block.tallTile.index) },
-                    isTallReelTile = true,
-                    modifier = Modifier
-                        .width(colWidth)
-                        .height(tallHeight)
-                )
-            }
-
-            Column(
-                modifier = Modifier.width(colWidth * 2f + gap),
-                verticalArrangement = Arrangement.spacedBy(gap)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(gap)
-                ) {
-                    block.squareTiles.getOrNull(0)?.let { entry ->
-                        ExplorePostGridTile(
-                            item = entry.item,
-                            onClick = { onTileClick(entry.index) },
-                            modifier = Modifier
-                                .width(colWidth)
-                                .height(smallHeight)
-                        )
-                    }
-                    block.squareTiles.getOrNull(1)?.let { entry ->
-                        ExplorePostGridTile(
-                            item = entry.item,
-                            onClick = { onTileClick(entry.index) },
-                            modifier = Modifier
-                                .width(colWidth)
-                                .height(smallHeight)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(gap)
-                ) {
-                    block.squareTiles.getOrNull(2)?.let { entry ->
-                        ExplorePostGridTile(
-                            item = entry.item,
-                            onClick = { onTileClick(entry.index) },
-                            modifier = Modifier
-                                .width(colWidth)
-                                .height(smallHeight)
-                        )
-                    }
-                    block.squareTiles.getOrNull(3)?.let { entry ->
-                        ExplorePostGridTile(
-                            item = entry.item,
-                            onClick = { onTileClick(entry.index) },
-                            modifier = Modifier
-                                .width(colWidth)
-                                .height(smallHeight)
-                        )
-                    }
-                }
-            }
-
-            if (block.tallOnRight) {
-                ExplorePostGridTile(
-                    item = block.tallTile.item,
-                    onClick = { onTileClick(block.tallTile.index) },
-                    isTallReelTile = true,
-                    modifier = Modifier
-                        .width(colWidth)
-                        .height(tallHeight)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ExplorePostGridTile(
     item: ExplorePostItem,
     onClick: () -> Unit,
-    isTallReelTile: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val url = item.imageUrl
@@ -1463,30 +1413,6 @@ private fun ExplorePostGridTile(
                     contentDescription = "Reel",
                     tint = Color.White.copy(alpha = 0.94f),
                     modifier = Modifier.size(19.dp)
-                )
-            }
-            if (isTallReelTile) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
-                            )
-                        )
-                )
-                Text(
-                    text = if (item.authorUsername.isNotBlank()) "@${item.authorUsername}" else item.authorName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 8.dp, vertical = 7.dp)
                 )
             }
         } else if (item.isCarousel) {
