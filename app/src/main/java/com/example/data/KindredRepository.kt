@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
 import com.example.R
 import com.example.model.BlockRecord
@@ -19,6 +20,7 @@ import com.example.model.VisibilityLevel
 import com.example.notifications.KindredNotificationHelper
 import com.example.service.GeoHashMatchingService
 import com.example.util.GeoHashUtils
+import com.example.util.ImageCompressor
 import com.example.util.LocationAndGeoHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
@@ -35,7 +37,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -47,6 +52,11 @@ import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
 import kotlin.math.abs
+
+private const val PROFILE_PHOTO_MAX_DIM = 1080
+private const val PROFILE_PHOTO_JPEG_QUALITY = 75
+private const val PROFILE_PHOTO_CLEANUP_MAX_DELETES = 12
+private const val PROFILE_PHOTO_CLEANUP_TIMEOUT_MS = 20_000L
 
 class KindredRepository(
     private val db: FirebaseFirestore,
@@ -73,6 +83,80 @@ class KindredRepository(
         val urls: List<String>,
         val storagePaths: List<String>
     )
+
+    /**
+     * Decodes the bytes behind a locally-held profile photo (a data URL or a local file path) and
+     * compresses them to a max-1080px JPEG. Returns null for anything that is not local image bytes,
+     * so the caller keeps the existing upload path unchanged.
+     */
+    private suspend fun compressProfilePhotoBytes(photo: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val clean = photo.trim()
+                val localFile = File(clean.removePrefix("file://"))
+                val rawBytes = when {
+                    clean.startsWith("file://") || (localFile.exists() && localFile.isFile) ->
+                        localFile.readBytes()
+                    clean.startsWith("data:") ->
+                        Base64.decode(clean.substringAfter("base64,", clean), Base64.DEFAULT)
+                    else -> null
+                }
+                if (rawBytes == null || rawBytes.isEmpty()) {
+                    null
+                } else {
+                    ImageCompressor.compressJpeg(
+                        bytes = rawBytes,
+                        maxSize = PROFILE_PHOTO_MAX_DIM,
+                        quality = PROFILE_PHOTO_JPEG_QUALITY
+                    )
+                }
+            }.getOrNull()
+        }
+
+    /**
+     * Deletes the Storage objects behind this user's previous profile photos once the replacement
+     * set has been uploaded and written to Firestore.
+     *
+     * Only paths under the user's own prefix are touched, paths still referenced by the new set are
+     * kept, and a failed delete is logged instead of failing the save.
+     */
+    private suspend fun deleteSupersededProfilePhotos(
+        uid: String,
+        previous: PublicProfile?,
+        newUrls: List<String>,
+        newStoragePaths: List<String>
+    ) {
+        if (previous == null) return
+        val keepPaths = newStoragePaths.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        val keepUrls = newUrls.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        val previousPaths = buildList {
+            previous.photoStoragePath?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            previous.photoStoragePaths.forEach { path ->
+                path.trim().takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }
+        val stalePaths = previousPaths
+            .distinct()
+            .filter { it.startsWith("users/$uid/") || it.startsWith("profile_pictures/$uid/") }
+            .filterNot { it in keepPaths || it in keepUrls }
+            .take(PROFILE_PHOTO_CLEANUP_MAX_DELETES)
+        if (stalePaths.isEmpty()) return
+        withTimeoutOrNull(PROFILE_PHOTO_CLEANUP_TIMEOUT_MS) {
+            stalePaths.forEach { path ->
+                try {
+                    val deleted = cloudStorage.deleteFileIfOwned(path)
+                    Log.i(
+                        CloudMediaStorageService.TAG,
+                        "Profile photo cleanup for $path: deleted=$deleted"
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(CloudMediaStorageService.TAG, "Profile photo cleanup failed for $path", e)
+                }
+            }
+        }
+    }
 
     private suspend fun uploadProfilePhotosToCloud(
         uid: String,
@@ -120,14 +204,26 @@ class KindredRepository(
                     uid = uid,
                     fileName = "photo_${index}_${abs(photo.hashCode())}.jpg"
                 )
-                val uploaded = cloudStorage.ensureRemoteMediaUrlWithMeta(
-                    rawDataUrlOrRemoteUrl = photo,
-                    remotePath = remotePath,
-                    defaultContentType = "image/jpeg",
-                    onProgress = { fraction ->
-                        onProgress(((index + fraction) / total).coerceIn(0f, 1f))
-                    }
-                )
+                val compressedBytes = compressProfilePhotoBytes(photo)
+                val uploaded = if (compressedBytes != null) {
+                    cloudStorage.uploadBytesWithMeta(
+                        bytes = compressedBytes,
+                        remotePath = remotePath,
+                        contentType = "image/jpeg",
+                        onProgress = { fraction ->
+                            onProgress(((index + fraction) / total).coerceIn(0f, 1f))
+                        }
+                    )
+                } else {
+                    cloudStorage.ensureRemoteMediaUrlWithMeta(
+                        rawDataUrlOrRemoteUrl = photo,
+                        remotePath = remotePath,
+                        defaultContentType = "image/jpeg",
+                        onProgress = { fraction ->
+                            onProgress(((index + fraction) / total).coerceIn(0f, 1f))
+                        }
+                    )
+                }
                 uploaded.fold(
                     onSuccess = { meta ->
                         if (!CloudMediaStorageService.isRemoteHttpUrl(meta.downloadUrl)) {
@@ -182,12 +278,22 @@ class KindredRepository(
                 fileName = "profile_${System.currentTimeMillis()}.jpg"
             )
 
-            val uploadRes = cloudStorage.ensureRemoteMediaUrlWithMeta(
-                rawDataUrlOrRemoteUrl = photoDataUrl,
-                remotePath = remotePath,
-                defaultContentType = "image/jpeg",
-                onProgress = onProgress
-            )
+            val compressedBytes = compressProfilePhotoBytes(photoDataUrl)
+            val uploadRes = if (compressedBytes != null) {
+                cloudStorage.uploadBytesWithMeta(
+                    bytes = compressedBytes,
+                    remotePath = remotePath,
+                    contentType = "image/jpeg",
+                    onProgress = onProgress
+                )
+            } else {
+                cloudStorage.ensureRemoteMediaUrlWithMeta(
+                    rawDataUrlOrRemoteUrl = photoDataUrl,
+                    remotePath = remotePath,
+                    defaultContentType = "image/jpeg",
+                    onProgress = onProgress
+                )
+            }
 
             val meta = uploadRes.getOrElse { err ->
                 Log.w(
@@ -346,6 +452,12 @@ class KindredRepository(
             }
 
             batch.commit().await()
+            deleteSupersededProfilePhotos(
+                uid = uid,
+                previous = existingPublic,
+                newUrls = updatedPhotos,
+                newStoragePaths = updatedPaths
+            )
             Result.success(meta)
         } catch (e: Exception) {
             val msg = CloudMediaStorageService.formatUploadError(
@@ -823,14 +935,18 @@ class KindredRepository(
         val geohash4 = geohash.take(4)
 
         var currentPath = "users"
+        var previousProfile: PublicProfile? = null
+        var savedPhotoUrls: List<String> = emptyList()
+        var savedPhotoPaths: List<String> = emptyList()
         return try {
             val uid = requireUserId()
-            withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS) {
+            val outcome = withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS) {
                 val privateRef = db.collection("users").document(uid)
                 val publicRef = db.collection("publicProfiles").document(uid)
 
                 val publicSnap = publicRef.get().await()
                 val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
+                previousProfile = existingPublic
 
                 val preEval = UsernameUtils.evaluateChange(
                     rawUsername = username ?: existingPublic?.username.orEmpty(),
@@ -856,6 +972,8 @@ class KindredRepository(
                 )
                 val cleanPhotos = uploadedPhotos.urls
                 val cleanPhotoPaths = uploadedPhotos.storagePaths
+                savedPhotoUrls = cleanPhotos
+                savedPhotoPaths = cleanPhotoPaths
                 val primaryPhoto = cleanPhotos.firstOrNull()
                 val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf {
                     it.startsWith("users/") || it.startsWith("profile_pictures/")
@@ -1071,6 +1189,15 @@ class KindredRepository(
                 }.await()
                 Result.success(Unit)
             }
+            if (outcome.isSuccess) {
+                deleteSupersededProfilePhotos(
+                    uid = uid,
+                    previous = previousProfile,
+                    newUrls = savedPhotoUrls,
+                    newStoragePaths = savedPhotoPaths
+                )
+            }
+            outcome
         } catch (e: TimeoutCancellationException) {
             val msg = CloudMediaStorageService.formatUploadError(e)
             Log.e(CloudMediaStorageService.TAG, "saveProfileAndPreferences timed out for $currentPath", e)
@@ -1181,7 +1308,9 @@ class KindredRepository(
                 )
             }
 
-            withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS) {
+            var savedPhotoUrls: List<String> = emptyList()
+            var savedPhotoPaths: List<String> = emptyList()
+            val outcome = withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS) {
                 val uploadedPhotos = uploadProfilePhotosToCloud(
                     uid = uid,
                     photos = candidatePhotos,
@@ -1190,6 +1319,8 @@ class KindredRepository(
                 )
                 val cleanPhotos = uploadedPhotos.urls
                 val cleanPhotoPaths = uploadedPhotos.storagePaths
+                savedPhotoUrls = cleanPhotos
+                savedPhotoPaths = cleanPhotoPaths
                 val primaryPhoto = cleanPhotos.firstOrNull()
                 val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf {
                     it.startsWith("users/") || it.startsWith("profile_pictures/")
@@ -1340,6 +1471,15 @@ class KindredRepository(
                 }.await()
                 Result.success(Unit)
             }
+            if (outcome.isSuccess) {
+                deleteSupersededProfilePhotos(
+                    uid = uid,
+                    previous = existingPublic,
+                    newUrls = savedPhotoUrls,
+                    newStoragePaths = savedPhotoPaths
+                )
+            }
+            outcome
         } catch (e: TimeoutCancellationException) {
             val msg = CloudMediaStorageService.formatUploadError(e)
             Log.e(CloudMediaStorageService.TAG, "updateProfileContent timed out for $docPath", e)
