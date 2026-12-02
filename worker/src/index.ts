@@ -235,7 +235,7 @@ async function handleUpload(
   if (contentTypeHeader.toLowerCase().startsWith("multipart/form-data")) {
     const form = await request.formData();
     const fileField = form.get("file");
-    if (!(fileField instanceof Blob)) {
+    if (!fileField || typeof fileField === "string" || typeof (fileField as Blob).arrayBuffer !== "function") {
       throw new HttpError(400, "MISSING_FILE", "Multipart form-data must include a 'file' field.");
     }
     const formKey = form.get("objectKey");

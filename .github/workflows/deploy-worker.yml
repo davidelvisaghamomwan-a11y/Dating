@@ -1,0 +1,56 @@
+name: Deploy Kindred Media Worker
+
+on:
+  push:
+    paths:
+      - 'worker/**'
+      - '.github/workflows/deploy-worker.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy-worker:
+    name: Test & Deploy kindred-media-api
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Worker devDependencies
+        run: npm install
+
+      - name: Type-check Worker TypeScript
+        run: npm run typecheck
+
+      - name: Run Worker unit tests
+        run: npm test
+
+      - name: Verify Cloudflare API credentials are configured
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing GitHub repository secret CLOUDFLARE_API_TOKEN. Add CLOUDFLARE_API_TOKEN (with Workers Scripts Edit permission) in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Deploy Worker preserving Cloudflare variables and secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --keep-vars
+
+      - name: Verify live Worker /health and auth/delivery guards
+        env:
+          KINDRED_LIVE_WORKER_URL: https://kindred-media-api.davidelvisaghamomwan.workers.dev
+        run: |
+          sleep 3
+          node --experimental-strip-types --test test/live-smoke.test.ts

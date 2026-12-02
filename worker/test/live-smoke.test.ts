@@ -4,7 +4,7 @@ import test from "node:test";
 const liveBaseUrl = process.env.KINDRED_LIVE_WORKER_URL?.trim().replace(/\/+$/, "");
 
 test(
-  "Live Worker endpoint verification (/health, upload auth, and public/private delivery guards)",
+  "Live GET /health returns Kindred media API status and bindings",
   { skip: !liveBaseUrl },
   async () => {
     const healthRes = await fetch(`${liveBaseUrl}/health`);
@@ -13,7 +13,17 @@ test(
     assert.equal(healthRes.status, 200, `Expected HTTP 200 from /health, got ${healthRes.status}: ${healthText}`);
     const health = JSON.parse(healthText) as Record<string, unknown>;
     assert.equal(health.ok, true);
+    assert.equal(health.service, "kindred-media-api");
+    assert.equal(health.publicBucketBound, true, "KINDRED_PUBLIC R2 binding missing on live Worker");
+    assert.equal(health.cloudinaryConfigured, true, "Cloudinary env/secrets missing on live Worker");
+    assert.equal(health.signingConfigured, true, "MEDIA_SIGNING_SECRET missing on live Worker");
+  }
+);
 
+test(
+  "Live POST /media/upload rejects unauthenticated and invalid Firebase JWT requests with 401",
+  { skip: !liveBaseUrl },
+  async () => {
     const uploadUnauthRes = await fetch(`${liveBaseUrl}/media/upload`, {
       method: "POST",
       headers: {
@@ -38,7 +48,35 @@ test(
     const uploadBadTokenText = await uploadBadTokenRes.text();
     console.log("LIVE /media/upload (bad token) status:", uploadBadTokenRes.status, "body:", uploadBadTokenText);
     assert.equal(uploadBadTokenRes.status, 401);
+  }
+);
 
+test(
+  "Live POST /media/sign-url and DELETE /media/object reject unauthenticated requests with 401",
+  { skip: !liveBaseUrl },
+  async () => {
+    const signUrlUnauthRes = await fetch(`${liveBaseUrl}/media/sign-url`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ objectKey: "users/probe/chat_media/m1/test.jpg" }),
+    });
+    const signUrlUnauthText = await signUrlUnauthRes.text();
+    console.log("LIVE /media/sign-url (no auth) status:", signUrlUnauthRes.status, "body:", signUrlUnauthText);
+    assert.equal(signUrlUnauthRes.status, 401);
+
+    const deleteUnauthRes = await fetch(`${liveBaseUrl}/media/object?key=profile_pictures/probe/test.jpg`, {
+      method: "DELETE",
+    });
+    const deleteUnauthText = await deleteUnauthRes.text();
+    console.log("LIVE /media/object (no auth) status:", deleteUnauthRes.status, "body:", deleteUnauthText);
+    assert.equal(deleteUnauthRes.status, 401);
+  }
+);
+
+test(
+  "Live GET /media/public and /media/private enforce delivery and isolation guards",
+  { skip: !liveBaseUrl },
+  async () => {
     const publicMissingRes = await fetch(
       `${liveBaseUrl}/media/public/users/probe/feed_posts/nonexistent_smoke_probe.jpg`
     );
