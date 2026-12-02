@@ -1,0 +1,23 @@
+name = "kindred-media-api"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "gen-lang-client-0075373033"
+CLOUDINARY_CLOUD_NAME = ""
+PRIVATE_URL_TTL_SECONDS = "86400"
+
+[[r2_buckets]]
+binding = "KINDRED_PUBLIC"
+bucket_name = "kindred-media"
+
+# Future private bucket binding for chat attachments and verification media.
+# When you create the `kindred-private` R2 bucket in Cloudflare, uncomment below:
+# [[r2_buckets]]
+# binding = "KINDRED_PRIVATE"
+# bucket_name = "kindred-private"
+
+# Required secrets (configure via `wrangler secret put <NAME>` or Cloudflare Dashboard):
+# - CLOUDINARY_API_KEY
+# - CLOUDINARY_API_SECRET
+# - MEDIA_SIGNING_SECRET

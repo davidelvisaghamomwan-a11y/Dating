@@ -117,7 +117,7 @@ service cloud.firestore {
              (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 16)) &&
              (!('profileCompleted' in data) || data.profileCompleted is bool) &&
              (!('isVerified' in data) || data.isVerified is bool) &&
-             (!('verifiedTier' in data) || data.verifiedTier in ['', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL']);
+             (!('verifiedTier' in data) || data.verifiedTier in ['', 'BLUE_STARTER', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL', 'MODERATOR_VERIFIED']);
     }
 
     function isValidPublicProfileUsernameUpdate(inc, ext, uid, changed) {
@@ -220,7 +220,7 @@ service cloud.firestore {
              (!changed.hasAny(['pageInfo']) || (!('pageInfo' in inc) || (inc.pageInfo is string && inc.pageInfo.size() <= 100))) &&
              (!changed.hasAny(['category']) || (!('category' in inc) || (inc.category is string && inc.category.size() <= 60))) &&
              (!changed.hasAny(['isVerified']) || (!('isVerified' in inc) || inc.isVerified is bool)) &&
-             (!changed.hasAny(['verifiedTier']) || (!('verifiedTier' in inc) || inc.verifiedTier in ['', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL']));
+             (!changed.hasAny(['verifiedTier']) || (!('verifiedTier' in inc) || inc.verifiedTier in ['', 'BLUE_STARTER', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL', 'MODERATOR_VERIFIED']));
     }
 
     function isValidGeoCellProfile(data, cellId) {

@@ -1,0 +1,101 @@
+export interface R2RangeSpec {
+  offset?: number;
+  length?: number;
+  suffix?: number;
+}
+
+export interface R2HttpMetadataSpec {
+  contentType?: string;
+  cacheControl?: string;
+  contentDisposition?: string;
+}
+
+export interface R2ObjectBodyLike {
+  key: string;
+  size: number;
+  etag: string;
+  httpEtag?: string;
+  httpMetadata?: R2HttpMetadataSpec;
+  customMetadata?: Record<string, string>;
+  body?: ReadableStream<Uint8Array> | null;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface R2BucketLike {
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array> | string,
+    options?: {
+      httpMetadata?: R2HttpMetadataSpec;
+      customMetadata?: Record<string, string>;
+    }
+  ): Promise<unknown>;
+  get(
+    key: string,
+    options?: { range?: R2RangeSpec }
+  ): Promise<R2ObjectBodyLike | null>;
+  head(key: string): Promise<R2ObjectBodyLike | null>;
+  delete(keys: string | string[]): Promise<void>;
+}
+
+export interface Env {
+  KINDRED_PUBLIC: R2BucketLike;
+  KINDRED_PRIVATE?: R2BucketLike;
+  FIREBASE_PROJECT_ID: string;
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
+  MEDIA_SIGNING_SECRET?: string;
+  PRIVATE_URL_TTL_SECONDS?: string;
+  PUBLIC_WORKER_URL?: string;
+}
+
+export type MediaVisibility = "public" | "private";
+export type MediaKind = "image" | "video" | "audio";
+
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email?: string;
+  emailVerified: boolean;
+  claims: Record<string, unknown>;
+}
+
+export interface ValidatedUploadTarget {
+  objectKey: string;
+  ownerUid: string;
+  category: string;
+  visibility: MediaVisibility;
+  mediaKind: MediaKind;
+  contentType: string;
+  maxBytes: number;
+  matchId?: string;
+}
+
+export class HttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface MediaUploadResponse {
+  ok: true;
+  objectKey: string;
+  storagePath: string;
+  bucketBinding: "KINDRED_PUBLIC" | "KINDRED_PRIVATE";
+  visibility: MediaVisibility;
+  mediaKind: MediaKind;
+  contentType: string;
+  byteSize: number;
+  ownerUid: string;
+  mediaUrl: string;
+  originalUrl: string;
+  thumbnailUrl?: string;
+  cloudinaryPublicId?: string;
+  cloudinaryOptimized: boolean;
+  uploadedAt: string;
+}

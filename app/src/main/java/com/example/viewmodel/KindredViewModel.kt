@@ -882,36 +882,12 @@ class KindredViewModel(
         _optimisticVideoPostLikes
     ) { posts, blocking, deletedVideoIds, likeOverrides ->
         val blocked = blocking.allBlockedIds
-        val cleanPosts = posts
+        posts
             .filter { it.userId !in blocked && it.id !in deletedVideoIds }
             .map { post ->
                 val entry = likeOverrides[post.id]
                 if (entry == null) post else post.copy(likedByUids = applyOptimisticLikeList(post.likedByUids, entry))
-            }.toMutableList()
-
-        val hasAd = cleanPosts.any { it.isSponsored }
-        if (!hasAd) {
-            val sampleAd = VideoPost(
-                id = "kindred_sponsored_ad_pro_1",
-                userId = "kindred_sponsor_uid",
-                authorName = "Kindred Pro Studio",
-                authorPhoto = "https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=200",
-                authorCountry = "US",
-                caption = "Level up your creative workflow with Kindred Pro tools. Get verified, unlock advanced reach, and connect worldwide! 🚀✨ #Sponsored #KindredPro",
-                mediaDataUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-                thumbnailDataUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600",
-                isSponsored = true,
-                sponsorCtaLabel = "Shop Now",
-                sponsorUrl = "https://www.kindredapp.example/shop",
-                sponsorBrandName = "Kindred Pro"
-            )
-            if (cleanPosts.isNotEmpty()) {
-                cleanPosts.add(1.coerceAtMost(cleanPosts.size), sampleAd)
-            } else {
-                cleanPosts.add(sampleAd)
             }
-        }
-        cleanPosts
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),

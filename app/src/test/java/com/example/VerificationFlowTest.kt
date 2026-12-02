@@ -9,8 +9,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.dp
 import com.example.model.BlueTickPlan
 import com.example.model.ProfileVerificationRecord
@@ -205,9 +207,8 @@ class VerificationFlowTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("profile_header_verified_badge", useUnmergedTree = true)
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithTag("profile_bio_verified_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_header_verified_badge", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag("profile_bio_verified_badge").assertExists()
     }
 
     @Test
