@@ -130,6 +130,7 @@ import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.ProfileSearchSheet
 import com.example.ui.screens.ActiveUsersScreen
 import com.example.ui.screens.ActivityNotificationsScreen
+import com.example.ui.screens.AdminActivityLogScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EditProfileScreen
