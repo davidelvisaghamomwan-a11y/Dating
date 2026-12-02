@@ -205,7 +205,8 @@ class VerificationFlowTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("profile_header_verified_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_header_verified_badge", useUnmergedTree = true)
+            .assertIsDisplayed()
         composeTestRule.onNodeWithTag("profile_bio_verified_badge").assertIsDisplayed()
     }
 
