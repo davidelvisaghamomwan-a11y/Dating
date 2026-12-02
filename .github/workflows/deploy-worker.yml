@@ -38,12 +38,31 @@ jobs:
       - name: Run Worker unit tests
         run: npm test
 
-      - name: Verify Cloudflare API credentials are configured
+      - name: Verify Cloudflare API credentials and service access
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::error::Missing GitHub repository secret CLOUDFLARE_API_TOKEN. Add CLOUDFLARE_API_TOKEN (with Workers Scripts Edit permission) in Settings -> Secrets and variables -> Actions."
+            echo "::error::Missing GitHub repository secret CLOUDFLARE_API_TOKEN. Add CLOUDFLARE_API_TOKEN (Account -> Workers Scripts: Edit, Account Settings: Read) in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing GitHub repository secret CLOUDFLARE_ACCOUNT_ID. Add your Cloudflare Account ID in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          ACCOUNT_ID_TRIMMED="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          if [ "$ACCOUNT_ID_TRIMMED" != "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID secret contains leading/trailing whitespace or newlines. Re-save it cleanly in GitHub Actions Secrets."
+            exit 1
+          fi
+          npx wrangler whoami || true
+          STATUS_CODE="$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID_TRIMMED}/workers/services/kindred-media-api")"
+          echo "Cloudflare service access HTTP check: ${STATUS_CODE}"
+          if [ "$STATUS_CODE" = "401" ] || [ "$STATUS_CODE" = "403" ]; then
+            echo "::error::Cloudflare API returned HTTP ${STATUS_CODE} for Worker service kindred-media-api. Ensure CLOUDFLARE_API_TOKEN has Account -> Workers Scripts: Edit (and Account Settings: Read, Workers R2 Storage: Edit) scoped to this account (not restricted to a mismatched service), and verify CLOUDFLARE_ACCOUNT_ID matches the account owning kindred-media-api."
             exit 1
           fi
 
