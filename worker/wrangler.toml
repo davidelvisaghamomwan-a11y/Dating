@@ -4,7 +4,8 @@ compatibility_date = "2026-01-01"
 
 [vars]
 FIREBASE_PROJECT_ID = "gen-lang-client-0075373033"
-CLOUDINARY_CLOUD_NAME = ""
+# Configured in Cloudflare Dashboard Variables (avoid blanking it out during `wrangler deploy`):
+# CLOUDINARY_CLOUD_NAME = ""
 PRIVATE_URL_TTL_SECONDS = "86400"
 
 [[r2_buckets]]
