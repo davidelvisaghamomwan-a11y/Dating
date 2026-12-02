@@ -365,6 +365,7 @@ class SocialAndMediaRepository(
     private data class ResolvedVideoUpload(
         val inlineMediaUrl: String? = null,
         val storagePath: String? = null,
+        val thumbnailUrl: String? = null,
         val chunks: List<String> = emptyList()
     )
 
@@ -433,7 +434,8 @@ class SocialAndMediaRepository(
             onSuccess = { meta ->
                 ResolvedVideoUpload(
                     inlineMediaUrl = meta.downloadUrl,
-                    storagePath = meta.storagePath.takeIf { it.startsWith("users/") }
+                    storagePath = meta.storagePath.takeIf { it.startsWith("users/") },
+                    thumbnailUrl = meta.thumbnailUrl?.takeIf { it.isNotBlank() }
                 )
             },
             onFailure = { err ->
@@ -1019,10 +1021,14 @@ class SocialAndMediaRepository(
                     )
                 }
 
-                val thumbRes = resolveThumbnailForFirestoreOrCloud(
-                    rawThumbnail = prepared.thumbnailDataUrl,
-                    remotePath = CloudMediaStorageService.buildUserPath(uid, "profile_videos", "${videoRef.id}_thumb.jpg")
-                )
+                val thumbRes = if (!resolvedVideo.thumbnailUrl.isNullOrBlank()) {
+                    ResolvedImageUpload(url = resolvedVideo.thumbnailUrl.take(2048), storagePath = null)
+                } else {
+                    resolveThumbnailForFirestoreOrCloud(
+                        rawThumbnail = prepared.thumbnailDataUrl,
+                        remotePath = CloudMediaStorageService.buildUserPath(uid, "profile_videos", "${videoRef.id}_thumb.jpg")
+                    )
+                }
                 onProgress(0.96f)
 
                 val payload = mutableMapOf<String, Any>(
@@ -1251,10 +1257,14 @@ class SocialAndMediaRepository(
                     onProgress = { onProgress(it * 0.85f) }
                 )
 
-                val thumbRes = resolveThumbnailForFirestoreOrCloud(
-                    rawThumbnail = prepared.thumbnailDataUrl,
-                    remotePath = CloudMediaStorageService.buildUserPath(uid, "stories", "${storyRef.id}_thumb.jpg")
-                )
+                val thumbRes = if (!resolvedVideo.thumbnailUrl.isNullOrBlank()) {
+                    ResolvedImageUpload(url = resolvedVideo.thumbnailUrl.take(2048), storagePath = null)
+                } else {
+                    resolveThumbnailForFirestoreOrCloud(
+                        rawThumbnail = prepared.thumbnailDataUrl,
+                        remotePath = CloudMediaStorageService.buildUserPath(uid, "stories", "${storyRef.id}_thumb.jpg")
+                    )
+                }
                 onProgress(0.94f)
 
                 if (resolvedVideo.chunks.isNotEmpty()) {
@@ -1695,10 +1705,14 @@ class SocialAndMediaRepository(
                     )
                 }
 
-                val thumbRes = resolveThumbnailForFirestoreOrCloud(
-                    rawThumbnail = prepared.thumbnailDataUrl,
-                    remotePath = CloudMediaStorageService.buildUserPath(uid, "reels", "${postRef.id}_thumb.jpg")
-                )
+                val thumbRes = if (!resolvedVideo.thumbnailUrl.isNullOrBlank()) {
+                    ResolvedImageUpload(url = resolvedVideo.thumbnailUrl.take(2048), storagePath = null)
+                } else {
+                    resolveThumbnailForFirestoreOrCloud(
+                        rawThumbnail = prepared.thumbnailDataUrl,
+                        remotePath = CloudMediaStorageService.buildUserPath(uid, "reels", "${postRef.id}_thumb.jpg")
+                    )
+                }
                 onProgress(0.95f)
 
                 val payload = mutableMapOf<String, Any>(
@@ -2107,10 +2121,14 @@ class SocialAndMediaRepository(
                         )
                     }
 
-                    val thumbRes = resolveThumbnailForFirestoreOrCloud(
-                        rawThumbnail = preparedVideo.thumbnailDataUrl,
-                        remotePath = CloudMediaStorageService.buildUserPath(uid, "feed_posts", "${postId}_thumb.jpg")
-                    )
+                    val thumbRes = if (!resolvedVideo.thumbnailUrl.isNullOrBlank()) {
+                        ResolvedImageUpload(url = resolvedVideo.thumbnailUrl.take(2048), storagePath = null)
+                    } else {
+                        resolveThumbnailForFirestoreOrCloud(
+                            rawThumbnail = preparedVideo.thumbnailDataUrl,
+                            remotePath = CloudMediaStorageService.buildUserPath(uid, "feed_posts", "${postId}_thumb.jpg")
+                        )
+                    }
                     onProgress(0.95f)
 
                     if (!resolvedVideo.inlineMediaUrl.isNullOrBlank()) {

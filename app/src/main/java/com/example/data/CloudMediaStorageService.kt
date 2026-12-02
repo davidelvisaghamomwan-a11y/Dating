@@ -32,30 +32,54 @@ import java.net.URL
 data class CloudUploadResult(
     val downloadUrl: String,
     val storagePath: String,
-    val bucketName: String = ""
+    val bucketName: String = "",
+    val thumbnailUrl: String? = null,
+    val originalUrl: String? = null,
+    val visibility: String = "public",
+    val cloudinaryOptimized: Boolean = false,
+    val byteSize: Long = 0L
 )
 
 /**
- * Cloud object-storage gateway backed by Firebase Storage.
- *
- * Guarantees:
- * - Explicit bucket verification against google-services.json (`FirebaseOptions.storageBucket`)
- *   with single fallback probe across `.firebasestorage.app` <-> `.appspot.com` if 404.
- * - Authenticated user + ID token validation prior to upload.
- * - Progress callbacks via [UploadTask.addOnProgressListener].
- * - Verified upload completion (`isSuccessful && bytesTransferred > 0`) before requesting
- *   `snapshot.storage.downloadUrl` on the exact same [StorageReference].
- * - Strict timeout guard with active task cancellation on timeout.
+ * Unified media storage gateway backed primarily by Kindred's Cloudflare Worker
+ * (`kindred-media-api` -> R2 `KINDRED_PUBLIC` / `KINDRED_PRIVATE` + Cloudinary),
+ * preserving Firebase Storage fallback while `MEDIA_API_BASE_URL` is unconfigured
+ * or pre-migration assets are still referenced.
  */
 class CloudMediaStorageService(
     private val authProvider: () -> FirebaseAuth = { Firebase.auth },
-    private val storageProvider: () -> FirebaseStorage = { Firebase.storage }
+    private val storageProvider: () -> FirebaseStorage = { Firebase.storage },
+    private val currentUidProvider: () -> String? = { authProvider().currentUser?.uid },
+    private val workerApiClient: KindredMediaApiClient = KindredMediaApiClient(
+        idTokenProvider = { forceRefresh ->
+            authProvider().currentUser?.getIdToken(forceRefresh)?.await()?.token
+        }
+    )
 ) {
     private data class StoragePrerequisites(
         val uid: String,
         val app: FirebaseApp,
         val primaryBucket: String,
         val primaryStorage: FirebaseStorage
+    )
+
+    private fun requireAuthenticatedUid(): String {
+        val uid = currentUidProvider()?.trim().orEmpty()
+        if (uid.isBlank()) {
+            throw IllegalStateException("Authentication required: please sign in before uploading media.")
+        }
+        return uid
+    }
+
+    private fun WorkerMediaUploadResponse.toCloudUploadResult(): CloudUploadResult = CloudUploadResult(
+        downloadUrl = mediaUrl,
+        storagePath = storagePath,
+        bucketName = bucketBinding,
+        thumbnailUrl = thumbnailUrl,
+        originalUrl = originalUrl,
+        visibility = visibility,
+        cloudinaryOptimized = cloudinaryOptimized,
+        byteSize = byteSize
     )
 
     private fun normalizeBucketName(rawBucket: String?): String {
@@ -239,6 +263,7 @@ class CloudMediaStorageService(
         cacheControl: String = DEFAULT_MEDIA_CACHE_CONTROL,
         deleteLocalFileAfterUpload: Boolean = false,
         timeoutMs: Long = UPLOAD_TIMEOUT_MS,
+        participantUids: List<String> = emptyList(),
         onProgress: (Float) -> Unit = {}
     ): Result<CloudUploadResult> = withContext(Dispatchers.IO) {
         try {
@@ -246,6 +271,25 @@ class CloudMediaStorageService(
                 val err = IllegalArgumentException("Media file is missing or empty.")
                 Log.e(TAG, "uploadFile rejected for $remotePath: empty file", err)
                 return@withContext Result.failure(err)
+            }
+            if (workerApiClient.isConfigured()) {
+                val uid = requireAuthenticatedUid()
+                val scopedPath = normalizeStoragePath(remotePath, uid)
+                val workerRes = workerApiClient.uploadFileMultipart(
+                    file = file,
+                    objectKey = scopedPath,
+                    contentType = contentType,
+                    participantUids = participantUids,
+                    timeoutMs = timeoutMs,
+                    onProgress = onProgress
+                )
+                return@withContext workerRes.map { res ->
+                    Log.i(
+                        TAG,
+                        "Worker uploadFile succeeded: bucket=${res.bucketBinding}, path=${res.storagePath}, visibility=${res.visibility}, cloudinary=${res.cloudinaryOptimized}"
+                    )
+                    res.toCloudUploadResult()
+                }
             }
             val prereqs = validatePrerequisites()
             val scopedPath = normalizeStoragePath(remotePath, prereqs.uid)
@@ -276,7 +320,7 @@ class CloudMediaStorageService(
         } catch (e: Exception) {
             val msg = formatUploadError(e)
             Log.e(TAG, "uploadFile failed for path=$remotePath: $msg", e)
-            Result.failure(IllegalStateException(msg, e))
+            Result.failure(if (e is WorkerMediaException) e else IllegalStateException(msg, e))
         } finally {
             if (deleteLocalFileAfterUpload) {
                 cleanupTempFileBestEffort(file)
@@ -291,6 +335,7 @@ class CloudMediaStorageService(
         cacheControl: String = DEFAULT_MEDIA_CACHE_CONTROL,
         deleteLocalFileAfterUpload: Boolean = false,
         timeoutMs: Long = UPLOAD_TIMEOUT_MS,
+        participantUids: List<String> = emptyList(),
         onProgress: (Float) -> Unit = {}
     ): Result<String> = uploadFileWithMeta(
         file = file,
@@ -299,6 +344,7 @@ class CloudMediaStorageService(
         cacheControl = cacheControl,
         deleteLocalFileAfterUpload = deleteLocalFileAfterUpload,
         timeoutMs = timeoutMs,
+        participantUids = participantUids,
         onProgress = onProgress
     ).map { it.downloadUrl }
 
@@ -308,6 +354,7 @@ class CloudMediaStorageService(
         contentType: String,
         cacheControl: String = DEFAULT_MEDIA_CACHE_CONTROL,
         timeoutMs: Long = UPLOAD_TIMEOUT_MS,
+        participantUids: List<String> = emptyList(),
         onProgress: (Float) -> Unit = {}
     ): Result<CloudUploadResult> = withContext(Dispatchers.IO) {
         if (bytes.isEmpty()) {
@@ -316,6 +363,25 @@ class CloudMediaStorageService(
             return@withContext Result.failure(err)
         }
         try {
+            if (workerApiClient.isConfigured()) {
+                val uid = requireAuthenticatedUid()
+                val scopedPath = normalizeStoragePath(remotePath, uid)
+                val workerRes = workerApiClient.uploadBytesMultipart(
+                    bytes = bytes,
+                    objectKey = scopedPath,
+                    contentType = contentType,
+                    participantUids = participantUids,
+                    timeoutMs = timeoutMs,
+                    onProgress = onProgress
+                )
+                return@withContext workerRes.map { res ->
+                    Log.i(
+                        TAG,
+                        "Worker uploadBytes succeeded: bucket=${res.bucketBinding}, path=${res.storagePath}, visibility=${res.visibility}, cloudinary=${res.cloudinaryOptimized}"
+                    )
+                    res.toCloudUploadResult()
+                }
+            }
             val prereqs = validatePrerequisites()
             val scopedPath = normalizeStoragePath(remotePath, prereqs.uid)
             val metadata = buildMediaMetadata(
@@ -344,7 +410,7 @@ class CloudMediaStorageService(
         } catch (e: Exception) {
             val msg = formatUploadError(e)
             Log.e(TAG, "uploadBytes failed for path=$remotePath: $msg", e)
-            Result.failure(IllegalStateException(msg, e))
+            Result.failure(if (e is WorkerMediaException) e else IllegalStateException(msg, e))
         }
     }
 
@@ -354,6 +420,7 @@ class CloudMediaStorageService(
         contentType: String,
         cacheControl: String = DEFAULT_MEDIA_CACHE_CONTROL,
         timeoutMs: Long = UPLOAD_TIMEOUT_MS,
+        participantUids: List<String> = emptyList(),
         onProgress: (Float) -> Unit = {}
     ): Result<String> = uploadBytesWithMeta(
         bytes = bytes,
@@ -361,6 +428,7 @@ class CloudMediaStorageService(
         contentType = contentType,
         cacheControl = cacheControl,
         timeoutMs = timeoutMs,
+        participantUids = participantUids,
         onProgress = onProgress
     ).map { it.downloadUrl }
 
@@ -372,6 +440,7 @@ class CloudMediaStorageService(
         cacheControl: String = DEFAULT_MEDIA_CACHE_CONTROL,
         deleteLocalFileAfterUpload: Boolean = false,
         timeoutMs: Long = UPLOAD_TIMEOUT_MS,
+        participantUids: List<String> = emptyList(),
         onProgress: (Float) -> Unit = {}
     ): Result<CloudUploadResult> {
         val clean = rawDataUrlOrRemoteUrl.trim()
@@ -397,6 +466,7 @@ class CloudMediaStorageService(
                 cacheControl = cacheControl,
                 deleteLocalFileAfterUpload = deleteLocalFileAfterUpload,
                 timeoutMs = timeoutMs,
+                participantUids = participantUids,
                 onProgress = onProgress
             )
         }
@@ -416,6 +486,7 @@ class CloudMediaStorageService(
                     contentType = detectedType,
                     cacheControl = cacheControl,
                     timeoutMs = timeoutMs,
+                    participantUids = participantUids,
                     onProgress = onProgress
                 )
             } catch (e: CancellationException) {
@@ -423,7 +494,7 @@ class CloudMediaStorageService(
             } catch (e: Exception) {
                 val msg = formatUploadError(e)
                 Log.e(TAG, "ensureRemoteMediaUrl decode/upload failed for path=$remotePath: $msg", e)
-                Result.failure(IllegalStateException(msg, e))
+                Result.failure(if (e is WorkerMediaException) e else IllegalStateException(msg, e))
             }
         }
     }
@@ -435,6 +506,7 @@ class CloudMediaStorageService(
         cacheControl: String = DEFAULT_MEDIA_CACHE_CONTROL,
         deleteLocalFileAfterUpload: Boolean = false,
         timeoutMs: Long = UPLOAD_TIMEOUT_MS,
+        participantUids: List<String> = emptyList(),
         onProgress: (Float) -> Unit = {}
     ): Result<String> = ensureRemoteMediaUrlWithMeta(
         rawDataUrlOrRemoteUrl = rawDataUrlOrRemoteUrl,
@@ -443,16 +515,33 @@ class CloudMediaStorageService(
         cacheControl = cacheControl,
         deleteLocalFileAfterUpload = deleteLocalFileAfterUpload,
         timeoutMs = timeoutMs,
+        participantUids = participantUids,
         onProgress = onProgress
     ).map { it.downloadUrl }
+
+    suspend fun refreshSignedPrivateUrl(storagePath: String): Result<String> {
+        val cleanPath = storagePath.trim().trimStart('/').replace(Regex("/+"), "/")
+        if (cleanPath.isBlank()) {
+            return Result.failure(IllegalArgumentException("Storage path is empty."))
+        }
+        return workerApiClient.refreshSignedPrivateUrl(cleanPath)
+    }
 
     suspend fun deleteFileIfOwned(storagePath: String?): Boolean = withContext(Dispatchers.IO) {
         val cleanPath = storagePath?.trim()?.trimStart('/')?.replace(Regex("/+"), "/").orEmpty()
         if (cleanPath.isBlank()) return@withContext true
-        val uid = authProvider().currentUser?.uid?.trim().orEmpty()
+        val uid = currentUidProvider()?.trim().orEmpty()
         val isOwned = cleanPath.startsWith("users/$uid/") || cleanPath.startsWith("profile_pictures/$uid/")
         if (uid.isBlank() || !isOwned) {
             return@withContext false
+        }
+        if (workerApiClient.isConfigured()) {
+            val workerDeleted = workerApiClient.deleteObject(cleanPath).getOrElse { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Worker deleteFileIfOwned failed for $cleanPath", err)
+                false
+            }
+            if (workerDeleted) return@withContext true
         }
         try {
             val prereqs = validatePrerequisites()
@@ -503,11 +592,21 @@ class CloudMediaStorageService(
     companion object {
         const val TAG = "KindredMediaUpload"
         const val DEFAULT_MEDIA_CACHE_CONTROL = "public, max-age=31536000"
-        const val UPLOAD_TIMEOUT_MS = 60_000L
+        const val UPLOAD_TIMEOUT_MS = 90_000L
         const val DOWNLOAD_TIMEOUT_MS = 30_000L
         const val MAX_INLINE_FIRESTORE_BYTES = 640_000
         const val MAX_INLINE_FIRESTORE_MEDIA_CHARS = 900_000
         const val MAX_INLINE_FIRESTORE_PHOTO_LIST_CHARS = 175_000
+
+        private val sharedDownloadClient: KindredMediaApiClient by lazy {
+            KindredMediaApiClient(
+                idTokenProvider = { forceRefresh ->
+                    runCatching {
+                        Firebase.auth.currentUser?.getIdToken(forceRefresh)?.await()?.token
+                    }.getOrNull()
+                }
+            )
+        }
 
         fun buildMediaMetadata(
             contentType: String,
@@ -558,6 +657,12 @@ class CloudMediaStorageService(
         }
 
         fun isStorageUnavailableError(error: Throwable): Boolean {
+            val workerEx = generateSequence(error) { it.cause }
+                .filterIsInstance<WorkerMediaException>()
+                .firstOrNull()
+            if (workerEx != null) {
+                return workerEx.errorCode == "WORKER_URL_NOT_CONFIGURED"
+            }
             val storageEx = generateSequence(error) { it.cause }
                 .filterIsInstance<StorageException>()
                 .firstOrNull()
@@ -604,7 +709,13 @@ class CloudMediaStorageService(
             documentPath: String? = null
         ): String {
             if (error is TimeoutCancellationException) {
-                return "Upload timed out after 60 seconds. Check your internet connection and try again."
+                return "Upload timed out. Check your internet connection and try again."
+            }
+            val workerEx = generateSequence(error) { it.cause }
+                .filterIsInstance<WorkerMediaException>()
+                .firstOrNull()
+            if (workerEx != null) {
+                return workerEx.message
             }
             val storageEx = generateSequence(error) { it.cause }
                 .filterIsInstance<StorageException>()
@@ -702,6 +813,9 @@ class CloudMediaStorageService(
             url: String,
             timeoutMs: Long = DOWNLOAD_TIMEOUT_MS
         ): Result<ByteArray> = withContext(Dispatchers.IO) {
+            if (KindredMediaConfig.isPrivateMediaUrl(url) && sharedDownloadClient.isConfigured()) {
+                return@withContext sharedDownloadClient.downloadBytesAuthorized(url, timeoutMs)
+            }
             var connection: HttpURLConnection? = null
             try {
                 val bytes = withTimeout(timeoutMs) {
@@ -748,6 +862,9 @@ class CloudMediaStorageService(
             targetFile: File,
             timeoutMs: Long = DOWNLOAD_TIMEOUT_MS
         ): Result<File> = withContext(Dispatchers.IO) {
+            if (KindredMediaConfig.isPrivateMediaUrl(url) && sharedDownloadClient.isConfigured()) {
+                return@withContext sharedDownloadClient.downloadToFileAuthorized(url, targetFile, timeoutMs)
+            }
             var connection: HttpURLConnection? = null
             var tempFile: File? = null
             try {

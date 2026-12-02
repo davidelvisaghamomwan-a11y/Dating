@@ -57,6 +57,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -1323,6 +1324,21 @@ class KindredViewModel(
     private val _uploadProgress = MutableStateFlow<Float?>(null)
     val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
 
+    private var activeMediaUploadJob: Job? = null
+
+    fun cancelActiveMediaUpload() {
+        val job = activeMediaUploadJob ?: return
+        activeMediaUploadJob = null
+        if (job.isActive) {
+            job.cancel(CancellationException(USER_CANCELLED_UPLOAD_REASON))
+        }
+        _uploadProgress.value = null
+        _isUploadingMedia.value = false
+        _isVideoUploading.value = false
+        _isBusy.value = false
+        _actionStatusMessage.value = "Upload cancelled"
+    }
+
     private val profileBootstrapAttempted = AtomicBoolean(false)
 
     private val _pushAlerts = MutableSharedFlow<KindredPushAlert>(extraBufferCapacity = 16)
@@ -1749,7 +1765,7 @@ class KindredViewModel(
         replyToType: String? = null
     ) {
         val hasMediaAttachment = preparedVideo != null || !mediaDataUrl.isNullOrBlank()
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             if (hasMediaAttachment) {
                 _isUploadingMedia.value = true
                 _uploadProgress.value = 0f
@@ -1786,6 +1802,9 @@ class KindredViewModel(
                 Log.e(CloudMediaStorageService.TAG, "sendMessage timed out", e)
                 _actionStatusMessage.value = msg
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -1793,10 +1812,16 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
             } finally {
                 if (hasMediaAttachment) {
+                    if (activeMediaUploadJob === coroutineContext[Job]) {
+                        activeMediaUploadJob = null
+                    }
                     _uploadProgress.value = null
                     _isUploadingMedia.value = false
                 }
             }
+        }
+        if (hasMediaAttachment) {
+            activeMediaUploadJob = job
         }
     }
 
@@ -2089,10 +2114,11 @@ class KindredViewModel(
         profileCompleted: Boolean = true,
         onComplete: () -> Unit = {}
     ) {
-        viewModelScope.launch {
+        val hasMedia = profilePhotos.isNotEmpty() || !photoDataUrl.isNullOrBlank()
+        val job = viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
-            if (profilePhotos.isNotEmpty() || !photoDataUrl.isNullOrBlank()) {
+            if (hasMedia) {
                 _uploadProgress.value = 0f
             }
             try {
@@ -2133,16 +2159,25 @@ class KindredViewModel(
                 Log.e(CloudMediaStorageService.TAG, "saveProfile timed out", e)
                 _actionStatusMessage.value = msg
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
                 Log.e(CloudMediaStorageService.TAG, "saveProfile error: $msg", e)
                 _actionStatusMessage.value = msg
             } finally {
+                if (hasMedia && activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isBusy.value = false
             }
+        }
+        if (hasMedia) {
+            activeMediaUploadJob = job
         }
     }
 
@@ -2178,7 +2213,7 @@ class KindredViewModel(
                 )
             }
         } else null
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
             if (profilePhotos.isNotEmpty()) {
@@ -2241,6 +2276,13 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onCompleteResult?.invoke(false, msg)
             } catch (e: CancellationException) {
+                if (photoToken != null && _optimisticProfilePhotoOverride.value?.token == photoToken) {
+                    _optimisticProfilePhotoOverride.value = null
+                }
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onCompleteResult?.invoke(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 if (photoToken != null && _optimisticProfilePhotoOverride.value?.token == photoToken) {
@@ -2251,6 +2293,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onCompleteResult?.invoke(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isBusy.value = false
@@ -2274,7 +2319,7 @@ class KindredViewModel(
             token = photoToken,
             photoUrl = cleanPhoto
         )
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
             _uploadProgress.value = 0.05f
@@ -2325,6 +2370,13 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
+                if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
+                    _optimisticProfilePhotoOverride.value = null
+                }
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onComplete(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
@@ -2338,6 +2390,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _isUploadingMedia.value = false
                 _isBusy.value = false
                 _uploadProgress.value = null
@@ -2491,7 +2546,7 @@ class KindredViewModel(
         prepared: PreparedVideoUpload,
         onComplete: (Boolean, String?) -> Unit
     ) {
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isVideoUploading.value = true
             _isUploadingMedia.value = true
@@ -2517,6 +2572,10 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onComplete(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -2524,6 +2583,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isVideoUploading.value = false
@@ -2574,7 +2636,7 @@ class KindredViewModel(
         onComplete: (Boolean, String?) -> Unit
     ) {
         val snap = (dashboardState.value as? UiState.Success)?.data
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
             _uploadProgress.value = 0f
@@ -2604,6 +2666,10 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onComplete(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -2611,6 +2677,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isBusy.value = false
@@ -2634,7 +2703,7 @@ class KindredViewModel(
         onComplete: (Boolean, String?) -> Unit
     ) {
         val snap = (dashboardState.value as? UiState.Success)?.data
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isVideoUploading.value = true
             _isUploadingMedia.value = true
@@ -2665,6 +2734,10 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onComplete(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -2672,6 +2745,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isVideoUploading.value = false
@@ -2806,7 +2882,7 @@ class KindredViewModel(
         items: List<StoryItem>,
         onDone: (Boolean, String?) -> Unit
     ) {
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
             _uploadProgress.value = 0f
@@ -2831,6 +2907,10 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onDone(false, msg)
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onDone(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -2838,6 +2918,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onDone(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isBusy.value = false
@@ -2871,7 +2954,7 @@ class KindredViewModel(
         onComplete: (Boolean, String?) -> Unit
     ) {
         val snap = (dashboardState.value as? UiState.Success)?.data
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isBusy.value = true
             _isVideoUploading.value = true
             _isUploadingMedia.value = true
@@ -2902,6 +2985,10 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onComplete(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -2909,6 +2996,9 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isVideoUploading.value = false
@@ -3055,7 +3145,7 @@ class KindredViewModel(
     ) {
         val snap = (dashboardState.value as? UiState.Success)?.data
         val hasMedia = preparedVideo != null || !photoDataUrl.isNullOrBlank() || photoUrls.isNotEmpty()
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             _isBusy.value = true
             _isUploadingMedia.value = true
             if (hasMedia) _uploadProgress.value = 0f
@@ -3090,6 +3180,10 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onComplete(false, "Upload cancelled")
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -3097,11 +3191,17 @@ class KindredViewModel(
                 _actionStatusMessage.value = msg
                 onComplete(false, msg)
             } finally {
+                if (hasMedia && activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
                 _uploadProgress.value = null
                 _isUploadingMedia.value = false
                 _isVideoUploading.value = false
                 _isBusy.value = false
             }
+        }
+        if (hasMedia) {
+            activeMediaUploadJob = job
         }
     }
 
@@ -3283,17 +3383,29 @@ class KindredViewModel(
     }
 
     fun submitVerificationSelfie(selfieDataUrl: String, onDone: (Boolean, String?) -> Unit = { _, _ -> }) {
-        viewModelScope.launch {
+        activeMediaUploadJob = viewModelScope.launch {
             _isUploadingMedia.value = true
-            val res = socialRepo.uploadAndSaveSelfieVerification(currentUserId, selfieDataUrl)
-            _isUploadingMedia.value = false
-            res.onSuccess {
-                _actionStatusMessage.value = "Live selfie saved for verification"
-                onDone(true, null)
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Selfie upload failed"
-                _actionStatusMessage.value = msg
-                onDone(false, msg)
+            try {
+                val res = socialRepo.uploadAndSaveSelfieVerification(currentUserId, selfieDataUrl)
+                res.onSuccess {
+                    _actionStatusMessage.value = "Live selfie saved for verification"
+                    onDone(true, null)
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Selfie upload failed"
+                    _actionStatusMessage.value = msg
+                    onDone(false, msg)
+                }
+            } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _actionStatusMessage.value = "Upload cancelled"
+                    onDone(false, "Upload cancelled")
+                }
+                throw e
+            } finally {
+                if (activeMediaUploadJob === coroutineContext[Job]) {
+                    activeMediaUploadJob = null
+                }
+                _isUploadingMedia.value = false
             }
         }
     }
@@ -3508,5 +3620,6 @@ class KindredViewModel(
     private companion object {
         const val TAG = "KindredVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val USER_CANCELLED_UPLOAD_REASON = "Media upload cancelled by user."
     }
 }

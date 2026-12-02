@@ -21,6 +21,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -172,6 +173,19 @@ class ChatViewModel(
     private val _uploadProgress = MutableStateFlow<Float?>(null)
     val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
 
+    private var activeMediaUploadJob: Job? = null
+
+    fun cancelActiveMediaUpload() {
+        val job = activeMediaUploadJob ?: return
+        activeMediaUploadJob = null
+        if (job.isActive) {
+            job.cancel(CancellationException(USER_CANCELLED_UPLOAD_REASON))
+        }
+        _uploadProgress.value = null
+        _isUploadingMedia.value = false
+        _statusError.value = "Upload cancelled"
+    }
+
     fun retry() {
         _retryNonce.value += 1
     }
@@ -196,7 +210,7 @@ class ChatViewModel(
         replyToType: String? = null
     ) {
         val hasMediaAttachment = preparedVideo != null || !mediaDataUrl.isNullOrBlank()
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             if (hasMediaAttachment) {
                 _isUploadingMedia.value = true
                 _uploadProgress.value = 0f
@@ -233,6 +247,9 @@ class ChatViewModel(
                 Log.e(CloudMediaStorageService.TAG, "ChatViewModel sendMessage timed out", e)
                 _statusError.value = msg
             } catch (e: CancellationException) {
+                if (e.message == USER_CANCELLED_UPLOAD_REASON) {
+                    _statusError.value = "Upload cancelled"
+                }
                 throw e
             } catch (e: Exception) {
                 val msg = CloudMediaStorageService.formatUploadError(e)
@@ -240,10 +257,16 @@ class ChatViewModel(
                 _statusError.value = msg
             } finally {
                 if (hasMediaAttachment) {
+                    if (activeMediaUploadJob === coroutineContext[Job]) {
+                        activeMediaUploadJob = null
+                    }
                     _uploadProgress.value = null
                     _isUploadingMedia.value = false
                 }
             }
+        }
+        if (hasMediaAttachment) {
+            activeMediaUploadJob = job
         }
     }
 
@@ -411,5 +434,6 @@ class ChatViewModel(
     private companion object {
         const val TAG = "ChatViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val USER_CANCELLED_UPLOAD_REASON = "Media upload cancelled by user."
     }
 }

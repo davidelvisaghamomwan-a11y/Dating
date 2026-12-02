@@ -35,6 +35,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -2134,6 +2135,7 @@ class KindredRepository(
                         file = preparedVideo.localCachedFile,
                         remotePath = videoRemotePath,
                         contentType = preparedVideo.mimeType,
+                        participantUids = sortedParticipants,
                         onProgress = { p -> onProgress((p * 0.85f).coerceIn(0f, 0.85f)) }
                     )
                     var videoChunkCount = 0L
@@ -2194,6 +2196,7 @@ class KindredRepository(
                                 rawDataUrlOrRemoteUrl = rawThumb,
                                 remotePath = thumbPath,
                                 defaultContentType = "image/jpeg",
+                                participantUids = sortedParticipants,
                                 onProgress = { p -> onProgress((0.85f + p * 0.15f).coerceIn(0.85f, 1f)) }
                             )
                             thumbRes.fold(
@@ -2235,6 +2238,7 @@ class KindredRepository(
                                 rawDataUrlOrRemoteUrl = cleanMedia,
                                 remotePath = voicePath,
                                 defaultContentType = "audio/mp4",
+                                participantUids = sortedParticipants,
                                 onProgress = onProgress
                             )
                             uploaded.fold(
@@ -2272,6 +2276,7 @@ class KindredRepository(
                                 rawDataUrlOrRemoteUrl = cleanMedia,
                                 remotePath = photoPath,
                                 defaultContentType = "image/jpeg",
+                                participantUids = sortedParticipants,
                                 onProgress = onProgress
                             )
                             uploaded.fold(
@@ -2460,6 +2465,13 @@ class KindredRepository(
             val matchRef = db.collection("matches").document(matchId)
             val msgRef = matchRef.collection("messages").document(messageId)
             docPath = msgRef.path
+            val existingSnap = runCatching {
+                withTimeoutOrNull(1_500L) { msgRef.get(Source.DEFAULT).await() }
+            }.getOrNull()
+            val mediaPathsToDelete = listOfNotNull(
+                existingSnap?.getString("mediaStoragePath")?.trim()?.takeIf { it.isNotBlank() },
+                existingSnap?.getString("thumbnailStoragePath")?.trim()?.takeIf { it.isNotBlank() }
+            ).distinct()
             val batch = db.batch()
             batch.update(
                 msgRef,
@@ -2484,6 +2496,13 @@ class KindredRepository(
                 )
             }
             batch.commit().await()
+            if (mediaPathsToDelete.isNotEmpty()) {
+                withTimeoutOrNull(4_000L) {
+                    mediaPathsToDelete.forEach { path ->
+                        runCatching { cloudStorage.deleteFileIfOwned(path) }
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

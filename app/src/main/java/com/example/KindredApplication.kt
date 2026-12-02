@@ -6,9 +6,12 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.KindredMediaApiClient
 import com.example.security.configureAppCheck
 import com.example.util.MediaImageHelper
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.tasks.await
 import java.io.File
 
 /**
@@ -19,7 +22,16 @@ import java.io.File
 class KindredApplication : Application(), ImageLoaderFactory {
 
     private val sharedImageLoader: ImageLoader by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val authenticatedOkHttp = KindredMediaApiClient(
+            idTokenProvider = { forceRefresh ->
+                runCatching {
+                    FirebaseAuth.getInstance().currentUser?.getIdToken(forceRefresh)?.await()?.token
+                }.getOrNull()
+            }
+        ).buildAuthenticatedImageClient()
+
         val builder = ImageLoader.Builder(applicationContext)
+            .okHttpClient(authenticatedOkHttp)
             .memoryCache {
                 MemoryCache.Builder(applicationContext)
                     .maxSizePercent(0.25)

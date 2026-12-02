@@ -22,9 +22,13 @@ android {
     val ciRepo = (project.findProperty("KINDRED_GITHUB_REPO")?.toString() ?: "").replace("\"", "")
     val ciBuild = project.findProperty("KINDRED_BUILD_NUMBER")?.toString()?.toIntOrNull() ?: 1
     val aiStudioUrl = (project.findProperty("KINDRED_AISTUDIO_URL")?.toString() ?: "").replace("\"", "")
+    val mediaApiBaseUrl = (project.findProperty("KINDRED_MEDIA_API_BASE_URL")?.toString() ?: "")
+      .replace("\"", "")
+      .trimEnd('/')
     buildConfigField("String", "GITHUB_REPO", "\"$ciRepo\"")
     buildConfigField("int", "CI_BUILD_NUMBER", "$ciBuild")
     buildConfigField("String", "AISTUDIO_APP_URL", "\"$aiStudioUrl\"")
+    buildConfigField("String", "MEDIA_API_BASE_URL", "\"$mediaApiBaseUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -139,7 +143,7 @@ dependencies {
   // implementation(libs.mlkit.face.detection)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   implementation(libs.play.services.location)
   implementation(libs.play.billing.ktx)
   // implementation(libs.retrofit)
