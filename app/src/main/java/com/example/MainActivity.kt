@@ -716,6 +716,14 @@ private fun MainKindredApp(
         }
     }
 
+    LaunchedEffect(
+        successData?.myProfile?.userId,
+        successData?.myProfile?.profilePhotos?.size,
+        successData?.myProfile?.photoStoragePaths?.size
+    ) {
+        viewModel.auditAndCleanLegacyProfilePhotosIfNeeded(context, successData?.myProfile)
+    }
+
     fun openUserProfileRoute(uid: String) {
         if (uid.isBlank()) return
         navController.navigate("user_profile/${Uri.encode(uid)}") {
@@ -1691,7 +1699,12 @@ private fun MainKindredApp(
                                 ) { backStackEntry ->
                                     val encodedUid = backStackEntry.arguments?.getString("uid").orEmpty()
                                     val targetUid = remember(encodedUid) { Uri.decode(encodedUid) }
-                                    val targetProfile = profilesByUid[targetUid] ?: PublicProfile(
+                                    val cachedTarget = profilesByUid[targetUid]
+                                    val remoteTarget by remember(targetUid, cachedTarget == null) {
+                                        if (cachedTarget == null) viewModel.observePublicProfile(targetUid)
+                                        else kotlinx.coroutines.flow.flowOf(null)
+                                    }.collectAsStateWithLifecycle(initialValue = null)
+                                    val targetProfile = cachedTarget ?: remoteTarget ?: PublicProfile(
                                         userId = targetUid,
                                         displayName = "Kindred Member",
                                         profileCompleted = true
@@ -2370,7 +2383,7 @@ private fun TabIconWithOptionalBadge(
     when {
         tab.route == ROUTE_PROFILE && myProfile != null -> {
             ProfileAvatarImage(
-                photoDataUrl = myProfile.photoDataUrl,
+                photoDataUrl = myProfile.activeProfilePhotoUrl(),
                 displayName = myProfile.displayName,
                 seed = myProfile.avatarSeed,
                 modifier = Modifier

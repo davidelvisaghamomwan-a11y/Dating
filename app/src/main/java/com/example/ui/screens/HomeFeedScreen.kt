@@ -1249,7 +1249,7 @@ private fun SuggestedReelsShelf(
                 val author = profilesByUid[reel.userId]
                 val authorName = author?.displayName?.takeIf { it.isNotBlank() }
                     ?: reel.authorName.ifBlank { "Member" }
-                val authorPhoto = author?.allProfilePhotos()?.firstOrNull() ?: reel.authorPhoto
+                val authorPhoto = author?.activeProfilePhotoUrl() ?: reel.authorPhoto
                 val thumbBitmap = remember(reel.thumbnailDataUrl) {
                     reel.thumbnailDataUrl?.takeIf { it.startsWith("data:image") }
                         ?.let { MediaImageHelper.decodeBase64DataUrl(it) }
@@ -1419,7 +1419,7 @@ private fun HomeReelPostCard(
 
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
         ?: reel.authorName.ifBlank { "Kindred Member" }
-    val displayAuthorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull() ?: reel.authorPhoto
+    val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: reel.authorPhoto
     val displayCountry = authorProfile?.country?.takeIf { it.isNotBlank() } ?: reel.authorCountry.orEmpty()
     val flag = CountryFlagHelper.flagEmojiForCountry(displayCountry)
 

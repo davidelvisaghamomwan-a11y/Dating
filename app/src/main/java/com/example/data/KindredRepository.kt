@@ -24,6 +24,8 @@ import com.example.util.ImageCompressor
 import com.example.util.LocationAndGeoHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
+import com.example.util.ProfilePhotoAudit
+import com.example.util.ProfilePhotoAuditReport
 import com.example.util.UsernameUtils
 import com.example.util.UsernameValidationResult
 import com.example.util.VideoClipHelper
@@ -52,12 +54,27 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 private const val PROFILE_PHOTO_MAX_DIM = 1080
 private const val PROFILE_PHOTO_JPEG_QUALITY = 75
-private const val PROFILE_PHOTO_CLEANUP_MAX_DELETES = 12
+private const val PROFILE_PHOTO_CLEANUP_MAX_DELETES = 1
 private const val PROFILE_PHOTO_CLEANUP_TIMEOUT_MS = 20_000L
+
+data class ProfilePhotoCleanupReport(
+    val uid: String,
+    val cleaned: Boolean,
+    val activePhotoUrl: String?,
+    val activeStoragePath: String?,
+    val removedRefsCount: Int,
+    val removedOrphanedPathsCount: Int,
+    val backupFilePath: String?,
+    val audit: ProfilePhotoAuditReport
+)
 
 class KindredRepository(
     private val db: FirebaseFirestore,
@@ -128,33 +145,34 @@ class KindredRepository(
         newStoragePaths: List<String>
     ) {
         if (previous == null) return
+        // Do NOT bulk-delete legacy dating-app multi-photo objects in R2 without an explicit
+        // backed-up migration pass. Only replace a single superseded active avatar object.
+        if (previous.profilePhotos.size > 1 || previous.photoStoragePaths.size > 1) {
+            Log.i(
+                CloudMediaStorageService.TAG,
+                "Preserving ${previous.photoStoragePaths.size} legacy R2 photo path(s) for $uid (no bulk R2 deletion)."
+            )
+            return
+        }
         val keepPaths = newStoragePaths.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         val keepUrls = newUrls.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        val previousPaths = buildList {
-            previous.photoStoragePath?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
-            previous.photoStoragePaths.forEach { path ->
-                path.trim().takeIf { it.isNotBlank() }?.let { add(it) }
-            }
-        }
-        val stalePaths = previousPaths
-            .distinct()
-            .filter { it.startsWith("users/$uid/") || it.startsWith("profile_pictures/$uid/") }
-            .filterNot { it in keepPaths || it in keepUrls }
-            .take(PROFILE_PHOTO_CLEANUP_MAX_DELETES)
-        if (stalePaths.isEmpty()) return
+        val previousActivePath = previous.photoStoragePath?.trim()?.takeIf { it.isNotBlank() }
+            ?: previous.photoStoragePaths.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?: return
+        if (!KindredMediaConfig.isOwnedStoragePath(uid, previousActivePath)) return
+        if (previousActivePath in keepPaths || previousActivePath in keepUrls) return
+
         withTimeoutOrNull(PROFILE_PHOTO_CLEANUP_TIMEOUT_MS) {
-            stalePaths.forEach { path ->
-                try {
-                    val deleted = cloudStorage.deleteFileIfOwned(path)
-                    Log.i(
-                        CloudMediaStorageService.TAG,
-                        "Profile photo cleanup for $path: deleted=$deleted"
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(CloudMediaStorageService.TAG, "Profile photo cleanup failed for $path", e)
-                }
+            try {
+                val deleted = cloudStorage.deleteFileIfOwned(previousActivePath)
+                Log.i(
+                    CloudMediaStorageService.TAG,
+                    "Superseded active profile photo cleanup for $previousActivePath: deleted=$deleted"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(CloudMediaStorageService.TAG, "Profile photo cleanup failed for $previousActivePath", e)
             }
         }
     }
@@ -235,23 +253,15 @@ class KindredRepository(
                         resolvedPaths += meta.storagePath.takeIf { it.startsWith("users/") || it.startsWith("profile_pictures/") }.orEmpty()
                     },
                     onFailure = { err ->
-                        Log.w(
+                        Log.e(
                             CloudMediaStorageService.TAG,
-                            "Storage upload failed for profile photo $index ($remotePath); falling back to inline Firestore photo: ${err.message}",
+                            "Cloudflare Worker upload failed for profile photo $index ($remotePath): ${err.message}",
                             err
                         )
-                        val compacted = MediaImageHelper.compactImageDataUrl(
-                            rawUrl = photo,
-                            maxDim = 640,
-                            maxRawBytes = perPhotoMaxBytes,
-                            maxDataUrlChars = CloudMediaStorageService.MAX_INLINE_FIRESTORE_PHOTO_LIST_CHARS
-                        )?.takeIf { it.isNotBlank() && it.length <= 180_000 }
-                            ?: throw IllegalStateException(
-                                CloudMediaStorageService.formatUploadError(err),
-                                err
-                            )
-                        resolvedUrls += compacted
-                        resolvedPaths += ""
+                        throw IllegalStateException(
+                            CloudMediaStorageService.formatUploadError(err, operation = "profile photo upload"),
+                            err
+                        )
                     }
                 )
             }
@@ -297,38 +307,31 @@ class KindredRepository(
             }
 
             val meta = uploadRes.getOrElse { err ->
-                Log.w(
+                Log.e(
                     CloudMediaStorageService.TAG,
-                    "Cloud storage upload failed for $remotePath; falling back to compact dataUrl: ${err.message}",
+                    "Cloudflare Worker upload failed for $remotePath: ${err.message}",
                     err
                 )
-                val compacted = MediaImageHelper.compactImageDataUrl(
-                    rawUrl = photoDataUrl,
-                    maxDim = 640,
-                    maxRawBytes = 90_000,
-                    maxDataUrlChars = CloudMediaStorageService.MAX_INLINE_FIRESTORE_PHOTO_LIST_CHARS
-                )?.takeIf { it.isNotBlank() && it.length <= 180_000 }
-                    ?: throw err
-                CloudUploadResult(downloadUrl = compacted, storagePath = "", bucketName = "")
+                throw err
             }
 
-            val downloadUrl = meta.downloadUrl
-            val storagePath = meta.storagePath
+            val downloadUrl = meta.downloadUrl.trim()
+            val storagePath = meta.storagePath.trim()
+            if (!CloudMediaStorageService.isRemoteHttpUrl(downloadUrl)) {
+                throw IllegalStateException("Profile photo upload returned an invalid URL.")
+            }
+            if (!KindredMediaConfig.isOwnedStoragePath(uid, storagePath)) {
+                throw IllegalStateException("Profile photo upload returned an invalid storagePath.")
+            }
             MediaImageHelper.registerRemoteUrlAlias(downloadUrl, photoDataUrl)
 
             val publicRef = db.collection("publicProfiles").document(uid)
             val publicSnap = publicRef.get().await()
             val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
-            val updatedPhotos = buildList {
-                add(downloadUrl)
-                existingPublic?.profilePhotos?.filter { it != downloadUrl }?.take(11)?.let { addAll(it) }
-            }.distinct().take(12)
-
-            val updatedPaths = buildList {
-                if (storagePath.isNotBlank()) add(storagePath)
-                existingPublic?.photoStoragePaths?.filter { it != storagePath }?.take(11)?.let { addAll(it) }
-            }.take(12)
+            // Replace legacy multi-photo arrays with the single currently active uploaded photo.
+            val updatedPhotos = listOf(downloadUrl)
+            val updatedPaths = listOf(storagePath)
 
             val batch = db.batch()
             if (publicSnap.exists() && existingPublic != null) {
@@ -467,7 +470,154 @@ class KindredRepository(
                 documentPath = "publicProfiles/$uid"
             )
             Log.e(CloudMediaStorageService.TAG, "uploadSingleProfilePicture failed: $msg", e)
-            Result.failure(IllegalStateException(msg, e))
+            Result.failure(if (e is WorkerMediaException) e else IllegalStateException(msg, e))
+        }
+    }
+
+    /**
+     * Audits the signed-in user's own `publicProfiles/{uid}` + synced `geoCells` and removes
+     * stale/duplicate/malformed/legacy dating-app gallery photo references while preserving the
+     * user's current active profile photo. Writes a local JSON backup before mutating Firestore
+     * and never deletes any R2 objects or other users' data.
+     */
+    suspend fun cleanupLegacyProfilePhotosForCurrentUser(
+        backupDir: File? = null
+    ): Result<ProfilePhotoCleanupReport> {
+        var docPath = "publicProfiles"
+        return try {
+            val uid = requireUserId()
+            val publicRef = db.collection("publicProfiles").document(uid)
+            docPath = publicRef.path
+            val publicSnap = publicRef.get().await()
+            val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
+                ?: return Result.success(
+                    ProfilePhotoCleanupReport(
+                        uid = uid,
+                        cleaned = false,
+                        activePhotoUrl = null,
+                        activeStoragePath = null,
+                        removedRefsCount = 0,
+                        removedOrphanedPathsCount = 0,
+                        backupFilePath = null,
+                        audit = ProfilePhotoAudit.audit(PublicProfile(userId = uid))
+                    )
+                )
+
+            val report = existingPublic.auditProfilePhotos()
+            if (!report.needsFirestoreCleanup) {
+                return Result.success(
+                    ProfilePhotoCleanupReport(
+                        uid = uid,
+                        cleaned = false,
+                        activePhotoUrl = report.activePhotoUrl,
+                        activeStoragePath = report.activeStoragePath,
+                        removedRefsCount = 0,
+                        removedOrphanedPathsCount = 0,
+                        backupFilePath = null,
+                        audit = report
+                    )
+                )
+            }
+
+            val backupPath = backupDir?.let { dir ->
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (!dir.exists()) dir.mkdirs()
+                        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }
+                        val json = report.toBackupJson(fmt.format(Date()))
+                        val file = File(dir, "profile_photo_backup_${uid}_${System.currentTimeMillis()}.json")
+                        file.writeText(json)
+                        file.absolutePath
+                    }.getOrNull()
+                }
+            }
+
+            val cleanPhotos = listOfNotNull(report.activePhotoUrl)
+            val cleanPaths = listOfNotNull(
+                report.activeStoragePath?.takeIf { KindredMediaConfig.isValidStoragePath(it) }
+            )
+
+            val batch = db.batch()
+            val updates = mutableMapOf<String, Any>(
+                "profilePhotos" to cleanPhotos,
+                "photoStoragePaths" to cleanPaths,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (report.activePhotoUrl != null) {
+                updates["photoDataUrl"] = report.activePhotoUrl
+            } else if (existingPublic.photoDataUrl != null) {
+                updates["photoDataUrl"] = FieldValue.delete()
+            }
+            val activePath = cleanPaths.firstOrNull()
+            if (activePath != null) {
+                updates["photoStoragePath"] = activePath
+            } else if (existingPublic.photoStoragePath != null) {
+                updates["photoStoragePath"] = FieldValue.delete()
+            }
+            batch.update(publicRef, updates)
+
+            val geohash = existingPublic.geohash.ifBlank {
+                GeoHashUtils.encode(
+                    existingPublic.coarseLatitude,
+                    existingPublic.coarseLongitude,
+                    precision = 7
+                )
+            }
+            val geoPayload = buildGeoCellPayload(
+                uid = uid,
+                displayName = existingPublic.displayName,
+                age = existingPublic.age,
+                gender = existingPublic.gender,
+                bio = existingPublic.bio,
+                cityLabel = existingPublic.cityLabel,
+                country = existingPublic.country,
+                coarseLat = existingPublic.coarseLatitude,
+                coarseLng = existingPublic.coarseLongitude,
+                interests = existingPublic.interests,
+                photoDataUrl = report.activePhotoUrl,
+                photoStoragePath = activePath,
+                profilePhotos = cleanPhotos,
+                photoStoragePaths = cleanPaths,
+                discoverable = existingPublic.discoverable,
+                dateOfBirth = existingPublic.dateOfBirth,
+                profileCompleted = existingPublic.profileCompleted,
+                existingPublic = existingPublic
+            )
+            geoService.stageGeoCellIndexMutations(
+                batch = batch,
+                userId = uid,
+                geohash = geohash,
+                discoverable = existingPublic.discoverable,
+                previousGeoHash3 = existingPublic.geohash3,
+                previousGeoHash4 = existingPublic.geohash4,
+                baseProfileFields = geoPayload,
+                createMissingCells = false
+            )
+
+            batch.commit().await()
+            Log.i(
+                CloudMediaStorageService.TAG,
+                "Cleaned legacy profile photos for $uid: removedRefs=${report.safeToRemoveFromFirestoreArrays.size}, backup=$backupPath"
+            )
+            Result.success(
+                ProfilePhotoCleanupReport(
+                    uid = uid,
+                    cleaned = true,
+                    activePhotoUrl = report.activePhotoUrl,
+                    activeStoragePath = activePath,
+                    removedRefsCount = report.safeToRemoveFromFirestoreArrays.size,
+                    removedOrphanedPathsCount = report.orphanedStoragePaths.size,
+                    backupFilePath = backupPath,
+                    audit = report
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
         }
     }
 
@@ -926,9 +1076,9 @@ class KindredRepository(
         val cleanInterests = interests.map { it.trim().take(40) }.filter { it.isNotBlank() }.distinct().take(8)
         val candidatePhotos = (profilePhotos + listOfNotNull(photoDataUrl))
             .map { it.trim() }
-            .filter { it.isNotBlank() && (CloudMediaStorageService.isRemoteHttpUrl(it) || it.length <= 920_000) }
+            .filter { ProfilePhotoAudit.isRenderablePublicProfilePhoto(it) && (CloudMediaStorageService.isRemoteHttpUrl(it) || it.length <= 920_000) }
             .distinct()
-            .take(KindredConstants.MAX_PROFILE_PHOTOS)
+            .take(1)
         val coarseLat = LocationAndGeoHelper.roundToCoarse(latitude.coerceIn(-90.0, 90.0))
         val coarseLng = LocationAndGeoHelper.roundToCoarse(longitude.coerceIn(-180.0, 180.0))
         val geohash = GeoHashUtils.encode(coarseLat, coarseLng, precision = 7)
@@ -1249,9 +1399,9 @@ class KindredRepository(
             .take(8)
         val candidatePhotos = profilePhotos
             .map { it.trim() }
-            .filter { it.isNotBlank() && (CloudMediaStorageService.isRemoteHttpUrl(it) || it.length <= 920_000) }
+            .filter { ProfilePhotoAudit.isRenderablePublicProfilePhoto(it) && (CloudMediaStorageService.isRemoteHttpUrl(it) || it.length <= 920_000) }
             .distinct()
-            .take(KindredConstants.MAX_PROFILE_PHOTOS)
+            .take(1)
 
         var docPath = "publicProfiles"
         return try {

@@ -54,7 +54,8 @@ class CloudMediaStorageService(
         idTokenProvider = { forceRefresh ->
             authProvider().currentUser?.getIdToken(forceRefresh)?.await()?.token
         }
-    )
+    ),
+    private val allowFirebaseStorageFallback: Boolean = false
 ) {
     private data class StoragePrerequisites(
         val uid: String,
@@ -291,6 +292,15 @@ class CloudMediaStorageService(
                     res.toCloudUploadResult()
                 }
             }
+            if (!allowFirebaseStorageFallback) {
+                val err = WorkerMediaException(
+                    httpStatus = 503,
+                    errorCode = "WORKER_URL_NOT_CONFIGURED",
+                    message = "Cloudflare Media Worker URL is not configured (KINDRED_MEDIA_API_BASE_URL). Firebase Storage fallback is disabled."
+                )
+                Log.e(TAG, "uploadFile rejected for $remotePath: ${err.message}", err)
+                return@withContext Result.failure(err)
+            }
             val prereqs = validatePrerequisites()
             val scopedPath = normalizeStoragePath(remotePath, prereqs.uid)
             val metadata = buildMediaMetadata(
@@ -381,6 +391,15 @@ class CloudMediaStorageService(
                     )
                     res.toCloudUploadResult()
                 }
+            }
+            if (!allowFirebaseStorageFallback) {
+                val err = WorkerMediaException(
+                    httpStatus = 503,
+                    errorCode = "WORKER_URL_NOT_CONFIGURED",
+                    message = "Cloudflare Media Worker URL is not configured (KINDRED_MEDIA_API_BASE_URL). Firebase Storage fallback is disabled."
+                )
+                Log.e(TAG, "uploadBytes rejected for $remotePath: ${err.message}", err)
+                return@withContext Result.failure(err)
             }
             val prereqs = validatePrerequisites()
             val scopedPath = normalizeStoragePath(remotePath, prereqs.uid)
@@ -543,6 +562,10 @@ class CloudMediaStorageService(
             }
             return@withContext workerDeleted
         }
+        if (!allowFirebaseStorageFallback) {
+            Log.w(TAG, "Skipping Firebase Storage delete for $cleanPath because Cloudflare Worker URL is not configured.")
+            return@withContext false
+        }
         try {
             val prereqs = validatePrerequisites()
             val primaryErr = runCatching {
@@ -661,7 +684,8 @@ class CloudMediaStorageService(
                 .filterIsInstance<WorkerMediaException>()
                 .firstOrNull()
             if (workerEx != null) {
-                return workerEx.errorCode == "WORKER_URL_NOT_CONFIGURED"
+                // Never silently mask Cloudflare Worker / R2 failures with inline Firestore base64.
+                return false
             }
             val storageEx = generateSequence(error) { it.cause }
                 .filterIsInstance<StorageException>()

@@ -153,7 +153,7 @@ fun InstagramFeedPostCard(
 
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
         ?: post.authorName.ifBlank { "Kindred Member" }
-    val displayAuthorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull() ?: post.authorPhoto
+    val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: post.authorPhoto
     val displayCountry = authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
     val displayCity = post.authorCity?.takeIf { it.isNotBlank() } ?: authorProfile?.cityLabel.orEmpty()
     val flag = CountryFlagHelper.flagEmojiForCountry(displayCountry)
@@ -974,7 +974,7 @@ fun InstagramFeedPostCard(
                             val c = thread.rootComment
                             val cProfile = profilesByUidSafe(authorProfile, c)
                             val cAuthor = c.authorName.ifBlank { cProfile?.displayName ?: "Member" }
-                            val cPhoto = c.authorPhoto ?: cProfile?.allProfilePhotos()?.firstOrNull()
+                            val cPhoto = c.authorPhoto ?: cProfile?.activeProfilePhotoUrl()
                             val cLiked = currentUserId in c.likedByUids
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

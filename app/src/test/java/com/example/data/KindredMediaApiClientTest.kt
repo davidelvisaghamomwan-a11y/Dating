@@ -634,6 +634,130 @@ class KindredMediaApiClientTest {
         assertFalse(deleted)
     }
 
+    @Test
+    fun uploadBytesWithMeta_uploadsProfilePictureViaWorkerAndNeverTouchesFirebaseStorage() = runTest {
+        val seenAuthHeaders = CopyOnWriteArrayList<String>()
+        val seenObjectKeyHeaders = CopyOnWriteArrayList<String>()
+        var attempts = 0
+        server.responder = { req ->
+            attempts++
+            seenAuthHeaders += req.headers["authorization"].orEmpty()
+            seenObjectKeyHeaders += req.headers["x-object-key"].orEmpty()
+            if (attempts == 1) {
+                TestHttpResponse(status = 401, body = """{"error":"UNAUTHORIZED","message":"Expired token"}""")
+            } else {
+                TestHttpResponse(
+                    status = 200,
+                    body = """
+                        {
+                          "ok": true,
+                          "objectKey": "profile_pictures/u1/profile_1.jpg",
+                          "storagePath": "profile_pictures/u1/profile_1.jpg",
+                          "bucketBinding": "KINDRED_PUBLIC",
+                          "visibility": "public",
+                          "mediaKind": "image",
+                          "contentType": "image/jpeg",
+                          "byteSize": 8,
+                          "ownerUid": "u1",
+                          "mediaUrl": "https://res.cloudinary.com/demo/image/upload/v1/kindred/profile_pictures/u1/profile_1.jpg",
+                          "originalUrl": "${server.baseUrl}/media/public/profile_pictures/u1/profile_1.jpg",
+                          "cloudinaryOptimized": true
+                        }
+                    """.trimIndent()
+                )
+            }
+        }
+
+        var token = "stale-token"
+        val apiClient = KindredMediaApiClient(
+            baseUrlProvider = { server.baseUrl },
+            idTokenProvider = { force ->
+                if (force) token = "fresh-token"
+                token
+            }
+        )
+        val storageService = CloudMediaStorageService(
+            authProvider = { throw AssertionError("Should not invoke FirebaseStorage when Worker is configured") },
+            storageProvider = { throw AssertionError("Should not access FirebaseStorage when Worker is configured") },
+            currentUidProvider = { "u1" },
+            workerApiClient = apiClient
+        )
+
+        val result = storageService.uploadBytesWithMeta(
+            bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4),
+            remotePath = "profile_pictures/u1/profile_1.jpg",
+            contentType = "image/jpeg"
+        )
+
+        assertTrue("Expected Worker R2 upload to succeed after 401 refresh: $result", result.isSuccess)
+        val meta = result.getOrThrow()
+        assertEquals(
+            "https://res.cloudinary.com/demo/image/upload/v1/kindred/profile_pictures/u1/profile_1.jpg",
+            meta.downloadUrl
+        )
+        assertEquals("profile_pictures/u1/profile_1.jpg", meta.storagePath)
+        assertEquals("KINDRED_PUBLIC", meta.bucketName)
+        assertEquals(listOf("Bearer stale-token", "Bearer fresh-token"), seenAuthHeaders.toList())
+        assertEquals(listOf("profile_pictures/u1/profile_1.jpg", "profile_pictures/u1/profile_1.jpg"), seenObjectKeyHeaders.toList())
+    }
+
+    @Test
+    fun uploadBytesWithMeta_failsLoudlyOnWorkerErrorWithoutSilentFallbackOrInlineClassification() = runTest {
+        server.responder = {
+            TestHttpResponse(status = 500, body = """{"error":"R2_UPLOAD_FAILED","message":"R2 put failed"}""")
+        }
+        val apiClient = KindredMediaApiClient(
+            baseUrlProvider = { server.baseUrl },
+            idTokenProvider = { "valid-token" }
+        )
+        val storageService = CloudMediaStorageService(
+            authProvider = { throw AssertionError("Should not fall back to FirebaseStorage on Worker error") },
+            storageProvider = { throw AssertionError("Should not fall back to FirebaseStorage on Worker error") },
+            currentUidProvider = { "u1" },
+            workerApiClient = apiClient
+        )
+
+        val result = storageService.uploadBytesWithMeta(
+            bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4),
+            remotePath = "profile_pictures/u1/profile_fail.jpg",
+            contentType = "image/jpeg"
+        )
+
+        assertTrue(result.isFailure)
+        val err = result.exceptionOrNull()
+        assertTrue(err is WorkerMediaException)
+        assertFalse(
+            "Worker error must NOT be treated as storage-unavailable inline Firestore fallback",
+            CloudMediaStorageService.isStorageUnavailableError(err!!)
+        )
+    }
+
+    @Test
+    fun uploadBytesWithMeta_failsLoudlyWhenWorkerUnconfiguredAndFirebaseFallbackDisabled() = runTest {
+        val apiClient = KindredMediaApiClient(
+            baseUrlProvider = { "" },
+            idTokenProvider = { "valid-token" }
+        )
+        val storageService = CloudMediaStorageService(
+            authProvider = { throw AssertionError("FirebaseStorage fallback must be disabled by default") },
+            storageProvider = { throw AssertionError("FirebaseStorage fallback must be disabled by default") },
+            currentUidProvider = { "u1" },
+            workerApiClient = apiClient
+        )
+
+        val result = storageService.uploadBytesWithMeta(
+            bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4),
+            remotePath = "profile_pictures/u1/profile_unconf.jpg",
+            contentType = "image/jpeg"
+        )
+
+        assertTrue(result.isFailure)
+        val err = result.exceptionOrNull() as? WorkerMediaException
+        assertNotNull(err)
+        assertEquals("WORKER_URL_NOT_CONFIGURED", err?.errorCode)
+        assertFalse(CloudMediaStorageService.isStorageUnavailableError(err!!))
+    }
+
     private data class TestHttpRequest(
         val method: String,
         val path: String,

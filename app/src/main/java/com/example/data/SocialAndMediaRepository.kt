@@ -566,7 +566,7 @@ class SocialAndMediaRepository(
                 "followerName" to (myProfile?.displayName ?: fallbackName ?: "Kindred Member").take(40),
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            val photo = myProfile?.allProfilePhotos()?.firstOrNull()
+            val photo = myProfile?.activeProfilePhotoUrl()
             if (!photo.isNullOrBlank() && photo.length <= 180_000) {
                 payload["followerPhoto"] = photo
             }
@@ -1222,7 +1222,7 @@ class SocialAndMediaRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 resolvedPhoto.storagePath?.let { payload["mediaStoragePath"] = it }
-                val authorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull()
+                val authorPhoto = authorProfile?.activeProfilePhotoUrl()
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
                 }

@@ -49,14 +49,11 @@ object ProfileCompletionUtils {
             else -> missing += "Pick at least 3 interests"
         }
 
-        val photoCount = profile.allProfilePhotos().size
-        when {
-            photoCount >= 2 -> score += 25
-            photoCount == 1 -> {
-                score += 12
-                missing += "Add a second profile photo"
-            }
-            else -> missing += "Upload at least 2 photos"
+        val photoCount = profile.activeProfilePhotos().size
+        if (photoCount >= 1) {
+            score += 25
+        } else {
+            missing += "Upload a profile picture"
         }
 
         if (videoCount > 0) {

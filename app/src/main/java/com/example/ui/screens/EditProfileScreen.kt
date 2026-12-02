@@ -182,7 +182,7 @@ fun EditProfileScreen(
         if (raw.isBlank()) "Woman" else UsernameUtils.normalizeGender(raw, "Woman")
     }
     val initialPhotos = remember(myProfile) {
-        myProfile?.allProfilePhotos().orEmpty()
+        myProfile?.activeProfilePhotos().orEmpty()
     }
 
     val currentMonthKey = remember { UsernameUtils.currentMonthKey() }
@@ -303,8 +303,7 @@ fun EditProfileScreen(
                 directUploadError = null
                 val compressed = MediaImageHelper.compressUriToDataUrl(context, uri)
                 if (compressed != null) {
-                    val updatedPhotosList = (listOf(compressed) + profilePhotos.filter { it != compressed })
-                        .take(KindredConstants.MAX_PROFILE_PHOTOS)
+                    val updatedPhotosList = listOf(compressed)
                     profilePhotos = updatedPhotosList
 
                     val uploadFn = onUploadProfilePicture
@@ -454,7 +453,7 @@ fun EditProfileScreen(
     }
 
     val avatarSeed = myProfile?.avatarSeed ?: myProfile?.userId ?: "kindred"
-    val primaryPhotoUrl = profilePhotos.firstOrNull() ?: myProfile?.photoDataUrl
+    val primaryPhotoUrl = profilePhotos.firstOrNull() ?: myProfile?.activeProfilePhotoUrl()
     val isWorking = isBusy || isUploadingDirectPhoto || isSavingProfile
 
     Scaffold(

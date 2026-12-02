@@ -74,6 +74,24 @@ data class PublicProfile(
             .distinct()
             .take(KindredConstants.MAX_PROFILE_PHOTOS)
 
+    /**
+     * Returns the single currently active, valid profile picture URL (never old legacy dating gallery photos).
+     */
+    fun activeProfilePhotoUrl(): String? =
+        com.example.util.ProfilePhotoAudit.resolveActiveProfilePhoto(this)
+
+    /**
+     * Returns at most 1 currently active, valid profile photo URL for display and counting.
+     */
+    fun activeProfilePhotos(): List<String> =
+        com.example.util.ProfilePhotoAudit.activeProfilePhotos(this)
+
+    /**
+     * Produces an audit breakdown identifying active vs stale/legacy/malformed profile photo refs.
+     */
+    fun auditProfilePhotos(): com.example.util.ProfilePhotoAuditReport =
+        com.example.util.ProfilePhotoAudit.audit(this)
+
     fun flagEmoji(): String = CountryFlagHelper.flagEmojiForCountry(country)
 
     fun formattedNameAgeWithFlag(): String =

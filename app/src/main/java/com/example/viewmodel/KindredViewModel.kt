@@ -221,10 +221,11 @@ class KindredViewModel(
     ) { locationTriple, photoOverride ->
         val baseProfile = locationTriple.second
         val effectiveProfile = if (photoOverride != null) {
-            val mergedPhotos = (photoOverride.allPhotos ?: buildList {
-                add(photoOverride.photoUrl)
-                baseProfile?.profilePhotos?.filter { it != photoOverride.photoUrl }?.let { addAll(it) }
-            }).distinct().take(KindredConstants.MAX_PROFILE_PHOTOS)
+            val mergedPhotos = (photoOverride.allPhotos ?: listOf(photoOverride.photoUrl))
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(1)
             (baseProfile ?: PublicProfile(
                 userId = currentUserId,
                 displayName = defaultDisplayName?.takeIf { it.isNotBlank() } ?: "Kindred Member"
@@ -1120,7 +1121,7 @@ class KindredViewModel(
                         timestampMs = follow.createdAt?.toDate()?.time ?: 0L,
                         actorUid = follow.followerUid,
                         actorName = actor?.displayName ?: follow.followerName.ifBlank { "Kindred Member" },
-                        actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: follow.followerPhoto,
+                        actorPhoto = actor?.activeProfilePhotoUrl() ?: follow.followerPhoto,
                         follow = follow
                     )
                 }
@@ -1137,7 +1138,7 @@ class KindredViewModel(
                                 timestampMs = baseTs,
                                 actorUid = likerUid,
                                 actorName = actor?.displayName ?: "Kindred Member",
-                                actorPhoto = actor?.allProfilePhotos()?.firstOrNull(),
+                                actorPhoto = actor?.activeProfilePhotoUrl(),
                                 post = post
                             )
                         }
@@ -1155,7 +1156,7 @@ class KindredViewModel(
                                 timestampMs = baseTs,
                                 actorUid = likerUid,
                                 actorName = actor?.displayName ?: "Kindred Member",
-                                actorPhoto = actor?.allProfilePhotos()?.firstOrNull(),
+                                actorPhoto = actor?.activeProfilePhotoUrl(),
                                 reel = reel
                             )
                         }
@@ -1171,7 +1172,7 @@ class KindredViewModel(
                             timestampMs = comment.createdAt?.toDate()?.time ?: (post.createdAt?.toDate()?.time ?: 0L),
                             actorUid = comment.userId,
                             actorName = actor?.displayName ?: comment.authorName.ifBlank { "Kindred Member" },
-                            actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: comment.authorPhoto,
+                            actorPhoto = actor?.activeProfilePhotoUrl() ?: comment.authorPhoto,
                             post = post,
                             comment = comment
                         )
@@ -1188,7 +1189,7 @@ class KindredViewModel(
                             timestampMs = comment.createdAt?.toDate()?.time ?: (reel.createdAt?.toDate()?.time ?: 0L),
                             actorUid = comment.userId,
                             actorName = actor?.displayName ?: comment.authorName.ifBlank { "Kindred Member" },
-                            actorPhoto = actor?.allProfilePhotos()?.firstOrNull() ?: comment.authorPhoto,
+                            actorPhoto = actor?.activeProfilePhotoUrl() ?: comment.authorPhoto,
                             reel = reel,
                             comment = comment
                         )
@@ -1632,8 +1633,8 @@ class KindredViewModel(
                     latitude = lat,
                     longitude = lng,
                     interests = existingProfile?.interests.orEmpty(),
-                    photoDataUrl = existingProfile?.photoDataUrl,
-                    profilePhotos = existingProfile?.allProfilePhotos().orEmpty(),
+                    photoDataUrl = existingProfile?.activeProfilePhotoUrl(),
+                    profilePhotos = existingProfile?.activeProfilePhotos().orEmpty(),
                     discoverable = existingProfile?.discoverable ?: true,
                     interestedIn = existingPrivateUser?.interestedIn ?: "Everyone",
                     minAgePref = (existingPrivateUser?.minAgePref ?: 18L).toInt(),
@@ -2517,9 +2518,29 @@ class KindredViewModel(
         if (targetUid.isBlank() || targetUid == currentUserId) return
         val snap = (dashboardState.value as? UiState.Success)?.data
         val myName = snap?.myProfile?.displayName ?: defaultDisplayName ?: "Kindred Member"
-        val myPhoto = snap?.myProfile?.allProfilePhotos()?.firstOrNull()
+        val myPhoto = snap?.myProfile?.activeProfilePhotoUrl()
         viewModelScope.launch {
             socialRepo.recordProfileView(targetUid, myName, myPhoto)
+        }
+    }
+
+    private val legacyPhotoCleanupAttempted = AtomicBoolean(false)
+
+    fun observePublicProfile(targetUserId: String): Flow<PublicProfile?> =
+        if (targetUserId.isBlank()) flowOf(null)
+        else repository.observeMyPublicProfile(targetUserId).catch { emit(null) }
+
+    fun auditAndCleanLegacyProfilePhotosIfNeeded(context: Context, profile: PublicProfile?) {
+        if (profile == null || profile.userId != currentUserId) return
+        if (!profile.auditProfilePhotos().needsFirestoreCleanup) return
+        if (!legacyPhotoCleanupAttempted.compareAndSet(false, true)) return
+        val backupDir = File(context.applicationContext.filesDir, "legacy_photo_backups")
+        viewModelScope.launch {
+            repository.cleanupLegacyProfilePhotosForCurrentUser(backupDir = backupDir)
+                .onFailure { err ->
+                    Log.w(TAG, "Deferred legacy profile photo cleanup skipped: ${err.message}")
+                    legacyPhotoCleanupAttempted.set(false)
+                }
         }
     }
 

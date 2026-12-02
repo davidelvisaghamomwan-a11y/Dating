@@ -127,7 +127,7 @@ fun SingleCommentItem(
     replyTargetUid: String? = null
 ) {
     val resolvedProfile = profilesByUid[comment.userId]
-    val displayPhoto = comment.authorPhoto ?: resolvedProfile?.allProfilePhotos()?.firstOrNull()
+    val displayPhoto = comment.authorPhoto ?: resolvedProfile?.activeProfilePhotoUrl()
     val displayAuthorName = comment.authorName.ifBlank {
         resolvedProfile?.displayName?.ifBlank { "Member" } ?: "Member"
     }

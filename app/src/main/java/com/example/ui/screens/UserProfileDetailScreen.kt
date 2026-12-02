@@ -207,7 +207,7 @@ fun UserProfileDetailScreen(
     }
 
     val photos = remember(profile.userId, profile.photoDataUrl, profile.profilePhotos, canSeePhotos) {
-        if (canSeePhotos) profile.allProfilePhotos() else emptyList()
+        if (canSeePhotos) profile.activeProfilePhotos() else emptyList()
     }
     val visibleVideos = remember(videos, canSeeVideos) {
         if (canSeeVideos) videos else emptyList()
@@ -248,15 +248,12 @@ fun UserProfileDetailScreen(
 
     val displayHighlights = remember(highlights) { highlights }
 
-    // Grid items for Tab 0 (All Posts / Photos)
-    val gridItems = remember(photos, userPosts, visibleVideos) {
+    // Grid items for Tab 0 (Posts & showcase videos only — never legacy profile-photo arrays)
+    val gridItems = remember(userPosts, visibleVideos) {
         if (userPosts.isNotEmpty()) {
             userPosts.map { UserProfileGridItem.PostItem(it) }
         } else {
-            buildList<UserProfileGridItem> {
-                photos.forEachIndexed { idx, p -> add(UserProfileGridItem.PhotoItem(p, idx)) }
-                visibleVideos.forEach { v -> add(UserProfileGridItem.VideoItem(v)) }
-            }
+            visibleVideos.map { UserProfileGridItem.VideoItem(it) }
         }
     }
 
@@ -269,8 +266,8 @@ fun UserProfileDetailScreen(
         }
     }
 
-    val totalPostsCount = remember(gridItems, reelItems) {
-        (gridItems.size + reelItems.size).coerceAtLeast(photos.size + visibleVideos.size)
+    val totalPostsCount = remember(userPosts, reelItems) {
+        userPosts.size + reelItems.size
     }
 
     val followersDisplay = remember(followerIds) {
@@ -378,7 +375,7 @@ fun UserProfileDetailScreen(
                                 .testTag("user_detail_avatar_story_ring")
                         ) {
                             ProfileAvatarImage(
-                                photoDataUrl = profile.photoDataUrl,
+                                photoDataUrl = profile.activeProfilePhotoUrl(),
                                 displayName = profile.displayName,
                                 seed = profile.avatarSeed,
                                 modifier = Modifier.fillMaxSize(),
@@ -393,15 +390,21 @@ fun UserProfileDetailScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ProfileStatColumn(count = totalPostsCount.toString(), label = "Posts")
+                            ProfileStatColumn(
+                                count = totalPostsCount.toString(),
+                                label = "Posts",
+                                testTag = "user_detail_stat_posts"
+                            )
                             ProfileStatColumn(
                                 count = followersDisplay,
                                 label = "Followers",
+                                testTag = "user_detail_stat_followers",
                                 onClick = { onOpenFollowersFollowing(0) }
                             )
                             ProfileStatColumn(
                                 count = followingDisplay,
                                 label = "Following",
+                                testTag = "user_detail_stat_following",
                                 onClick = { onOpenFollowersFollowing(1) }
                             )
                         }
@@ -1156,19 +1159,21 @@ fun UserProfileDetailScreen(
 private fun ProfileStatColumn(
     count: String,
     label: String,
+    testTag: String? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val baseModifier = if (onClick != null) {
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    } else {
+        Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = if (onClick != null) {
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 6.dp, vertical = 4.dp)
-        } else {
-            Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-        }
+        modifier = if (testTag != null) baseModifier.testTag(testTag) else baseModifier
     ) {
         Text(
             text = count,

@@ -544,7 +544,7 @@ private fun ExploreFullScreenFeedPage(
         val u = authorProfile?.username?.trim().orEmpty()
         if (u.isNotBlank()) "@$u" else displayAuthorName
     }
-    val displayAuthorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull() ?: post.authorPhoto
+    val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: post.authorPhoto
     val flag = CountryFlagHelper.flagEmojiForCountry(
         authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
     )
@@ -928,7 +928,7 @@ private fun ExploreFullScreenReelPage(
         val u = authorProfile?.username?.trim().orEmpty()
         if (u.isNotBlank()) "@$u" else displayAuthorName
     }
-    val displayAuthorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull() ?: videoPost.authorPhoto
+    val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: videoPost.authorPhoto
     val flag = CountryFlagHelper.flagEmojiForCountry(
         authorProfile?.country?.takeIf { it.isNotBlank() } ?: videoPost.authorCountry.orEmpty()
     )

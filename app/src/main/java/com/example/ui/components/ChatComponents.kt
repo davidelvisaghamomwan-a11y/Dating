@@ -992,7 +992,7 @@ internal fun PartnerProfileQuickSheet(
     onToggleFavorite: (() -> Unit)? = null
 ) {
     val photos = remember(partner.userId, partner.photoDataUrl, partner.profilePhotos) {
-        partner.allProfilePhotos()
+        partner.activeProfilePhotos()
     }
     val flag = partner.flagEmoji()
     var galleryStartIndex by remember(partner.userId) { mutableStateOf<Int?>(null) }
@@ -1017,7 +1017,7 @@ internal fun PartnerProfileQuickSheet(
                     .testTag("partner_sheet_avatar")
             ) {
                 ProfileAvatarImage(
-                    photoDataUrl = partner.photoDataUrl,
+                    photoDataUrl = partner.activeProfilePhotoUrl(),
                     displayName = partner.displayName,
                     seed = partner.avatarSeed,
                     modifier = Modifier.size(68.dp),

@@ -227,7 +227,7 @@ fun ProfileScreen(
                 .ifBlank { "kindred.member" }
         }
     }
-    val primaryPhoto = remember(myProfile) { myProfile?.allProfilePhotos()?.firstOrNull() }
+    val primaryPhoto = remember(myProfile) { myProfile?.activeProfilePhotoUrl() }
     val avatarSeed = myProfile?.avatarSeed ?: currentUserId
     val bio = myProfile?.bio.orEmpty().trim()
     val pronouns = myProfile?.pronouns.orEmpty().trim()

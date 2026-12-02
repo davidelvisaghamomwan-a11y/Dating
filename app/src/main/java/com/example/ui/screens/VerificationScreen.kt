@@ -386,7 +386,7 @@ fun VerificationScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             ProfileAvatarImage(
-                                photoDataUrl = myProfile?.allProfilePhotos()?.firstOrNull(),
+                                photoDataUrl = myProfile?.activeProfilePhotoUrl(),
                                 displayName = myProfile?.displayName?.ifBlank { "Kindred Member" } ?: "Kindred Member",
                                 seed = myProfile?.avatarSeed ?: myProfile?.userId ?: "kindred",
                                 modifier = Modifier.size(56.dp),
