@@ -155,7 +155,7 @@ class EditProfileAndUsernameTest {
                             onCheckUsernameAvailable = { candidate ->
                                 Result.success(candidate != "taken_user")
                             },
-                            onSaveProfileChanges = { name, username, pronouns, bio, link, gender, _, onDone ->
+                            onSaveProfileChanges = { name, username, pronouns, bio, link, gender, _, _, onDone ->
                                 profileState.value = profileState.value.copy(
                                     displayName = name,
                                     username = username,

@@ -116,6 +116,63 @@ object ProfilePhotoAudit {
     fun activeProfilePhotos(profile: PublicProfile): List<String> =
         listOfNotNull(resolveActiveProfilePhoto(profile))
 
+    /**
+     * Resolves the photo list to persist for a profile save.
+     *
+     * A save that supplies no photo must never erase a photo the account already has: screens can
+     * briefly hold an unresolved/empty profile (first snapshot, transient stream error, refresh),
+     * and an empty list from such a state is not a user decision to remove the picture. Only an
+     * explicit removal ([shouldEraseStoredPhoto]) may clear the stored photo.
+     */
+    fun photosToPersist(incoming: List<String>, existing: PublicProfile?): List<String> {
+        val cleaned = incoming
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (cleaned.isNotEmpty()) return cleaned
+        val active = existing?.let { resolveActiveProfilePhoto(it) } ?: return emptyList()
+        return listOf(active)
+    }
+
+    /**
+     * True only when the user explicitly removed the picture and no replacement was supplied.
+     * Transient failures, empty lists and unresolved profiles never satisfy this.
+     */
+    fun shouldEraseStoredPhoto(resolvedNewPhoto: String?, clearRequested: Boolean): Boolean =
+        resolvedNewPhoto == null && clearRequested
+
+    /**
+     * Storage path of the previous active picture that may be deleted after a successful save.
+     *
+     * Returns null when nothing may be deleted: no previous profile, a legacy multi-photo gallery,
+     * no owned path, or a path still referenced by the newly saved set. The newly saved paths are
+     * never returned, so a replacement can only remove the image it superseded.
+     */
+    fun supersededProfilePhotoPath(
+        uid: String,
+        previous: PublicProfile?,
+        newStoragePaths: List<String>,
+        newUrls: List<String>
+    ): String? {
+        if (previous == null) return null
+        if (previous.profilePhotos.size > 1 || previous.photoStoragePaths.size > 1) return null
+        val previousPath = previous.photoStoragePath?.trim()?.takeIf { it.isNotBlank() }
+            ?: previous.photoStoragePaths.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?: return null
+        if (!KindredMediaConfig.isOwnedStoragePath(uid, previousPath)) return null
+        val keepPaths = newStoragePaths.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        val keepUrls = newUrls.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        // A save that stored no picture at all is not a replacement: never treat it as permission
+        // to delete the image that is still referenced.
+        if (keepPaths.isEmpty() && keepUrls.isEmpty()) return null
+        if (previousPath in keepPaths || previousPath in keepUrls) return null
+        return previousPath
+    }
+
+    /** Storage path that backs the currently active picture (used when the user removes it). */
+    fun activeStoragePath(profile: PublicProfile?): String? =
+        profile?.let { audit(it).activeStoragePath?.trim()?.takeIf { path -> path.isNotBlank() } }
+
     fun audit(profile: PublicProfile): ProfilePhotoAuditReport {
         val activeUrl = resolveActiveProfilePhoto(profile)
 

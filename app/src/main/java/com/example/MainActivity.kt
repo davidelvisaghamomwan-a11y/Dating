@@ -697,11 +697,16 @@ private fun MainKindredApp(
     LaunchedEffect(
         user.uid,
         successData != null,
+        successData?.profileLoaded,
+        successData?.privateUserLoaded,
         successData?.myProfile == null,
         successData?.privateUser == null,
         successData?.myProfile?.profileCompleted
     ) {
         val snap = successData ?: return@LaunchedEffect
+        // Only bootstrap once Firestore has actually answered: an unresolved profile must never be
+        // treated as a missing profile, or the save would rewrite (and clear) a real profile.
+        if (!snap.profileLoaded) return@LaunchedEffect
         val needsBootstrap = snap.myProfile == null ||
             snap.privateUser == null ||
             !snap.myProfile.profileCompleted
@@ -1589,7 +1594,7 @@ private fun MainKindredApp(
                                         onCheckUsernameAvailable = { username ->
                                             viewModel.checkUsernameAvailable(username)
                                         },
-                                        onSaveProfileChanges = { name, username, pronouns, bio, link, gender, photos, onDone ->
+                                        onSaveProfileChanges = { name, username, pronouns, bio, link, gender, photos, clearPhoto, onDone ->
                                             viewModel.updateProfileContent(
                                                 displayName = name,
                                                 username = username,
@@ -1601,6 +1606,7 @@ private fun MainKindredApp(
                                                 interests = data.myProfile?.interests ?: emptyList(),
                                                 cityLabel = data.myProfile?.cityLabel,
                                                 country = data.myProfile?.country,
+                                                clearProfilePhoto = clearPhoto,
                                                 onComplete = { navController.popBackStack() },
                                                 onCompleteResult = onDone
                                             )

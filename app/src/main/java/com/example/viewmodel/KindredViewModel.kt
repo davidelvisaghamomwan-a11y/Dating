@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -120,7 +121,11 @@ data class DashboardSnapshot(
     val searchableProfiles: List<DiscoveryCandidate> = emptyList(),
     val matches: List<MatchThreadItem>,
     val geoHashMeta: GeoHashContextMeta?,
-    val blockedUsers: List<BlockedUserItem> = emptyList()
+    val blockedUsers: List<BlockedUserItem> = emptyList(),
+    /** True once the public profile document has actually been observed from Firestore. */
+    val profileLoaded: Boolean = false,
+    /** True once the private user document has actually been observed from Firestore. */
+    val privateUserLoaded: Boolean = false
 )
 
 private data class SpatialQueryKey(
@@ -176,11 +181,19 @@ class KindredViewModel(
                 initialValue = UiState.Loading
             )
 
+    private val privateUserSnapshotLoaded = MutableStateFlow(false)
     private val privateUserFlow = repository.observePrivateUser(currentUserId)
-        .catch { emit(null) }
+        .onEach { privateUserSnapshotLoaded.value = true }
+        .catch { error -> Log.w(TAG, "Private user stream interrupted; keeping last known data", error) }
         .onStart { emit(null) }
+    private val profileSnapshotLoaded = MutableStateFlow(false)
+
+    // A transient read/network failure must never blank a saved profile (or its picture). Keep the
+    // last known profile instead of emitting null, and record that a real snapshot was observed so
+    // bootstrap logic cannot mistake "not loaded yet" for "no profile".
     private val myProfileFlow = repository.observeMyPublicProfile(currentUserId)
-        .catch { emit(null) }
+        .onEach { profileSnapshotLoaded.value = true }
+        .catch { error -> Log.w(TAG, "Profile stream interrupted; keeping last known profile", error) }
         .onStart { emit(null) }
     private val allProfilesFlow = repository.observeDiscoverableProfiles(currentUserId)
         .catch { emit(emptyList()) }
@@ -420,7 +433,9 @@ class KindredViewModel(
             searchableProfiles = searchableCandidates,
             matches = matchItems,
             geoHashMeta = geoMeta,
-            blockedUsers = blockedUserItems
+            blockedUsers = blockedUserItems,
+            profileLoaded = profileSnapshotLoaded.value,
+            privateUserLoaded = privateUserSnapshotLoaded.value
         )
     }.asFirestoreUiState("kindred data")
 
@@ -2202,6 +2217,7 @@ class KindredViewModel(
         profileLink: String? = null,
         pageInfo: String? = null,
         category: String? = null,
+        clearProfilePhoto: Boolean = false,
         onComplete: () -> Unit = {},
         onCompleteResult: ((Boolean, String?) -> Unit)? = null
     ) {
@@ -2240,6 +2256,7 @@ class KindredViewModel(
                         profileLink = profileLink,
                         pageInfo = pageInfo,
                         category = category,
+                        clearProfilePhoto = clearProfilePhoto,
                         onProgress = { _uploadProgress.value = it }
                     )
                     result.onSuccess {

@@ -154,13 +154,12 @@ class KindredRepository(
             )
             return
         }
-        val keepPaths = newStoragePaths.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        val keepUrls = newUrls.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        val previousActivePath = previous.photoStoragePath?.trim()?.takeIf { it.isNotBlank() }
-            ?: previous.photoStoragePaths.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
-            ?: return
-        if (!KindredMediaConfig.isOwnedStoragePath(uid, previousActivePath)) return
-        if (previousActivePath in keepPaths || previousActivePath in keepUrls) return
+        val previousActivePath = ProfilePhotoAudit.supersededProfilePhotoPath(
+            uid = uid,
+            previous = previous,
+            newStoragePaths = newStoragePaths,
+            newUrls = newUrls
+        ) ?: return
 
         withTimeoutOrNull(PROFILE_PHOTO_CLEANUP_TIMEOUT_MS) {
             try {
@@ -1115,9 +1114,13 @@ class KindredRepository(
                     )
                 }
 
+                // Bootstrap/onboarding may legitimately arrive without a photo (first snapshot or a
+                // transient read failure). Keep the photo already saved on the account instead of
+                // treating the empty input as a removal.
+                val photosForSave = ProfilePhotoAudit.photosToPersist(candidatePhotos, existingPublic)
                 val uploadedPhotos = uploadProfilePhotosToCloud(
                     uid = uid,
-                    photos = candidatePhotos,
+                    photos = photosForSave,
                     existingPublic = existingPublic,
                     onProgress = onProgress
                 )
@@ -1340,7 +1343,7 @@ class KindredRepository(
                 }.await()
                 Result.success(Unit)
             }
-            if (outcome.isSuccess) {
+            if (outcome.isSuccess && savedPhotoUrls.isNotEmpty()) {
                 deleteSupersededProfilePhotos(
                     uid = uid,
                     previous = previousProfile,
@@ -1389,6 +1392,7 @@ class KindredRepository(
         profileLink: String? = null,
         pageInfo: String? = null,
         category: String? = null,
+        clearProfilePhoto: Boolean = false,
         onProgress: (Float) -> Unit = {}
     ): Result<Unit> {
         val cleanBio = bio.trim().take(400)
@@ -1462,9 +1466,16 @@ class KindredRepository(
             var savedPhotoUrls: List<String> = emptyList()
             var savedPhotoPaths: List<String> = emptyList()
             val outcome = withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS) {
+                // An empty photo list only clears the picture when the user explicitly removed it.
+                // Any other empty input (unresolved profile, transient failure) keeps the saved URL.
+                val photosForSave = if (clearProfilePhoto) {
+                    candidatePhotos
+                } else {
+                    ProfilePhotoAudit.photosToPersist(candidatePhotos, existingPublic)
+                }
                 val uploadedPhotos = uploadProfilePhotosToCloud(
                     uid = uid,
-                    photos = candidatePhotos,
+                    photos = photosForSave,
                     existingPublic = existingPublic,
                     onProgress = onProgress
                 )
@@ -1547,15 +1558,25 @@ class KindredRepository(
                     if (nextDob.isNotBlank()) {
                         updatePublic["dateOfBirth"] = nextDob
                     }
+                    val eraseStoredPhoto = ProfilePhotoAudit.shouldEraseStoredPhoto(
+                        resolvedNewPhoto = primaryPhoto,
+                        clearRequested = clearProfilePhoto
+                    )
                     if (primaryPhoto != null) {
                         updatePublic["photoDataUrl"] = primaryPhoto
-                    } else if (latestPublic.photoDataUrl != null) {
+                    } else if (eraseStoredPhoto) {
                         updatePublic["photoDataUrl"] = FieldValue.delete()
+                    } else {
+                        // Keep the saved picture exactly as it is.
+                        updatePublic.remove("profilePhotos")
+                        updatePublic.remove("photoStoragePaths")
                     }
                     if (primaryPhotoPath != null) {
                         updatePublic["photoStoragePath"] = primaryPhotoPath
-                    } else if (latestPublic.photoStoragePath != null) {
+                    } else if (eraseStoredPhoto) {
                         updatePublic["photoStoragePath"] = FieldValue.delete()
+                    } else {
+                        updatePublic.remove("photoStoragePath")
                     }
 
                     profileFieldError(updatePublic)?.let { throw IllegalArgumentException(it) }
@@ -1622,13 +1643,18 @@ class KindredRepository(
                 }.await()
                 Result.success(Unit)
             }
-            if (outcome.isSuccess) {
+            if (outcome.isSuccess && savedPhotoUrls.isNotEmpty()) {
                 deleteSupersededProfilePhotos(
                     uid = uid,
                     previous = existingPublic,
                     newUrls = savedPhotoUrls,
                     newStoragePaths = savedPhotoPaths
                 )
+            } else if (outcome.isSuccess && clearProfilePhoto) {
+                // The user explicitly removed the picture: clean up the object it referenced.
+                ProfilePhotoAudit.activeStoragePath(existingPublic)?.let { removedPath ->
+                    runCatching { cloudStorage.deleteFileIfOwned(removedPath) }
+                }
             }
             outcome
         } catch (e: TimeoutCancellationException) {

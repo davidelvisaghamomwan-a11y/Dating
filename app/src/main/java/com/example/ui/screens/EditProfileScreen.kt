@@ -152,6 +152,7 @@ fun EditProfileScreen(
             profileLink: String,
             gender: String,
             profilePhotos: List<String>,
+            clearPhoto: Boolean,
             onComplete: (Boolean, String?) -> Unit
         ) -> Unit
     )? = null,
@@ -211,11 +212,15 @@ fun EditProfileScreen(
     var editableLink by remember(profileStateKey) { mutableStateOf(initialLink) }
     var editableGender by remember(profileStateKey) { mutableStateOf(initialGender) }
     var profilePhotos by remember(profileStateKey) { mutableStateOf(initialPhotos) }
+    // Set only by the explicit delete-picture dialog. A save must never clear a saved picture just
+    // because the profile was momentarily unresolved or empty.
+    var userRemovedPhoto by remember(profileStateKey) { mutableStateOf(false) }
     var isUploadingDirectPhoto by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialPhotos, isUploadingDirectPhoto) {
         if (!isUploadingDirectPhoto && initialPhotos.isNotEmpty()) {
             profilePhotos = initialPhotos
+            userRemovedPhoto = false
         }
     }
     var isSavingProfile by remember { mutableStateOf(false) }
@@ -305,6 +310,7 @@ fun EditProfileScreen(
                 if (compressed != null) {
                     val updatedPhotosList = listOf(compressed)
                     profilePhotos = updatedPhotosList
+                    userRemovedPhoto = false
 
                     val uploadFn = onUploadProfilePicture
                     if (uploadFn != null) {
@@ -399,7 +405,8 @@ fun EditProfileScreen(
                         cleanBio,
                         cleanLink,
                         cleanGen,
-                        profilePhotos
+                        profilePhotos,
+                        userRemovedPhoto && profilePhotos.isEmpty()
                     ) { success, errMsg ->
                         isSavingProfile = false
                         if (!success) {
@@ -1030,6 +1037,7 @@ fun EditProfileScreen(
                 Button(
                     onClick = {
                         profilePhotos = emptyList()
+                        userRemovedPhoto = true
                         showDeleteConfirmDialog = false
                         onStatusMessage("Picture removed")
                     },
