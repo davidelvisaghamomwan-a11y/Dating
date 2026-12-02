@@ -57,12 +57,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.model.AdminActivityLogRecord
 import com.example.model.BlueTickPlan
 import com.example.model.FeedPost
 import com.example.model.ProfileVerificationRecord
 import com.example.model.PublicProfile
 import com.example.model.ReportRecord
 import com.example.model.VideoPost
+import com.example.ui.screens.AdminActivityLogScreen
+import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.components.KindredVerifiedBlue
 import com.example.ui.components.ModeratorDeletePostDialog
 import com.example.ui.components.ProfileAvatarImage
@@ -153,7 +156,8 @@ fun AdminDashboardScreen(
     onModeratorDeleteFeedPost: (post: FeedPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
     onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
     verifications: List<ProfileVerificationRecord> = emptyList(),
-    onSetUserVerification: (targetUid: String, verified: Boolean, tier: String) -> Unit = { _, _, _ -> }
+    onSetUserVerification: (targetUid: String, verified: Boolean, tier: String) -> Unit = { _, _, _ -> },
+    onOpenActivityLog: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<AdminDeleteTarget?>(null) }

@@ -658,6 +658,35 @@ data class ModerationNoticeRecord(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class AdminActivityLogRecord(
+    @DocumentId val id: String = "",
+    val actorUid: String = "",
+    val actorEmail: String = "",
+    val action: String = "",
+    val targetUid: String = "",
+    val contentId: String = "",
+    val contentType: String = "",
+    val reason: String = "",
+    val details: String? = null,
+    val relatedReportId: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun actionLabel(): String = when (action.uppercase()) {
+        "DELETE_POST" -> "Removed a post"
+        "DELETE_REEL" -> "Removed a reel"
+        "DELETE_STORY" -> "Removed a story"
+        "RESOLVE_REPORT" -> "Resolved a report"
+        "DISMISS_REPORT" -> "Dismissed a report"
+        "SUSPEND_USER" -> "Suspended a member"
+        "REINSTATE_USER" -> "Reinstated a member"
+        "GRANT_VERIFICATION" -> "Granted Blue Tick"
+        "REVOKE_VERIFICATION" -> "Revoked Blue Tick"
+        else -> action
+    }
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

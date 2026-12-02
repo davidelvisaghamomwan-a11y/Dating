@@ -182,6 +182,7 @@ const val ROUTE_VIDEO_FEED = "video_feed"
 const val ROUTE_FRIENDS_HUB_BASE = "friends_hub"
 const val ROUTE_FRIENDS_HUB = "friends_hub?tab={tab}"
 const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
+const val ROUTE_ADMIN_ACTIVITY_LOG = "admin_activity_log"
 const val ROUTE_VERIFICATION = "verification"
 
 private data class NavTabItem(
@@ -419,6 +420,7 @@ private fun MainKindredApp(
     val adminAllProfilesState by viewModel.adminAllProfilesState.collectAsStateWithLifecycle()
     val myVerificationState by viewModel.myVerificationState.collectAsStateWithLifecycle()
     val adminVerificationsState by viewModel.adminVerificationsState.collectAsStateWithLifecycle()
+    val adminActivityLogState by viewModel.adminActivityLogState.collectAsStateWithLifecycle()
     val moderationNoticesState by viewModel.moderationNoticesState.collectAsStateWithLifecycle()
     var activeModerationAlertNotice by remember { mutableStateOf<ModerationNoticeRecord?>(null) }
     val statusMessage by viewModel.actionStatusMessage.collectAsStateWithLifecycle()
@@ -1955,7 +1957,26 @@ private fun MainKindredApp(
                                             verifications = adminVerificationsState,
                                             onSetUserVerification = { targetUid, verified, tier ->
                                                 viewModel.adminSetUserVerification(targetUid, verified, tier)
+                                            },
+                                            onOpenActivityLog = {
+                                                navController.navigate(ROUTE_ADMIN_ACTIVITY_LOG) {
+                                                    launchSingleTop = true
+                                                }
                                             }
+                                        )
+                                    } else {
+                                        LaunchedEffect(Unit) {
+                                            navController.popBackStack()
+                                        }
+                                    }
+                                }
+
+                                composable(ROUTE_ADMIN_ACTIVITY_LOG) {
+                                    if (isAdminUser) {
+                                        AdminActivityLogScreen(
+                                            logEntries = adminActivityLogState,
+                                            profilesByUid = profilesByUid,
+                                            onBack = { navController.popBackStack() }
                                         )
                                     } else {
                                         LaunchedEffect(Unit) {
