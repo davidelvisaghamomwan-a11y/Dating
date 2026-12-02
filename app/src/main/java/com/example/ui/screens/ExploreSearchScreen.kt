@@ -1410,8 +1410,11 @@ private fun ExplorePostGridTile(
                 modifier = Modifier.fillMaxSize()
             )
         } else if (!url.isNullOrBlank()) {
+            val optimizedTileModel = remember(url) {
+                com.example.data.KindredMediaConfig.optimizedImageModel(url, maxWidth = 480) ?: url
+            }
             AsyncImage(
-                model = url,
+                model = optimizedTileModel,
                 contentDescription = "Post by ${item.authorName}",
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,

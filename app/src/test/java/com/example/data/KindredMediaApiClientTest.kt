@@ -84,6 +84,14 @@ class KindredMediaApiClientTest {
         val privateChatUrl = "https://kindred-media-api.acme.workers.dev/media/private/users/u1/chat_media/m1/pic.jpg"
         assertTrue(KindredMediaConfig.isPrivateMediaUrl(privateChatUrl))
         assertNull(KindredMediaConfig.deriveCloudinaryImageVariant(privateChatUrl, maxWidth = 480))
+        assertEquals(privateChatUrl, KindredMediaConfig.optimizedImageModel(privateChatUrl, maxWidth = 480))
+        assertEquals(
+            "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,c_limit,w_360/v1700000000/kindred/users/u1/avatar.jpg",
+            KindredMediaConfig.optimizedImageModel(rawCloudinary, maxWidth = 360)
+        )
+        assertTrue(KindredMediaConfig.isValidStoragePath("profile_pictures/u1/avatar.jpg"))
+        assertTrue(KindredMediaConfig.isOwnedStoragePath("u1", "users/u1/chat_media/m1/a.jpg"))
+        assertFalse(KindredMediaConfig.isOwnedStoragePath("u2", "users/u1/chat_media/m1/a.jpg"))
     }
 
     @Test
@@ -445,6 +453,185 @@ class KindredMediaApiClientTest {
             storageService.deleteFileIfOwned("users/other_uid/reels/vid_1.mp4")
         )
         assertTrue(storageService.deleteFileIfOwned("users/u1/reels/vid_1.mp4"))
+    }
+
+    @Test
+    fun clientValidation_rejectsOversizedDisallowedMimeAndInvalidPathsBeforeNetwork() = runTest {
+        val networkCalls = AtomicInteger(0)
+        server.responder = {
+            networkCalls.incrementAndGet()
+            TestHttpResponse(status = 200, body = "{}")
+        }
+
+        val client = KindredMediaApiClient(
+            baseUrlProvider = { server.baseUrl },
+            idTokenProvider = { "token" }
+        )
+
+        val tooLargeImageErr = KindredMediaApiClient.validateUploadRequest(
+            rawObjectKey = "users/u1/feed_posts/big.jpg",
+            rawContentType = "image/jpeg",
+            byteSize = KindredMediaApiClient.MAX_IMAGE_BYTES + 1L
+        )
+        assertNotNull(tooLargeImageErr)
+        assertEquals(413, tooLargeImageErr!!.httpStatus)
+
+        val tooLargeAudioErr = KindredMediaApiClient.validateUploadRequest(
+            rawObjectKey = "users/u1/chat_media/m1/voice.m4a",
+            rawContentType = "audio/mp4; codecs=\"mp4a.40.2\"",
+            byteSize = KindredMediaApiClient.MAX_AUDIO_BYTES + 1L
+        )
+        assertNotNull(tooLargeAudioErr)
+        assertEquals(413, tooLargeAudioErr!!.httpStatus)
+
+        val tooLargeVideoErr = KindredMediaApiClient.validateUploadRequest(
+            rawObjectKey = "users/u1/reels/huge.mp4",
+            rawContentType = "video/mp4",
+            byteSize = KindredMediaApiClient.MAX_VIDEO_BYTES + 1L
+        )
+        assertNotNull(tooLargeVideoErr)
+        assertEquals(413, tooLargeVideoErr!!.httpStatus)
+
+        val badVerificationType = client.uploadBytesMultipart(
+            bytes = byteArrayOf(1, 2, 3),
+            objectKey = "users/u1/verification/selfie.mp4",
+            contentType = "video/mp4"
+        )
+        assertTrue(badVerificationType.isFailure)
+        assertEquals(415, (badVerificationType.exceptionOrNull() as WorkerMediaException).httpStatus)
+
+        val badReelsAudio = client.uploadBytesMultipart(
+            bytes = byteArrayOf(1, 2, 3),
+            objectKey = "users/u1/reels/audio.m4a",
+            contentType = "audio/mp4"
+        )
+        assertTrue(badReelsAudio.isFailure)
+        assertEquals(415, (badReelsAudio.exceptionOrNull() as WorkerMediaException).httpStatus)
+
+        val badTraversalKey = client.uploadBytesMultipart(
+            bytes = byteArrayOf(1, 2, 3),
+            objectKey = "users/u1/chat_media/../secret.jpg",
+            contentType = "image/jpeg"
+        )
+        assertTrue(badTraversalKey.isFailure)
+        assertEquals(400, (badTraversalKey.exceptionOrNull() as WorkerMediaException).httpStatus)
+
+        assertEquals("Pre-flight validation must abort before opening HTTP calls", 0, networkCalls.get())
+        assertEquals("image/jpeg", KindredMediaApiClient.normalizeMimeType("image/jpg"))
+        assertEquals("audio/mp4", KindredMediaApiClient.normalizeMimeType("audio/mp4; codecs=\"mp4a.40.2\""))
+    }
+
+    @Test
+    fun privateMediaAuthInterceptor_refreshesTokenOnceOn401() {
+        val authHeadersSeen = CopyOnWriteArrayList<String?>()
+        val forceRefreshes = AtomicInteger(0)
+        server.responder = { req ->
+            val auth = req.headers["authorization"]
+            authHeadersSeen.add(auth)
+            if (auth == "Bearer fresh-coil-token") {
+                TestHttpResponse(status = 200, body = "image-bytes")
+            } else {
+                TestHttpResponse(status = 401, body = """{"error":"TOKEN_EXPIRED"}""")
+            }
+        }
+
+        var token = "stale-coil-token"
+        val apiClient = KindredMediaApiClient(
+            baseUrlProvider = { server.baseUrl },
+            idTokenProvider = { force ->
+                if (force) {
+                    forceRefreshes.incrementAndGet()
+                    token = "fresh-coil-token"
+                }
+                token
+            },
+            httpClient = OkHttpClient.Builder().build()
+        )
+        val imageClient = apiClient.buildAuthenticatedImageClient()
+
+        imageClient.newCall(
+            Request.Builder().url("${server.baseUrl}/media/private/users/u1/verification/selfie.jpg").get().build()
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+
+        assertEquals(1, forceRefreshes.get())
+        assertEquals(listOf("Bearer stale-coil-token", "Bearer fresh-coil-token"), authHeadersSeen.toList())
+    }
+
+    @Test
+    fun downloadAuthorized_refreshesTokenForPrivateAndRetriesPublicWithoutBearer() = runTest {
+        val seenPrivateAuth = CopyOnWriteArrayList<String?>()
+        val seenPublicAuth = CopyOnWriteArrayList<String?>()
+        server.responder = { req ->
+            when {
+                req.path.startsWith("/media/private/") -> {
+                    val auth = req.headers["authorization"]
+                    seenPrivateAuth.add(auth)
+                    if (auth == "Bearer refreshed-dl-token") {
+                        TestHttpResponse(status = 200, body = "private-payload")
+                    } else {
+                        TestHttpResponse(status = 401, body = """{"error":"TOKEN_EXPIRED"}""")
+                    }
+                }
+                req.path.startsWith("/media/public/") -> {
+                    seenPublicAuth.add(req.headers["authorization"])
+                    if (seenPublicAuth.size == 1) {
+                        TestHttpResponse(status = 503, body = """{"error":"TEMP_UNAVAILABLE"}""")
+                    } else {
+                        TestHttpResponse(status = 200, body = "public-payload")
+                    }
+                }
+                else -> TestHttpResponse(status = 404, body = "not found")
+            }
+        }
+
+        var token = "expired-dl-token"
+        val client = KindredMediaApiClient(
+            baseUrlProvider = { server.baseUrl },
+            idTokenProvider = { force ->
+                if (force) token = "refreshed-dl-token"
+                token
+            }
+        )
+
+        val privBytes = client.downloadBytesAuthorized("${server.baseUrl}/media/private/users/u1/chat_media/m1/pic.jpg")
+        assertTrue("Expected private download to recover via forced refresh: $privBytes", privBytes.isSuccess)
+        assertEquals("private-payload", privBytes.getOrThrow().toString(StandardCharsets.UTF_8))
+        assertEquals(listOf("Bearer expired-dl-token", "Bearer refreshed-dl-token"), seenPrivateAuth.toList())
+
+        val outFile = File.createTempFile("kindred_dl_test_", ".txt")
+        try {
+            val pubFileRes = client.downloadToFileAuthorized(
+                "${server.baseUrl}/media/public/users/u1/feed_posts/p1.jpg",
+                outFile
+            )
+            assertTrue("Expected public download retry recovery: $pubFileRes", pubFileRes.isSuccess)
+            assertEquals("public-payload", outFile.readText())
+            assertEquals(listOf<String?>(null, null), seenPublicAuth.toList())
+        } finally {
+            outFile.delete()
+        }
+    }
+
+    @Test
+    fun deleteFileIfOwned_returnsFalseOnWorkerFailureWithoutFallingBackToFirebaseStorage() = runTest {
+        server.responder = {
+            TestHttpResponse(status = 403, body = """{"error":"FORBIDDEN","message":"Not allowed"}""")
+        }
+        val apiClient = KindredMediaApiClient(
+            baseUrlProvider = { server.baseUrl },
+            idTokenProvider = { "valid-token" }
+        )
+        val storageService = CloudMediaStorageService(
+            authProvider = { throw AssertionError("Should not fall back to FirebaseStorage when Worker is configured") },
+            storageProvider = { throw AssertionError("Should not access FirebaseStorage when Worker is configured") },
+            currentUidProvider = { "u1" },
+            workerApiClient = apiClient
+        )
+
+        val deleted = storageService.deleteFileIfOwned("users/u1/feed_posts/p1.jpg")
+        assertFalse(deleted)
     }
 
     private data class TestHttpRequest(

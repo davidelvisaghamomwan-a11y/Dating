@@ -18,12 +18,16 @@ object MediaDownloadHelper {
     suspend fun saveImageToDevice(
         context: Context,
         mediaDataUrl: String,
-        fileNamePrefix: String = "kindred_photo"
+        fileNamePrefix: String = "kindred_photo",
+        storagePath: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = mediaDataUrl.trim()
             val bytes = if (CloudMediaStorageService.isRemoteHttpUrl(clean)) {
-                CloudMediaStorageService.downloadBytesFromUrl(clean).getOrThrow()
+                CloudMediaStorageService.downloadBytesFromUrl(
+                    url = clean,
+                    storagePath = storagePath
+                ).getOrThrow()
             } else {
                 val base64 = clean.substringAfter("base64,", clean)
                 Base64.decode(base64, Base64.DEFAULT)

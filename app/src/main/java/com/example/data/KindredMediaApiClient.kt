@@ -130,7 +130,11 @@ class KindredMediaApiClient(
         if (!file.exists() || !file.isFile || file.length() <= 0L) {
             return@withContext Result.failure(IllegalArgumentException("Media file is missing or empty."))
         }
-        val cleanContentType = contentType.trim().ifBlank { "application/octet-stream" }
+        val cleanContentType = normalizeMimeType(contentType)
+        val validationError = validateUploadRequest(objectKey, cleanContentType, file.length())
+        if (validationError != null) {
+            return@withContext Result.failure(validationError)
+        }
         val filePart = ProgressStreamingRequestBody(
             totalBytes = file.length(),
             mediaType = cleanContentType.toMediaTypeOrNull(),
@@ -161,7 +165,11 @@ class KindredMediaApiClient(
         if (bytes.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Media payload is empty."))
         }
-        val cleanContentType = contentType.trim().ifBlank { "application/octet-stream" }
+        val cleanContentType = normalizeMimeType(contentType)
+        val validationError = validateUploadRequest(objectKey, cleanContentType, bytes.size.toLong())
+        if (validationError != null) {
+            return@withContext Result.failure(validationError)
+        }
         val bytesPart = ProgressStreamingRequestBody(
             totalBytes = bytes.size.toLong(),
             mediaType = cleanContentType.toMediaTypeOrNull(),
@@ -337,16 +345,19 @@ class KindredMediaApiClient(
             return@withContext Result.failure(IllegalArgumentException("Media URL is empty."))
         }
         return@withContext try {
+            val isPrivate = shouldAttachBearerAuth(cleanUrl, baseUrlProvider())
             val bytes = withTimeout(timeoutMs) {
-                val request = buildAuthorizedDownloadRequest(cleanUrl)
-                executeCall(request).use { response ->
-                    if (!response.isSuccessful) {
-                        val errBody = response.body?.string().orEmpty()
-                        throw parseWorkerError(response.code, errBody)
+                executeDownloadWithRetry(isPrivate = isPrivate, maxAttempts = 2) { bearerToken ->
+                    val request = buildDownloadRequest(cleanUrl, bearerToken)
+                    executeCall(request).use { response ->
+                        if (!response.isSuccessful) {
+                            val errBody = response.body?.string().orEmpty()
+                            throw parseWorkerError(response.code, errBody)
+                        }
+                        val data = response.body?.bytes() ?: ByteArray(0)
+                        if (data.isEmpty()) throw IOException("Downloaded media was empty.")
+                        data
                     }
-                    val data = response.body?.bytes() ?: ByteArray(0)
-                    if (data.isEmpty()) throw IOException("Downloaded media was empty.")
-                    data
                 }
             }
             Result.success(bytes)
@@ -369,35 +380,40 @@ class KindredMediaApiClient(
         targetFile.parentFile?.mkdirs()
         val stagingFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         return@withContext try {
+            val isPrivate = shouldAttachBearerAuth(cleanUrl, baseUrlProvider())
             withTimeout(timeoutMs) {
-                val request = buildAuthorizedDownloadRequest(cleanUrl)
-                executeCall(request).use { response ->
-                    if (!response.isSuccessful) {
-                        val errBody = response.body?.string().orEmpty()
-                        throw parseWorkerError(response.code, errBody)
-                    }
-                    val bodyStream = response.body?.byteStream()
-                        ?: throw IOException("Downloaded media body was empty.")
-                    bodyStream.use { input ->
-                        FileOutputStream(stagingFile).use { output ->
-                            val buf = ByteArray(32 * 1024)
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read <= 0) break
-                                output.write(buf, 0, read)
+                executeDownloadWithRetry(isPrivate = isPrivate, maxAttempts = 2) { bearerToken ->
+                    if (stagingFile.exists()) stagingFile.delete()
+                    val request = buildDownloadRequest(cleanUrl, bearerToken)
+                    executeCall(request).use { response ->
+                        if (!response.isSuccessful) {
+                            val errBody = response.body?.string().orEmpty()
+                            throw parseWorkerError(response.code, errBody)
+                        }
+                        val bodyStream = response.body?.byteStream()
+                            ?: throw IOException("Downloaded media body was empty.")
+                        bodyStream.use { input ->
+                            FileOutputStream(stagingFile).use { output ->
+                                val buf = ByteArray(32 * 1024)
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read <= 0) break
+                                    output.write(buf, 0, read)
+                                }
+                                output.flush()
                             }
-                            output.flush()
                         }
                     }
-                }
-                if (!stagingFile.exists() || stagingFile.length() <= 0L) {
-                    stagingFile.delete()
-                    throw IOException("Downloaded media file was empty.")
-                }
-                if (targetFile.exists()) targetFile.delete()
-                if (!stagingFile.renameTo(targetFile)) {
-                    stagingFile.copyTo(targetFile, overwrite = true)
-                    stagingFile.delete()
+                    if (!stagingFile.exists() || stagingFile.length() <= 0L) {
+                        stagingFile.delete()
+                        throw IOException("Downloaded media file was empty.")
+                    }
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!stagingFile.renameTo(targetFile)) {
+                        stagingFile.copyTo(targetFile, overwrite = true)
+                        stagingFile.delete()
+                    }
+                    targetFile
                 }
             }
             Result.success(targetFile)
@@ -410,15 +426,42 @@ class KindredMediaApiClient(
         }
     }
 
-    private suspend fun buildAuthorizedDownloadRequest(url: String): Request {
+    private fun buildDownloadRequest(url: String, bearerToken: String?): Request {
         val builder = Request.Builder().url(url).get()
-        if (shouldAttachBearerAuth(url, baseUrlProvider())) {
-            val token = idTokenProvider(false)?.trim()
-            if (!token.isNullOrBlank()) {
-                builder.header("Authorization", "Bearer $token")
-            }
+        if (!bearerToken.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer $bearerToken")
         }
         return builder.build()
+    }
+
+    private suspend fun <T> executeDownloadWithRetry(
+        isPrivate: Boolean,
+        maxAttempts: Int,
+        block: suspend (bearerToken: String?) -> T
+    ): T {
+        if (isPrivate) {
+            return executeWithAuthAndRetry(maxAttempts = maxAttempts) { token ->
+                block(token)
+            }
+        }
+        var lastError: Throwable? = null
+        val safeAttempts = maxAttempts.coerceIn(1, 3)
+        for (attempt in 1..safeAttempts) {
+            try {
+                return block(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WorkerMediaException) {
+                lastError = e
+                if (!e.isRetryable || attempt >= safeAttempts) throw e
+                delay(retryBackoffMs(attempt))
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt >= safeAttempts) throw e
+                delay(retryBackoffMs(attempt))
+            }
+        }
+        throw lastError ?: IOException("Media download failed.")
     }
 
     private suspend fun <T> executeWithAuthAndRetry(
@@ -611,13 +654,28 @@ class KindredMediaApiClient(
             val token = kotlinx.coroutines.runBlocking {
                 runCatching { idTokenProvider(false)?.trim() }.getOrNull()
             }
-            if (token.isNullOrBlank()) {
-                return chain.proceed(request)
+            val firstRequest = if (token.isNullOrBlank()) {
+                request
+            } else {
+                request.newBuilder()
+                    .header("Authorization", "Bearer $token")
+                    .build()
             }
-            val authedRequest = request.newBuilder()
-                .header("Authorization", "Bearer $token")
+            val response = chain.proceed(firstRequest)
+            if (response.code != 401) {
+                return response
+            }
+            val refreshedToken = kotlinx.coroutines.runBlocking {
+                runCatching { idTokenProvider(true)?.trim() }.getOrNull()
+            }
+            if (refreshedToken.isNullOrBlank() || refreshedToken == token) {
+                return response
+            }
+            response.close()
+            val retriedRequest = request.newBuilder()
+                .header("Authorization", "Bearer $refreshedToken")
                 .build()
-            return chain.proceed(authedRequest)
+            return chain.proceed(retriedRequest)
         }
     }
 
@@ -625,9 +683,158 @@ class KindredMediaApiClient(
         const val DEFAULT_UPLOAD_TIMEOUT_MS = 90_000L
         const val DEFAULT_CONTROL_TIMEOUT_MS = 15_000L
         const val DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000L
+        const val MAX_IMAGE_BYTES = 15L * 1024L * 1024L
+        const val MAX_AUDIO_BYTES = 25L * 1024L * 1024L
+        const val MAX_VIDEO_BYTES = 150L * 1024L * 1024L
         private const val DEFAULT_MAX_RETRY_ATTEMPTS = 3
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaTypeOrNull()
+
+        private val SAFE_SEGMENT_REGEX = Regex("^[A-Za-z0-9._-]+$")
+        private val ALLOWED_USER_CATEGORIES = setOf(
+            "profile_pictures",
+            "feed_posts",
+            "reels",
+            "stories",
+            "highlights",
+            "profile_videos",
+            "chat_media",
+            "verification"
+        )
+        private val IMAGE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+        private val VIDEO_MIME_TYPES = setOf("video/mp4", "video/quicktime", "video/webm")
+        private val AUDIO_MIME_TYPES = setOf(
+            "audio/mp4",
+            "audio/m4a",
+            "audio/x-m4a",
+            "audio/aac",
+            "audio/mpeg",
+            "audio/ogg",
+            "audio/webm"
+        )
+
+        fun normalizeMimeType(rawContentType: String?): String {
+            val clean = rawContentType.orEmpty().substringBefore(";").trim().lowercase()
+            return if (clean == "image/jpg") "image/jpeg" else clean
+        }
+
+        internal fun validateUploadRequest(
+            rawObjectKey: String,
+            rawContentType: String?,
+            byteSize: Long
+        ): WorkerMediaException? {
+            val cleanKey = rawObjectKey.trim().trimStart('/').trimEnd('/')
+            if (cleanKey.isBlank() || cleanKey.length > 512 ||
+                cleanKey.contains("..") || cleanKey.contains("\\") || cleanKey.contains("//")
+            ) {
+                return WorkerMediaException(
+                    httpStatus = 400,
+                    errorCode = "INVALID_OBJECT_KEY",
+                    message = "Invalid media storage path.",
+                    isRetryable = false
+                )
+            }
+            val segments = cleanKey.split("/")
+            if (segments.any { it.isBlank() || it == "." || it == ".." || !SAFE_SEGMENT_REGEX.matches(it) }) {
+                return WorkerMediaException(
+                    httpStatus = 400,
+                    errorCode = "INVALID_OBJECT_KEY",
+                    message = "Media path contains disallowed characters.",
+                    isRetryable = false
+                )
+            }
+
+            val category: String = when {
+                segments.firstOrNull() == "profile_pictures" -> {
+                    if (segments.size < 3) {
+                        return WorkerMediaException(
+                            httpStatus = 400,
+                            errorCode = "INVALID_OBJECT_KEY",
+                            message = "Profile picture path is incomplete.",
+                            isRetryable = false
+                        )
+                    }
+                    "profile_pictures"
+                }
+                segments.firstOrNull() == "users" -> {
+                    if (segments.size < 4) {
+                        return WorkerMediaException(
+                            httpStatus = 400,
+                            errorCode = "INVALID_OBJECT_KEY",
+                            message = "User media path is incomplete.",
+                            isRetryable = false
+                        )
+                    }
+                    val cat = segments[2]
+                    if (cat !in ALLOWED_USER_CATEGORIES) {
+                        return WorkerMediaException(
+                            httpStatus = 400,
+                            errorCode = "INVALID_CATEGORY",
+                            message = "Unsupported media category '$cat'.",
+                            isRetryable = false
+                        )
+                    }
+                    cat
+                }
+                else -> {
+                    return WorkerMediaException(
+                        httpStatus = 400,
+                        errorCode = "INVALID_OBJECT_KEY",
+                        message = "Media path must begin with 'profile_pictures/' or 'users/'.",
+                        isRetryable = false
+                    )
+                }
+            }
+
+            val cleanType = normalizeMimeType(rawContentType)
+            val (kind, maxBytes, limitLabel) = when {
+                cleanType in IMAGE_MIME_TYPES -> Triple("image", MAX_IMAGE_BYTES, "15 MB")
+                cleanType in VIDEO_MIME_TYPES -> Triple("video", MAX_VIDEO_BYTES, "150 MB")
+                cleanType in AUDIO_MIME_TYPES -> Triple("audio", MAX_AUDIO_BYTES, "25 MB")
+                else -> {
+                    return WorkerMediaException(
+                        httpStatus = 415,
+                        errorCode = "UNSUPPORTED_MEDIA_TYPE",
+                        message = "Unsupported media file type ($cleanType).",
+                        isRetryable = false
+                    )
+                }
+            }
+
+            if ((category == "profile_pictures" || category == "verification") && kind != "image") {
+                return WorkerMediaException(
+                    httpStatus = 415,
+                    errorCode = "UNSUPPORTED_MEDIA_TYPE",
+                    message = "Only JPEG, PNG, or WEBP images are supported for this upload.",
+                    isRetryable = false
+                )
+            }
+            if ((category == "reels" || category == "profile_videos") && kind == "audio") {
+                return WorkerMediaException(
+                    httpStatus = 415,
+                    errorCode = "UNSUPPORTED_MEDIA_TYPE",
+                    message = "Audio-only files are not supported in video reels.",
+                    isRetryable = false
+                )
+            }
+            if (byteSize <= 0L) {
+                return WorkerMediaException(
+                    httpStatus = 400,
+                    errorCode = "EMPTY_PAYLOAD",
+                    message = "Media payload is empty.",
+                    isRetryable = false
+                )
+            }
+            if (byteSize > maxBytes) {
+                return WorkerMediaException(
+                    httpStatus = 413,
+                    errorCode = "PAYLOAD_TOO_LARGE",
+                    message = "Selected $kind exceeds maximum allowed upload size ($limitLabel).",
+                    isRetryable = false
+                )
+            }
+            return null
+        }
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

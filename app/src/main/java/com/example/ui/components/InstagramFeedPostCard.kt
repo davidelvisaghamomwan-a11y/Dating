@@ -558,8 +558,14 @@ fun InstagramFeedPostCard(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else if ((file == null || !isFirstFrameRendered) && isRemoteThumb) {
+                            val optimizedThumbModel = remember(post.thumbnailDataUrl) {
+                                com.example.data.KindredMediaConfig.optimizedImageModel(
+                                    post.thumbnailDataUrl,
+                                    maxWidth = 720
+                                ) ?: post.thumbnailDataUrl
+                            }
                             AsyncImage(
-                                model = post.thumbnailDataUrl,
+                                model = optimizedThumbModel,
                                 contentDescription = "Video preview",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize()
@@ -647,8 +653,11 @@ fun InstagramFeedPostCard(
                                 modifier = pagerImageModifier
                             )
                         } else {
+                            val optimizedSlideModel = remember(url) {
+                                com.example.data.KindredMediaConfig.optimizedImageModel(url, maxWidth = 1080) ?: url
+                            }
                             AsyncImage(
-                                model = url,
+                                model = optimizedSlideModel,
                                 contentDescription = "Photo ${page + 1}",
                                 contentScale = ContentScale.Crop,
                                 modifier = pagerImageModifier
@@ -709,8 +718,11 @@ fun InstagramFeedPostCard(
                             modifier = singlePhotoModifier
                         )
                     } else {
+                        val optimizedPhotoModel = remember(url) {
+                            com.example.data.KindredMediaConfig.optimizedImageModel(url, maxWidth = 1080) ?: url
+                        }
                         AsyncImage(
-                            model = url,
+                            model = optimizedPhotoModel,
                             contentDescription = "Post photo",
                             contentScale = ContentScale.Crop,
                             modifier = singlePhotoModifier

@@ -2428,7 +2428,21 @@ class KindredRepository(
             requireUserId()
             val ref = db.collection("matches").document(matchId).collection("messages").document(messageId)
             docPath = ref.path
+            val existingSnap = runCatching {
+                withTimeoutOrNull(1_500L) { ref.get(Source.DEFAULT).await() }
+            }.getOrNull()
+            val mediaPathsToDelete = listOfNotNull(
+                existingSnap?.getString("mediaStoragePath")?.trim()?.takeIf { it.isNotBlank() },
+                existingSnap?.getString("thumbnailStoragePath")?.trim()?.takeIf { it.isNotBlank() }
+            ).distinct()
             ref.delete().await()
+            if (mediaPathsToDelete.isNotEmpty()) {
+                withTimeoutOrNull(4_000L) {
+                    mediaPathsToDelete.forEach { path ->
+                        runCatching { cloudStorage.deleteFileIfOwned(path) }
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

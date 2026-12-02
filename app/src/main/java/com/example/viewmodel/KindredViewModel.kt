@@ -1872,7 +1872,8 @@ class KindredViewModel(
             cacheKey = message.id.ifBlank { "msg_video" },
             inlineDataUrl = message.mediaDataUrl,
             chunkCount = message.mediaChunkCount,
-            chunksCollection = socialRepo.messageMediaChunksRef(message.matchId, message.id)
+            chunksCollection = socialRepo.messageMediaChunksRef(message.matchId, message.id),
+            storagePath = message.mediaStoragePath
         )
     }
 
@@ -2614,7 +2615,8 @@ class KindredViewModel(
             cacheKey = "pvid_${ownerUid}_${video.id}",
             inlineDataUrl = video.mediaDataUrl,
             chunkCount = video.chunkCount,
-            chunksCollection = socialRepo.profileVideoChunksRef(ownerUid, video.id)
+            chunksCollection = socialRepo.profileVideoChunksRef(ownerUid, video.id),
+            storagePath = video.mediaStoragePath
         )
     }
 
@@ -2845,7 +2847,8 @@ class KindredViewModel(
             cacheKey = "story_${story.id}",
             inlineDataUrl = story.mediaDataUrl,
             chunkCount = story.chunkCount,
-            chunksCollection = socialRepo.storyChunksRef(story.id)
+            chunksCollection = socialRepo.storyChunksRef(story.id),
+            storagePath = story.mediaStoragePath
         )
     }
 
@@ -3070,7 +3073,8 @@ class KindredViewModel(
             cacheKey = "vpost_${post.id}",
             inlineDataUrl = post.mediaDataUrl,
             chunkCount = post.chunkCount,
-            chunksCollection = socialRepo.videoPostChunksRef(post.id)
+            chunksCollection = socialRepo.videoPostChunksRef(post.id),
+            storagePath = post.mediaStoragePath
         )
     }
 
@@ -3339,7 +3343,8 @@ class KindredViewModel(
             cacheKey = "fpost_${post.id}",
             inlineDataUrl = post.mediaDataUrl,
             chunkCount = post.chunkCount,
-            chunksCollection = socialRepo.feedPostChunksRef(post.id)
+            chunksCollection = socialRepo.feedPostChunksRef(post.id),
+            storagePath = post.mediaStoragePath
         )
     }
 
@@ -3385,8 +3390,13 @@ class KindredViewModel(
     fun submitVerificationSelfie(selfieDataUrl: String, onDone: (Boolean, String?) -> Unit = { _, _ -> }) {
         activeMediaUploadJob = viewModelScope.launch {
             _isUploadingMedia.value = true
+            _uploadProgress.value = 0f
             try {
-                val res = socialRepo.uploadAndSaveSelfieVerification(currentUserId, selfieDataUrl)
+                val res = socialRepo.uploadAndSaveSelfieVerification(
+                    userId = currentUserId,
+                    rawSelfieDataUrl = selfieDataUrl,
+                    onProgress = { progress -> _uploadProgress.value = progress.coerceIn(0f, 1f) }
+                )
                 res.onSuccess {
                     _actionStatusMessage.value = "Live selfie saved for verification"
                     onDone(true, null)
@@ -3406,6 +3416,7 @@ class KindredViewModel(
                     activeMediaUploadJob = null
                 }
                 _isUploadingMedia.value = false
+                _uploadProgress.value = 0f
             }
         }
     }

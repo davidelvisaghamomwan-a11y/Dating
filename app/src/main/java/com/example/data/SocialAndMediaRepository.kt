@@ -120,12 +120,16 @@ class SocialAndMediaRepository(
         }
     }
 
-    private suspend fun deleteStoragePathsBestEffort(paths: List<String>) {
-        if (paths.isEmpty()) return
+    private suspend fun deleteStoragePathsBestEffort(
+        paths: List<String>,
+        timeoutMs: Long = 4_000L
+    ) {
+        val cleanPaths = paths.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanPaths.isEmpty()) return
         runCatching {
-            withTimeoutOrNull(4_000L) {
+            withTimeoutOrNull(timeoutMs) {
                 coroutineScope {
-                    paths.map { path ->
+                    cleanPaths.map { path ->
                         async(Dispatchers.IO) { cloudStorage.deleteFileIfOwned(path) }
                     }.awaitAll()
                 }
@@ -190,7 +194,8 @@ class SocialAndMediaRepository(
         cacheKey: String,
         inlineDataUrl: String?,
         chunkCount: Long,
-        chunksCollection: CollectionReference
+        chunksCollection: CollectionReference,
+        storagePath: String? = null
     ): Result<File> = runCatching {
         val existingCache = VideoClipHelper.cacheTargetFile(context, cacheKey)
         if (existingCache.exists() && existingCache.length() > 0L) {
@@ -198,7 +203,11 @@ class SocialAndMediaRepository(
         }
         val rawUrl = inlineDataUrl?.trim().orEmpty()
         if (CloudMediaStorageService.isRemoteHttpUrl(rawUrl)) {
-            return@runCatching CloudMediaStorageService.downloadUrlToFile(rawUrl, existingCache).getOrThrow()
+            return@runCatching CloudMediaStorageService.downloadUrlToFile(
+                url = rawUrl,
+                targetFile = existingCache,
+                storagePath = storagePath
+            ).getOrThrow()
         }
         if (rawUrl.isNotBlank()) {
             return@runCatching VideoClipHelper.materializeVideoFile(context, cacheKey, rawUrl)
@@ -395,7 +404,7 @@ class SocialAndMediaRepository(
                 }
                 ResolvedImageUpload(
                     url = meta.downloadUrl.take(2048),
-                    storagePath = meta.storagePath.takeIf { it.startsWith("users/") }
+                    storagePath = meta.storagePath.takeIf { KindredMediaConfig.isValidStoragePath(it) }
                 )
             },
             onFailure = { err ->
@@ -434,7 +443,7 @@ class SocialAndMediaRepository(
             onSuccess = { meta ->
                 ResolvedVideoUpload(
                     inlineMediaUrl = meta.downloadUrl,
-                    storagePath = meta.storagePath.takeIf { it.startsWith("users/") },
+                    storagePath = meta.storagePath.takeIf { KindredMediaConfig.isValidStoragePath(it) },
                     thumbnailUrl = meta.thumbnailUrl?.takeIf { it.isNotBlank() }
                 )
             },
@@ -487,7 +496,7 @@ class SocialAndMediaRepository(
             onSuccess = { meta ->
                 ResolvedImageUpload(
                     url = meta.downloadUrl.take(2048),
-                    storagePath = meta.storagePath.takeIf { it.startsWith("users/") }
+                    storagePath = meta.storagePath.takeIf { KindredMediaConfig.isValidStoragePath(it) }
                 )
             },
             onFailure = { err ->
@@ -1610,7 +1619,24 @@ class SocialAndMediaRepository(
             requireUserId()
             val ref = db.collection("highlights").document(highlightId)
             docPath = ref.path
+            val snap = runCatching {
+                withTimeoutOrNull(1_500L) { ref.get(Source.DEFAULT).await() }
+            }.getOrNull()
+            val storagePaths = buildList {
+                snap?.getString("coverStoragePath")?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                val rawItems = snap?.get("storyItems") as? List<*>
+                rawItems?.forEach { raw ->
+                    val map = raw as? Map<*, *> ?: return@forEach
+                    (map["mediaStoragePath"] as? String)?.trim()
+                        ?.takeIf { it.contains("/highlights/") }
+                        ?.let { add(it) }
+                    (map["thumbnailStoragePath"] as? String)?.trim()
+                        ?.takeIf { it.contains("/highlights/") }
+                        ?.let { add(it) }
+                }
+            }.distinct()
             ref.delete().await()
+            deleteStoragePathsBestEffort(storagePaths)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2947,6 +2973,7 @@ class SocialAndMediaRepository(
             val currentUser = auth.currentUser
                 ?: return Result.failure(IllegalStateException("No signed-in account found."))
             val uid = currentUser.uid
+            val ownedStoragePaths = linkedSetOf<String>()
 
             // Delete subcollections & public docs owned by user
             runCatching {
@@ -2954,6 +2981,11 @@ class SocialAndMediaRepository(
                 val tokens = db.collection("users").document(uid).collection("fcmTokens").get().await()
                 val vids = db.collection("publicProfiles").document(uid).collection("videos").get().await()
                 val verificationRef = db.collection("users").document(uid).collection("verifications").document("current")
+                val verificationSnap = runCatching { verificationRef.get().await() }.getOrNull()
+                verificationSnap?.getString("selfieStoragePath")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    ownedStoragePaths += it
+                }
+                vids.documents.forEach { ownedStoragePaths += it.extractOwnedStoragePaths() }
                 val batch = db.batch()
                 favs.documents.forEach { batch.delete(it.reference) }
                 tokens.documents.forEach { batch.delete(it.reference) }
@@ -2966,21 +2998,46 @@ class SocialAndMediaRepository(
                 val stories = db.collection("stories").whereEqualTo("userId", uid).get().await()
                 val videoPosts = db.collection("videoPosts").whereEqualTo("userId", uid).get().await()
                 val feedPosts = db.collection("feedPosts").whereEqualTo("userId", uid).get().await()
+                val highlights = db.collection("highlights").whereEqualTo("userId", uid).get().await()
                 val followingDocs = db.collection("follows").whereEqualTo("followerUid", uid).get().await()
                 val followerDocs = db.collection("follows").whereEqualTo("followingUid", uid).get().await()
+                stories.documents.forEach { ownedStoragePaths += it.extractOwnedStoragePaths() }
+                videoPosts.documents.forEach { ownedStoragePaths += it.extractOwnedStoragePaths() }
+                feedPosts.documents.forEach { ownedStoragePaths += it.extractOwnedStoragePaths() }
+                highlights.documents.forEach { doc ->
+                    doc.getString("coverStoragePath")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                        ownedStoragePaths += it
+                    }
+                    (doc.get("storyItems") as? List<*>)?.forEach { raw ->
+                        val map = raw as? Map<*, *> ?: return@forEach
+                        (map["mediaStoragePath"] as? String)?.trim()?.takeIf { it.isNotBlank() }?.let {
+                            ownedStoragePaths += it
+                        }
+                        (map["thumbnailStoragePath"] as? String)?.trim()?.takeIf { it.isNotBlank() }?.let {
+                            ownedStoragePaths += it
+                        }
+                    }
+                }
                 val batch = db.batch()
                 stories.documents.forEach { batch.delete(it.reference) }
                 videoPosts.documents.forEach { batch.delete(it.reference) }
                 feedPosts.documents.forEach { batch.delete(it.reference) }
+                highlights.documents.forEach { batch.delete(it.reference) }
                 followingDocs.documents.forEach { batch.delete(it.reference) }
                 followerDocs.documents.forEach { batch.delete(it.reference) }
                 batch.commit().await()
             }
 
-            // Clean up GeoCells before removing publicProfile
+            // Clean up GeoCells & collect profile photo storage paths before removing publicProfile
             runCatching {
                 val pubSnap = db.collection("publicProfiles").document(uid).get().await()
                 if (pubSnap.exists()) {
+                    pubSnap.getString("photoStoragePath")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                        ownedStoragePaths += it
+                    }
+                    (pubSnap.get("photoStoragePaths") as? List<*>)?.forEach { item ->
+                        (item as? String)?.trim()?.takeIf { it.isNotBlank() }?.let { ownedStoragePaths += it }
+                    }
                     val g3 = pubSnap.getString("geohash3").orEmpty()
                     val g4 = pubSnap.getString("geohash4").orEmpty()
                     if (g3.length == 3) {
@@ -2991,6 +3048,12 @@ class SocialAndMediaRepository(
                     }
                 }
             }
+
+            // Delete cloud media while Firebase ID token is still valid before deleting the auth user
+            val ownedPathsToDelete = ownedStoragePaths.filter {
+                KindredMediaConfig.isOwnedStoragePath(uid, it)
+            }
+            deleteStoragePathsBestEffort(ownedPathsToDelete, timeoutMs = 10_000L)
 
             val rootBatch = db.batch()
             docPath = "users/$uid"
@@ -3112,7 +3175,11 @@ class SocialAndMediaRepository(
         }
     }
 
-    suspend fun uploadAndSaveSelfieVerification(userId: String, rawSelfieDataUrl: String): Result<String> {
+    suspend fun uploadAndSaveSelfieVerification(
+        userId: String,
+        rawSelfieDataUrl: String,
+        onProgress: (Float) -> Unit = {}
+    ): Result<String> {
         val cleanUid = userId.trim()
         if (cleanUid.isBlank()) return Result.failure(IllegalArgumentException("User ID missing."))
         var docPath = "users/$cleanUid/verifications/current"
@@ -3127,7 +3194,8 @@ class SocialAndMediaRepository(
                 remotePath = "users/$uid/verification/selfie_$ts.jpg",
                 maxDim = 768,
                 maxRawBytes = 320_000,
-                maxDataUrlChars = 480_000
+                maxDataUrlChars = 480_000,
+                onProgress = onProgress
             )
             val ref = verificationDocRef(uid)
             docPath = ref.path

@@ -105,6 +105,10 @@ fun ProfileAvatarImage(
                 filterQuality = FilterQuality.High
             )
         } else if (isRemoteHttp && !photoDataUrl.isNullOrBlank()) {
+            val optimizedAvatarModel = remember(photoDataUrl) {
+                com.example.data.KindredMediaConfig.optimizedImageModel(photoDataUrl, maxWidth = 360)
+                    ?: photoDataUrl
+            }
             Text(
                 text = initials,
                 fontFamily = PlayfairDisplayFamily,
@@ -113,7 +117,7 @@ fun ProfileAvatarImage(
                 color = Color.White
             )
             AsyncImage(
-                model = photoDataUrl,
+                model = optimizedAvatarModel,
                 contentDescription = stringResource(R.string.cd_profile_photo),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop

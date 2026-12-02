@@ -569,7 +569,8 @@ fun ChatScreen(
                 MediaDownloadHelper.saveImageToDevice(
                     context = context,
                     mediaDataUrl = msg.mediaDataUrl,
-                    fileNamePrefix = "Kindred_${msg.id.take(8)}"
+                    fileNamePrefix = "Kindred_${msg.id.take(8)}",
+                    storagePath = msg.mediaStoragePath
                 ).onSuccess {
                     onStatusMessage("Photo saved to Pictures/Kindred")
                 }.onFailure { err ->

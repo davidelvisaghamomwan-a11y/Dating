@@ -66,6 +66,19 @@ object KindredMediaConfig {
             clean.startsWith("http://res.cloudinary.com/", ignoreCase = true)
     }
 
+    fun isValidStoragePath(path: String?): Boolean {
+        val clean = path?.trim()?.trimStart('/').orEmpty()
+        return clean.startsWith("users/") || clean.startsWith("profile_pictures/")
+    }
+
+    fun isOwnedStoragePath(uid: String, path: String?): Boolean {
+        val cleanUid = uid.trim()
+        val cleanPath = path?.trim()?.trimStart('/').orEmpty()
+        if (cleanUid.isBlank() || cleanPath.isBlank()) return false
+        return cleanPath.startsWith("users/$cleanUid/") ||
+            cleanPath.startsWith("profile_pictures/$cleanUid/")
+    }
+
     /**
      * Derives a smaller responsive image variant for an already-public Cloudinary image URL.
      * Private media URLs and non-Cloudinary URLs are returned completely untouched.
@@ -88,5 +101,18 @@ object KindredMediaConfig {
             segments.add(0, targetTransform)
         }
         return prefix + segments.joinToString("/")
+    }
+
+    /**
+     * Returns an optimized Cloudinary delivery URL for public images, while leaving
+     * private Worker URLs, inline data URLs, and non-Cloudinary URLs untouched.
+     */
+    fun optimizedImageModel(url: String?, maxWidth: Int = 720): String? {
+        val clean = url?.trim().orEmpty()
+        if (clean.isBlank()) return null
+        if (isPrivateMediaUrl(clean) || !isCloudinaryDeliveryUrl(clean)) {
+            return clean
+        }
+        return deriveCloudinaryImageVariant(clean, maxWidth = maxWidth) ?: clean
     }
 }

@@ -541,7 +541,7 @@ class CloudMediaStorageService(
                 Log.w(TAG, "Worker deleteFileIfOwned failed for $cleanPath", err)
                 false
             }
-            if (workerDeleted) return@withContext true
+            return@withContext workerDeleted
         }
         try {
             val prereqs = validatePrerequisites()
@@ -811,10 +811,22 @@ class CloudMediaStorageService(
 
         suspend fun downloadBytesFromUrl(
             url: String,
-            timeoutMs: Long = DOWNLOAD_TIMEOUT_MS
+            timeoutMs: Long = DOWNLOAD_TIMEOUT_MS,
+            storagePath: String? = null
         ): Result<ByteArray> = withContext(Dispatchers.IO) {
             if (KindredMediaConfig.isPrivateMediaUrl(url) && sharedDownloadClient.isConfigured()) {
-                return@withContext sharedDownloadClient.downloadBytesAuthorized(url, timeoutMs)
+                val primary = sharedDownloadClient.downloadBytesAuthorized(url, timeoutMs)
+                if (primary.isSuccess || storagePath.isNullOrBlank()) {
+                    return@withContext primary
+                }
+                val err = primary.exceptionOrNull() as? WorkerMediaException
+                if (err != null && (err.httpStatus == 401 || err.httpStatus == 403)) {
+                    val refreshedUrl = sharedDownloadClient.refreshSignedPrivateUrl(storagePath).getOrNull()
+                    if (!refreshedUrl.isNullOrBlank()) {
+                        return@withContext sharedDownloadClient.downloadBytesAuthorized(refreshedUrl, timeoutMs)
+                    }
+                }
+                return@withContext primary
             }
             var connection: HttpURLConnection? = null
             try {
@@ -860,10 +872,26 @@ class CloudMediaStorageService(
         suspend fun downloadUrlToFile(
             url: String,
             targetFile: File,
-            timeoutMs: Long = DOWNLOAD_TIMEOUT_MS
+            timeoutMs: Long = DOWNLOAD_TIMEOUT_MS,
+            storagePath: String? = null
         ): Result<File> = withContext(Dispatchers.IO) {
             if (KindredMediaConfig.isPrivateMediaUrl(url) && sharedDownloadClient.isConfigured()) {
-                return@withContext sharedDownloadClient.downloadToFileAuthorized(url, targetFile, timeoutMs)
+                val primary = sharedDownloadClient.downloadToFileAuthorized(url, targetFile, timeoutMs)
+                if (primary.isSuccess || storagePath.isNullOrBlank()) {
+                    return@withContext primary
+                }
+                val err = primary.exceptionOrNull() as? WorkerMediaException
+                if (err != null && (err.httpStatus == 401 || err.httpStatus == 403)) {
+                    val refreshedUrl = sharedDownloadClient.refreshSignedPrivateUrl(storagePath).getOrNull()
+                    if (!refreshedUrl.isNullOrBlank()) {
+                        return@withContext sharedDownloadClient.downloadToFileAuthorized(
+                            refreshedUrl,
+                            targetFile,
+                            timeoutMs
+                        )
+                    }
+                }
+                return@withContext primary
             }
             var connection: HttpURLConnection? = null
             var tempFile: File? = null

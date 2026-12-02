@@ -314,7 +314,8 @@ class ChatViewModel(
             cacheKey = message.id.ifBlank { "msg_video" },
             inlineDataUrl = message.mediaDataUrl,
             chunkCount = message.mediaChunkCount,
-            chunksCollection = repo.messageMediaChunksRef(message.matchId.ifBlank { matchId }, message.id)
+            chunksCollection = repo.messageMediaChunksRef(message.matchId.ifBlank { matchId }, message.id),
+            storagePath = message.mediaStoragePath
         )
     }
 
