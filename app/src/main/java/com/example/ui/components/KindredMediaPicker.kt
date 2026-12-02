@@ -1,0 +1,976 @@
+package com.example.ui.components
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import android.util.LruCache
+import android.util.Size
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.AndroidMediaAccessChecker
+import com.example.data.DeviceMediaSource
+import com.example.data.MediaAccessChecker
+import com.example.data.MediaStoreDeviceMediaSource
+import com.example.model.KindredMediaItem
+import com.example.model.MediaAlbum
+import com.example.model.MediaPickerMode
+import com.example.model.KindredMediaType
+import com.example.model.MediaSelectionRejection
+import com.example.model.MediaSelectionState
+import com.example.model.PostMediaRules
+import com.example.util.VideoClipHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private val PickerBackground = Color(0xFF000000)
+private val PickerTile = Color(0xFF121212)
+private val PickerPrimaryText = Color(0xFFFFFFFF)
+private val PickerSecondaryText = Color(0xFF9E9E9E)
+private val PickerDivider = Color(0xFF1F1F1F)
+private val PickerBadge = Color(0xFF0095F6)
+
+private const val PAGE_SIZE = 60
+private const val THUMBNAIL_PX = 360
+
+private sealed interface PickerState {
+    data object Loading : PickerState
+    data object NeedsPermission : PickerState
+    data class Ready(
+        val albums: List<MediaAlbum>,
+        val items: List<KindredMediaItem>,
+        val endReached: Boolean
+    ) : PickerState
+    data class Failure(val message: String) : PickerState
+}
+
+/**
+ * Reusable Instagram-style dark media picker used by both Story and Post creation.
+ *
+ * It only reads device media metadata and returns local [KindredMediaItem]s through
+ * [onMediaSelected]. Uploading and publishing stay in the existing Story/Post flows, which use the
+ * Cloudflare Worker + Cloudinary pipeline after the user confirms.
+ */
+@Composable
+fun KindredMediaPicker(
+    mode: MediaPickerMode,
+    onDismiss: () -> Unit,
+    onMediaSelected: (List<KindredMediaItem>) -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onOpenCamera: (() -> Unit)? = null,
+    maxSelection: Int = if (mode == MediaPickerMode.STORY) 1 else 10,
+    initialAlbumId: String? = null,
+    /** Host-provided message (e.g. "preparation failed, try again") shown above the grid. */
+    notice: String? = null,
+    mediaSource: DeviceMediaSource? = null,
+    accessChecker: MediaAccessChecker? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val source = mediaSource ?: remember(context) { MediaStoreDeviceMediaSource(context) }
+    val checker = accessChecker ?: remember(context) { AndroidMediaAccessChecker(context) }
+
+    var hasAccess by remember { mutableStateOf(checker.canReadMedia()) }
+    var partialAccess by remember { mutableStateOf(checker.hasPartialAccess() && !checker.hasFullAccess()) }
+    var permissionDenied by remember { mutableStateOf(false) }
+    var state by remember { mutableStateOf<PickerState>(PickerState.Loading) }
+    var selectedAlbumId by remember { mutableStateOf(initialAlbumId ?: MediaAlbum.RECENTS) }
+    var selection by remember(maxSelection, mode) {
+        mutableStateOf(
+            MediaSelectionState(maxSelection = maxSelection).withMediaRules(
+                allowMixedMedia = mode == MediaPickerMode.STORY,
+                maxVideos = if (mode == MediaPickerMode.STORY) 1 else PostMediaRules.MAX_VIDEOS
+            )
+        )
+    }
+    var reloadKey by remember { mutableStateOf(0) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var limitNotice by remember { mutableStateOf<String?>(null) }
+    var cameraMenuOpen by remember { mutableStateOf(false) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
+
+    val gridState: LazyGridState = rememberLazyGridState()
+
+    DisposableEffect(lifecycleOwner, checker) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasAccess = checker.canReadMedia()
+                partialAccess = checker.hasPartialAccess() && !checker.hasFullAccess()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        hasAccess = checker.canReadMedia()
+        partialAccess = checker.hasPartialAccess() && !checker.hasFullAccess()
+        permissionDenied = !hasAccess
+        reloadKey++
+    }
+
+    val systemPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxSelection.coerceAtLeast(2))
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val mapped = uris.mapNotNull { uri -> runCatching { source.readMedia(uri) }.getOrNull() }
+            if (mapped.isNotEmpty()) onMediaSelected(mapped.take(maxSelection))
+        }
+    }
+
+    val takePhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val file = pendingCaptureFile
+        pendingCaptureFile = null
+        if (saved && file != null && file.length() > 0L) {
+            val uri = runCatching {
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+            }.getOrNull()
+            if (uri != null) {
+                scope.launch {
+                    val item = runCatching { source.readMedia(uri) }.getOrNull()
+                    if (item != null) onMediaSelected(listOf(item)) else limitNotice = "Could not load the captured photo."
+                }
+            }
+        }
+    }
+
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { saved ->
+        val file = pendingCaptureFile
+        pendingCaptureFile = null
+        if (saved && file != null && file.length() > 0L) {
+            val uri = runCatching {
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+            }.getOrNull()
+            if (uri != null) {
+                scope.launch {
+                    val item = runCatching { source.readMedia(uri) }.getOrNull()
+                    if (item != null) onMediaSelected(listOf(item)) else limitNotice = "Could not load the captured video."
+                }
+            }
+        }
+    }
+
+    fun launchSystemCamera(photo: Boolean) {
+        val (file, uri) = if (photo) {
+            VideoClipHelper.createCaptureStoryPhotoUri(context)
+        } else {
+            VideoClipHelper.createCaptureStoryVideoUri(context)
+        }
+        pendingCaptureFile = file
+        runCatching { if (photo) takePhotoLauncher.launch(uri) else captureVideoLauncher.launch(uri) }
+    }
+
+    LaunchedEffect(selectedAlbumId, hasAccess, reloadKey, source) {
+        if (!hasAccess) {
+            state = PickerState.NeedsPermission
+            return@LaunchedEffect
+        }
+        state = PickerState.Loading
+        state = try {
+            val albums = source.loadAlbums()
+            val page = source.loadMedia(selectedAlbumId, PAGE_SIZE, 0)
+            PickerState.Ready(
+                albums = albums.ifEmpty {
+                    listOf(MediaAlbum.recents, MediaAlbum.camera, MediaAlbum.videos, MediaAlbum.screenshots, MediaAlbum.downloads)
+                },
+                items = page,
+                endReached = page.size < PAGE_SIZE
+            )
+        } catch (e: Exception) {
+            PickerState.Failure(e.localizedMessage ?: "Could not load your media.")
+        }
+        gridState.scrollToItem(0)
+    }
+
+    LaunchedEffect(gridState, selectedAlbumId, hasAccess) {
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastVisible ->
+                val ready = state as? PickerState.Ready ?: return@collect
+                if (loadingMore || ready.endReached) return@collect
+                if (lastVisible >= ready.items.size - 6) {
+                    loadingMore = true
+                    val next = runCatching {
+                        source.loadMedia(selectedAlbumId, PAGE_SIZE, ready.items.size)
+                    }.getOrDefault(emptyList())
+                    val merged = (ready.items + next).distinctBy { it.id }
+                    state = ready.copy(items = merged, endReached = next.size < PAGE_SIZE)
+                    loadingMore = false
+                }
+            }
+    }
+
+    fun deliver(items: List<KindredMediaItem>) {
+        if (items.isEmpty()) return
+        onMediaSelected(items.take(maxSelection))
+    }
+
+    fun showRejection(rejection: MediaSelectionRejection) {
+        limitNotice = when (rejection) {
+            MediaSelectionRejection.MIXED_MEDIA -> PostMediaRules.MIXED_MEDIA_MESSAGE
+            MediaSelectionRejection.SINGLE_VIDEO -> PostMediaRules.SINGLE_VIDEO_MESSAGE
+            MediaSelectionRejection.MAX_REACHED -> "You can select up to $maxSelection items"
+            MediaSelectionRejection.NONE -> null
+        }
+    }
+
+    /** Camera results follow the same media-shape rules as gallery taps. */
+    fun cameraAllowedFor(photo: Boolean): Boolean {
+        val result = selection.toggle(
+            KindredMediaItem(
+                id = -1L,
+                uri = Uri.parse("kindred://camera/probe"),
+                type = if (photo) KindredMediaType.IMAGE else KindredMediaType.VIDEO
+            )
+        )
+        if (result.rejection != MediaSelectionRejection.NONE) {
+            showRejection(result.rejection)
+            return false
+        }
+        limitNotice = null
+        return true
+    }
+
+    fun handleItemTap(item: KindredMediaItem) {
+        // A Story carries exactly one item, so a tap always continues with that item — including
+        // while the Select affordance is active (otherwise Story selection mode would dead-end,
+        // because its header shows settings instead of Next).
+        if (mode == MediaPickerMode.STORY) {
+            selection = selection.toggle(item).state
+            deliver(listOf(item))
+            return
+        }
+        if (!selection.selectionMode) {
+            // Default mode: a tap continues straight into the Post editor flow.
+            if (maxSelection == 1) {
+                deliver(listOf(item))
+            } else {
+                val result = selection.toggle(item)
+                selection = result.state
+                deliver(result.state.selected)
+            }
+            return
+        }
+        val result = selection.toggle(item)
+        selection = result.state
+        if (result.rejection != MediaSelectionRejection.NONE) {
+            showRejection(result.rejection)
+        } else {
+            limitNotice = null
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = PickerBackground) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            PickerHeader(
+                mode = mode,
+                canProceed = selection.canProceed,
+                onDismiss = onDismiss,
+                onOpenSettings = onOpenSettings,
+                onNext = {
+                    if (mode == MediaPickerMode.STORY) {
+                        deliver(selection.selected.take(1))
+                    } else {
+                        deliver(selection.selected)
+                    }
+                }
+            )
+
+            if (partialAccess && hasAccess) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF141414))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Only your selected photos are visible",
+                        color = PickerSecondaryText,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f).testTag("media_picker_partial_access")
+                    )
+                    TextButton(onClick = { permissionsLauncher.launch(checker.requiredPermissions()) }) {
+                        Text("Allow full access", color = PickerPrimaryText, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            PickerAlbumRow(
+                albumName = (state as? PickerState.Ready)
+                    ?.albums
+                    ?.firstOrNull { it.id == selectedAlbumId }
+                    ?.name
+                    ?: MediaAlbum.recents.name,
+                albums = (state as? PickerState.Ready)?.albums.orEmpty(),
+                selectionMode = selection.selectionMode,
+                selectedCount = selection.count,
+                maxSelection = maxSelection,
+                onAlbumSelected = { album ->
+                    limitNotice = null
+                    selectedAlbumId = album.id
+                },
+                onToggleSelectionMode = {
+                    limitNotice = null
+                    selection = selection.withSelectionMode(!selection.selectionMode).let {
+                        if (it.selectionMode) it else it.clear()
+                    }
+                }
+            )
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (val current = state) {
+                    PickerState.Loading -> PickerCenteredMessage {
+                        CircularProgressIndicator(color = PickerPrimaryText, strokeWidth = 2.dp)
+                    }
+
+                    PickerState.NeedsPermission -> PickerPermissionState(
+                        permanentlyDenied = permissionDenied,
+                        partialAccess = partialAccess,
+                        onRequestAccess = { permissionsLauncher.launch(checker.requiredPermissions()) },
+                        onOpenAppSettings = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null)
+                                    )
+                                )
+                            }
+                        },
+                        onUseSystemPicker = {
+                            systemPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        }
+                    )
+
+                    is PickerState.Failure -> PickerCenteredMessage {
+                        Text(
+                            text = current.message,
+                            color = PickerPrimaryText,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = { reloadKey++ }) { Text("Try again") }
+                    }
+
+                    is PickerState.Ready -> {
+                        LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Fixed(3),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding()
+                                    .testTag("media_picker_grid")
+                            ) {
+                                item(key = "camera_tile", span = { GridItemSpan(1) }) {
+                                    Box {
+                                    CameraTile(
+                                        enabled = true,
+                                        onClick = {
+                                            if (onOpenCamera != null) {
+                                                onOpenCamera()
+                                            } else {
+                                                cameraMenuOpen = true
+                                            }
+                                        }
+                                    )
+                                    DropdownMenu(
+                                        expanded = cameraMenuOpen,
+                                        onDismissRequest = { cameraMenuOpen = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Take photo") },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                cameraMenuOpen = false
+                                                if (cameraAllowedFor(photo = true)) {
+                                                    launchSystemCamera(photo = true)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("media_picker_camera_photo")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Record video") },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.Videocam, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                cameraMenuOpen = false
+                                                if (cameraAllowedFor(photo = false)) {
+                                                    launchSystemCamera(photo = false)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("media_picker_camera_video")
+                                        )
+                                    }
+                                    }
+                                }
+
+                                items(current.items, key = { it.id }) { item ->
+                                    MediaThumbnailTile(
+                                        item = item,
+                                        selectionMode = selection.selectionMode,
+                                        order = selection.orderOf(item.id),
+                                        onClick = { handleItemTap(item) }
+                                    )
+                                }
+
+                                if (current.items.isEmpty()) {
+                                    // The camera tile stays first even when the album is empty.
+                                    item(key = "empty_album", span = { GridItemSpan(3) }) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(220.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PhotoLibrary,
+                                                contentDescription = null,
+                                                tint = PickerSecondaryText,
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                            Spacer(Modifier.height(10.dp))
+                                            Text("No photos or videos", color = PickerPrimaryText, fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = "Try another album",
+                                                color = PickerSecondaryText,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (!current.endReached && current.items.isNotEmpty()) {
+                                    item(key = "loading_more", span = { GridItemSpan(3) }) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(56.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = PickerSecondaryText,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+
+                (notice ?: limitNotice)?.let { message ->
+                    Surface(
+                        color = Color(0xFF262626),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = message,
+                            color = PickerPrimaryText,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .testTag("media_picker_limit_notice")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerHeader(
+    mode: MediaPickerMode,
+    canProceed: Boolean,
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onNext: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag("media_picker_close")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Close",
+                tint = PickerPrimaryText,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+
+        Text(
+            text = if (mode == MediaPickerMode.STORY) "Add to story" else "New post",
+            color = PickerPrimaryText,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 6.dp)
+                .testTag("media_picker_title")
+        )
+
+        if (mode == MediaPickerMode.STORY) {
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("media_picker_settings")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Story settings",
+                    tint = PickerPrimaryText,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        } else {
+            TextButton(
+                onClick = onNext,
+                enabled = canProceed,
+                modifier = Modifier.testTag("media_picker_next")
+            ) {
+                Text(
+                    text = "Next",
+                    color = if (canProceed) PickerBadge else PickerSecondaryText,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp
+                )
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(PickerDivider)
+    )
+}
+
+@Composable
+private fun PickerAlbumRow(
+    albumName: String,
+    albums: List<MediaAlbum>,
+    selectionMode: Boolean,
+    selectedCount: Int,
+    maxSelection: Int,
+    onAlbumSelected: (MediaAlbum) -> Unit,
+    onToggleSelectionMode: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { menuOpen = true }
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("media_picker_album_selector"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = albumName,
+                color = PickerPrimaryText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("media_picker_album_name"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Filled.ExpandMore,
+                contentDescription = "Choose album",
+                tint = PickerPrimaryText,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            albums.forEach { album ->
+                DropdownMenuItem(
+                    text = { Text(if (album.count > 0) "${album.name} (${album.count})" else album.name) },
+                    trailingIcon = {
+                        if (album.name == albumName) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onAlbumSelected(album)
+                    },
+                    modifier = Modifier.testTag("media_picker_album_${album.id}")
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        if (selectionMode) {
+            Text(
+                text = "$selectedCount/$maxSelection",
+                color = PickerSecondaryText,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .testTag("media_picker_selection_count")
+            )
+        }
+
+        TextButton(
+            onClick = onToggleSelectionMode,
+            modifier = Modifier.testTag("media_picker_select_toggle")
+        ) {
+            Text(
+                text = if (selectionMode) "Cancel" else "Select",
+                color = PickerPrimaryText,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun CameraTile(enabled: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(2.dp))
+            .background(PickerTile)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag("media_picker_camera_tile"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Filled.CameraAlt,
+            contentDescription = "Open camera",
+            tint = PickerPrimaryText,
+            modifier = Modifier.size(26.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(text = "Camera", color = PickerPrimaryText, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MediaThumbnailTile(
+    item: KindredMediaItem,
+    selectionMode: Boolean,
+    order: Int?,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(2.dp))
+            .background(PickerTile)
+            .clickable(onClick = onClick)
+            .testTag("media_picker_item_${item.id}")
+    ) {
+        if (item.isVideo) {
+            val bitmap by androidx.compose.runtime.produceState<Bitmap?>(
+                initialValue = null,
+                key1 = item.uri,
+                key2 = THUMBNAIL_PX
+            ) {
+                value = loadVideoThumbnail(context, item.uri, THUMBNAIL_PX)
+            }
+            if (bitmap != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = bitmap!!.asImageBitmap(),
+                    contentDescription = item.displayName ?: "Video",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = null,
+                        tint = PickerSecondaryText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Videocam,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = item.formattedDuration ?: "0:00",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    modifier = Modifier.testTag("media_picker_duration_${item.id}")
+                )
+            }
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.uri)
+                    .size(THUMBNAIL_PX)
+                    .crossfade(120)
+                    .build(),
+                contentDescription = item.displayName ?: "Photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (selectionMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (order != null) PickerBadge else Color.Black.copy(alpha = 0.35f))
+                    .border(1.5.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (order != null) {
+                    Text(
+                        text = order.toString(),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("media_picker_badge_${item.id}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerCenteredMessage(content: @Composable () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PickerPermissionState(
+    permanentlyDenied: Boolean,
+    partialAccess: Boolean,
+    onRequestAccess: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onUseSystemPicker: () -> Unit
+) {
+    PickerCenteredMessage {
+        Icon(
+            imageVector = Icons.Filled.PhotoLibrary,
+            contentDescription = null,
+            tint = PickerSecondaryText,
+            modifier = Modifier.size(44.dp)
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = if (partialAccess) "Only selected photos are available" else "Allow access to your photos",
+            color = PickerPrimaryText,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.testTag("media_picker_permission_title")
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (partialAccess) {
+                "Kindred can only see the photos you chose to share. Allow full access to browse every album."
+            } else {
+                "Kindred needs access to your photos and videos so you can share them in stories and posts."
+            },
+            color = PickerSecondaryText,
+            fontSize = 13.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = onRequestAccess,
+            colors = ButtonDefaults.buttonColors(containerColor = PickerBadge),
+            modifier = Modifier.testTag("media_picker_grant_access")
+        ) {
+            Text(if (partialAccess) "Allow full access" else "Allow access")
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onOpenAppSettings,
+            modifier = Modifier.testTag("media_picker_open_settings")
+        ) {
+            Text(if (permanentlyDenied) "Open settings" else "App settings")
+        }
+        Spacer(Modifier.height(4.dp))
+        TextButton(
+            onClick = onUseSystemPicker,
+            modifier = Modifier.testTag("media_picker_system_picker")
+        ) {
+            Text("Use Android photo picker", color = PickerSecondaryText, fontSize = 13.sp)
+        }
+    }
+}
+
+private val videoThumbnailCache = object : LruCache<String, Bitmap>(24) {
+    override fun sizeOf(key: String, value: Bitmap): Int =
+        (value.allocationByteCount / 1024).coerceAtLeast(1)
+}
+
+private suspend fun loadVideoThumbnail(
+    context: Context,
+    uri: Uri,
+    sizePx: Int
+): Bitmap? = withContext(Dispatchers.IO) {
+    val key = "$uri@$sizePx"
+    videoThumbnailCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+
+    val bitmap = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
+        } else {
+            null
+        }
+    }.getOrNull() ?: runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+
+    if (bitmap != null) videoThumbnailCache.put(key, bitmap)
+    bitmap
+}

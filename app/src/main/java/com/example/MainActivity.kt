@@ -122,8 +122,11 @@ import com.example.notifications.KindredBackgroundService
 import com.example.notifications.KindredNotificationHelper
 import com.example.security.configureAppCheck
 import com.example.service.GeoHashMatchingService
+import com.example.model.KindredMediaItem
+import com.example.model.MediaPickerMode
 import com.example.ui.components.CreatePostComposerSheet
 import com.example.ui.components.CreateStoryStudioDialog
+import com.example.ui.components.KindredMediaPicker
 import com.example.ui.components.FullscreenIncomingCallDialog
 import com.example.ui.components.InAppCallOverlay
 import com.example.ui.components.ProfileAvatarImage
@@ -148,6 +151,7 @@ import com.example.ui.theme.KindredTheme
 import com.example.update.AppReleaseInfo
 import com.example.update.AppUpdateChecker
 import com.example.update.UpdateCheckResult
+import com.example.util.LocalMediaBridge
 import com.example.util.LocationAndGeoHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PresenceUtils
@@ -416,6 +420,12 @@ private fun MainKindredApp(
     var showCreateChooserSheet by remember { mutableStateOf(false) }
     var showGlobalCreatePostSheet by remember { mutableStateOf(false) }
     var showGlobalCreateStoryStudio by remember { mutableStateOf(false) }
+    var activeMediaPickerMode by remember { mutableStateOf<MediaPickerMode?>(null) }
+    var pendingStoryMedia by remember { mutableStateOf<List<KindredMediaItem>>(emptyList()) }
+    var pendingPostPhotos by remember { mutableStateOf<List<String>>(emptyList()) }
+    var mediaPickerNotice by remember { mutableStateOf<String?>(null) }
+    var pendingPostVideo by remember { mutableStateOf<com.example.util.PreparedVideoUpload?>(null) }
+    var isPreparingPickedMedia by remember { mutableStateOf(false) }
     val isAdminUser by viewModel.isAdminUser.collectAsStateWithLifecycle()
     val adminReportsState by viewModel.adminReportsState.collectAsStateWithLifecycle()
     val adminAllProfilesState by viewModel.adminAllProfilesState.collectAsStateWithLifecycle()
@@ -1461,10 +1471,10 @@ private fun MainKindredApp(
                                             }
                                         },
                                         onOpenCreatePost = {
-                                            showGlobalCreatePostSheet = true
+                                            activeMediaPickerMode = MediaPickerMode.POST
                                         },
                                         onOpenCreateStory = {
-                                            showGlobalCreateStoryStudio = true
+                                            activeMediaPickerMode = MediaPickerMode.STORY
                                         },
                                         onOpenUserProfile = { targetUid ->
                                             openUserProfileRoute(targetUid)
@@ -2105,7 +2115,7 @@ private fun MainKindredApp(
                                                 .fillMaxWidth()
                                                 .clickable {
                                                     showCreateChooserSheet = false
-                                                    showGlobalCreatePostSheet = true
+                                                    activeMediaPickerMode = MediaPickerMode.POST
                                                 }
                                                 .testTag("create_option_post")
                                         )
@@ -2144,7 +2154,7 @@ private fun MainKindredApp(
                                                 .fillMaxWidth()
                                                 .clickable {
                                                     showCreateChooserSheet = false
-                                                    showGlobalCreateStoryStudio = true
+                                                    activeMediaPickerMode = MediaPickerMode.STORY
                                                 }
                                                 .testTag("create_option_story")
                                         )
@@ -2154,11 +2164,17 @@ private fun MainKindredApp(
                             if (showGlobalCreatePostSheet) {
                                 CreatePostComposerSheet(
                                     myProfile = data.myProfile,
+                                    initialPhotos = pendingPostPhotos,
+                                    initialVideo = pendingPostVideo,
                                     uploadProgress = uploadProgress,
                                     onCreateStoryClick = {
                                         showGlobalCreateStoryStudio = true
                                     },
-                                    onDismiss = { showGlobalCreatePostSheet = false },
+                                    onDismiss = {
+                                        showGlobalCreatePostSheet = false
+                                        pendingPostPhotos = emptyList()
+                                        pendingPostVideo = null
+                                    },
                                     onPublish = { caption, photoDataUrl, photoUrls, video ->
                                         viewModel.publishFeedPost(caption, photoDataUrl, photoUrls, video) {}
                                     },
@@ -2187,8 +2203,114 @@ private fun MainKindredApp(
                                     onStatusMessage = { msg ->
                                         viewModel.postStatusMessage(msg)
                                     },
-                                    onDismiss = { showGlobalCreateStoryStudio = false }
+                                    initialMedia = pendingStoryMedia,
+                                    onDismiss = {
+                                        showGlobalCreateStoryStudio = false
+                                        pendingStoryMedia = emptyList()
+                                    }
                                 )
+                            }
+                            LaunchedEffect(activeMediaPickerMode) {
+                                // A stale failure notice must never greet a freshly opened picker.
+                                if (activeMediaPickerMode != null) mediaPickerNotice = null
+                            }
+                            activeMediaPickerMode?.let { pickerMode ->
+                                KindredMediaPicker(
+                                    mode = pickerMode,
+                                    maxSelection = if (pickerMode == MediaPickerMode.STORY) 1 else 6,
+                                    notice = mediaPickerNotice,
+                                    onDismiss = {
+                                        activeMediaPickerMode = null
+                                        mediaPickerNotice = null
+                                    },
+                                    onOpenSettings = {
+                                        activeMediaPickerMode = null
+                                        mediaPickerNotice = null
+                                        navController.navigate(ROUTE_SETTINGS) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    // Story keeps using the app's existing in-app camera flow.
+                                    onOpenCamera = if (pickerMode == MediaPickerMode.STORY) {
+                                        {
+                                            activeMediaPickerMode = null
+                                            mediaPickerNotice = null
+                                            showGlobalCreateStoryStudio = true
+                                        }
+                                    } else null,
+                                    onMediaSelected = { items ->
+                                        val mode = pickerMode
+                                        if (mode == MediaPickerMode.STORY) {
+                                            activeMediaPickerMode = null
+                                            mediaPickerNotice = null
+                                            pendingStoryMedia = items.take(1)
+                                            showGlobalCreateStoryStudio = true
+                                        } else if (com.example.model.PostMediaRules.isMixed(items)) {
+                                            // Belt and braces: the picker blocks mixed media, and the
+                                            // host refuses rather than silently discarding anything.
+                                            viewModel.postStatusMessage(
+                                                com.example.model.PostMediaRules.MIXED_MEDIA_MESSAGE
+                                            )
+                                        } else {
+                                            // Preparation runs while the picker stays open: a failure
+                                            // keeps the selection intact and the message actionable.
+                                            isPreparingPickedMedia = true
+                                            mediaPickerNotice = null
+                                            presenceScope.launch {
+                                                val pickedVideo = items.firstOrNull { it.isVideo }
+                                                if (pickedVideo != null) {
+                                                    val prepared = LocalMediaBridge.prepareVideo(context, pickedVideo)
+                                                    isPreparingPickedMedia = false
+                                                    prepared.onSuccess { clip ->
+                                                        activeMediaPickerMode = null
+                                                        pendingPostPhotos = emptyList()
+                                                        pendingPostVideo = clip
+                                                        showGlobalCreatePostSheet = true
+                                                    }.onFailure { err ->
+                                                        mediaPickerNotice =
+                                                            err.localizedMessage
+                                                                ?: com.example.model.PostMediaRules.VIDEO_PREPARATION_FAILED_MESSAGE
+                                                    }
+                                                } else {
+                                                    val photos = LocalMediaBridge.photoDataUrls(context, items)
+                                                    isPreparingPickedMedia = false
+                                                    if (photos.failed.isEmpty()) {
+                                                        activeMediaPickerMode = null
+                                                        pendingPostVideo = null
+                                                        pendingPostPhotos = photos.dataUrls
+                                                        showGlobalCreatePostSheet = true
+                                                    } else {
+                                                        mediaPickerNotice =
+                                                            com.example.model.PostMediaRules.preparationFailureMessage(photos.failed)
+                                                                ?: com.example.model.PostMediaRules.PHOTO_PREPARATION_FAILED_MESSAGE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            if (isPreparingPickedMedia) {
+                                androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            androidx.compose.material3.CircularProgressIndicator(
+                                                color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            androidx.compose.material3.Text("Preparing media…")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

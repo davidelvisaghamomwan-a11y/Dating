@@ -129,7 +129,8 @@ fun CreateStoryStudioDialog(
     onPostPhotoStoryWithResult: ((photoDataUrl: String, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onPostVideoStoryWithResult: ((prepared: PreparedVideoUpload, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onStatusMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialMedia: List<com.example.model.KindredMediaItem> = emptyList()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -180,7 +181,7 @@ fun CreateStoryStudioDialog(
     }
 
     LaunchedEffect(Unit) {
-        if (!hasCameraPermission && !permissionRequestedOnce) {
+        if (initialMedia.isEmpty() && !hasCameraPermission && !permissionRequestedOnce) {
             permissionsLauncher.launch(
                 arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
             )
@@ -241,6 +242,16 @@ fun CreateStoryStudioDialog(
             }.onFailure { err ->
                 previewError = err.localizedMessage ?: "Could not prepare story video."
             }
+        }
+    }
+
+    // Media handed over by KindredMediaPicker goes through the same preview/caption/publish flow.
+    LaunchedEffect(initialMedia) {
+        val picked = initialMedia.firstOrNull() ?: return@LaunchedEffect
+        if (picked.isVideo) {
+            processVideoUri(picked.uri)
+        } else {
+            processPhotoUri(picked.uri)
         }
     }
 
