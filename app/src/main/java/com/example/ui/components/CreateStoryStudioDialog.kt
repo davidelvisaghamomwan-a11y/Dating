@@ -73,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -157,6 +158,8 @@ fun CreateStoryStudioDialog(
     var isPreparingMedia by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
     var capturedPhotoDataUrl by remember { mutableStateOf<String?>(null) }
+    var storyEditorSourceDataUrl by remember { mutableStateOf<String?>(null) }
+    var recordingSeconds by remember { mutableLongStateOf(0L) }
     var capturedVideo by remember { mutableStateOf<PreparedVideoUpload?>(null) }
     var captionDraft by remember { mutableStateOf("") }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -215,6 +218,8 @@ fun CreateStoryStudioDialog(
                 VideoClipHelper.cleanupPreparedUpload(capturedVideo)
                 capturedVideo = null
                 capturedPhotoDataUrl = dataUrl
+                // Photos open the non-destructive editor first; videos keep their original audio.
+                storyEditorSourceDataUrl = dataUrl
             } else {
                 previewError = "Could not load selected photo."
             }
@@ -328,6 +333,15 @@ fun CreateStoryStudioDialog(
         }
     }
 
+    // Recording duration indicator, reset for every clip.
+    LaunchedEffect(isRecordingVideo) {
+        recordingSeconds = 0L
+        while (isRecordingVideo) {
+            kotlinx.coroutines.delay(1_000L)
+            recordingSeconds += 1L
+        }
+    }
+
     fun capturePhotoX() {
         val cap = imageCapture ?: return
         val photoFile = File(context.cacheDir, "story_photo_${System.currentTimeMillis()}.jpg")
@@ -403,8 +417,21 @@ fun CreateStoryStudioDialog(
             Box(modifier = Modifier.fillMaxSize()) {
                 val photoData = capturedPhotoDataUrl
                 val vidUpload = capturedVideo
+                val editorSource = storyEditorSourceDataUrl
 
-                if (photoData == null && vidUpload == null) {
+                if (editorSource != null) {
+                    StoryPhotoEditor(
+                        sourceDataUrl = editorSource,
+                        onCancel = {
+                            storyEditorSourceDataUrl = null
+                            capturedPhotoDataUrl = null
+                        },
+                        onDone = { edited ->
+                            storyEditorSourceDataUrl = null
+                            capturedPhotoDataUrl = edited
+                        }
+                    )
+                } else if (photoData == null && vidUpload == null) {
                     if (hasCameraPermission) {
                         AndroidView(
                             factory = { ctx ->
@@ -485,6 +512,26 @@ fun CreateStoryStudioDialog(
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
+                        }
+                    }
+
+                    if (isRecordingVideo) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = CoralRose,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 58.dp)
+                                .testTag("story_recording_timer")
+                        ) {
+                            Text(
+                                text = "● REC  ${recordingSeconds / 60}:${(recordingSeconds % 60).toString().padStart(2, '0')}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
                         }
                     }
 
@@ -755,12 +802,14 @@ fun CreateStoryStudioDialog(
                                 },
                                 enabled = !isPublishing,
                                 colors = ButtonDefaults.buttonColors(containerColor = StoryInstagramBlue, contentColor = Color.White),
-                                modifier = Modifier.height(38.dp)
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("story_share_button")
                             ) {
                                 if (isPublishing) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                                 } else {
-                                    Text("Share", fontWeight = FontWeight.SemiBold)
+                                    Text("Share to Story", fontWeight = FontWeight.SemiBold)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(15.dp))
                                 }
