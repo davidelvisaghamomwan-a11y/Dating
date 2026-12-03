@@ -103,7 +103,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -693,13 +692,7 @@ private fun MainKindredApp(
         if (route == ROUTE_HOME && currentRoute == ROUTE_HOME) {
             viewModel.refreshFeed()
         }
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
+        navController.navigateToTopLevel(route)
     }
 
     LaunchedEffect(pendingDeepLinkMatchId) {
@@ -1467,7 +1460,8 @@ private fun MainKindredApp(
                                             }
                                         },
                                         onOpenActivity = {
-                                            navigateToTab(ROUTE_ACTIVITY)
+                                            // Push on top of Profile so Back returns here, not Home.
+                                            navController.openProfileDashboard()
                                         },
                                         onOpenAdminDashboard = {
                                             navController.navigate(ROUTE_ADMIN_DASHBOARD) {
