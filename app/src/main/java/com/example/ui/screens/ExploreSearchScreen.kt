@@ -23,11 +23,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterNone
@@ -40,6 +46,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -63,6 +70,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,7 +103,9 @@ import com.example.util.CountryFlagHelper
 import com.example.util.MediaImageHelper
 import com.example.util.ProfileCompletionUtils
 import com.example.util.VideoClipHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import java.io.File
 import kotlin.random.Random
@@ -103,6 +113,13 @@ import kotlin.random.Random
 private val ExploreInstagramBlue = Color(0xFF0095F6)
 private val ExploreCardBorderSubtle = Color(0xFFDBDBDB)
 private val ExploreCardSurface = Color(0xFFFAFAFA)
+
+/** Instagram-style discovery mosaic columns and how many tiles are revealed per page. */
+private const val EXPLORE_GRID_COLUMNS = 3
+private const val EXPLORE_PAGE_SIZE = 30
+
+/** Small pause after the last keystroke before search filters the timeline. */
+private const val EXPLORE_SEARCH_DEBOUNCE_MS = 280L
 
 private enum class ExploreDiscoveryFilter(val label: String, val tag: String) {
     ALL("All", "explore_filter_all"),
@@ -152,9 +169,13 @@ fun ExploreSearchScreen(
     onToggleVideoPostSave: (postId: String, currentlySaved: Boolean) -> Unit = { _, _ -> },
     onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     onToggleVideoCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
-    onOpenReelInVideoFeed: ((reelId: String) -> Unit)? = null
+    onOpenReelInVideoFeed: ((reelId: String) -> Unit)? = null,
+    isExploreRefreshing: Boolean = false,
+    exploreErrorMessage: String? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
+    var isSearchDebouncing by remember { mutableStateOf(false) }
     var discoveryFilter by remember { mutableStateOf(ExploreDiscoveryFilter.ALL) }
     var searchTab by remember { mutableStateOf(ExploreSearchTab.ALL) }
     var shuffleSeed by remember { mutableIntStateOf(0) }
@@ -167,7 +188,21 @@ fun ExploreSearchScreen(
     var dismissedRecommendedUids by remember { mutableStateOf<Set<String>>(emptySet()) }
     var sessionInteractedRecUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val query = searchQuery.trim()
+    // Debounce typing so the grid and results only re-filter after the user pauses.
+    LaunchedEffect(searchQuery) {
+        val pending = searchQuery.trim()
+        if (pending.isEmpty()) {
+            debouncedQuery = ""
+            isSearchDebouncing = false
+            return@LaunchedEffect
+        }
+        isSearchDebouncing = true
+        delay(EXPLORE_SEARCH_DEBOUNCE_MS)
+        debouncedQuery = pending
+        isSearchDebouncing = false
+    }
+
+    val query = debouncedQuery.trim()
     val cleanQuery = query.removePrefix("@").trim()
 
     val matchingUsers = remember(searchableProfiles, cleanQuery, currentUserId) {
@@ -340,9 +375,30 @@ fun ExploreSearchScreen(
         }
     }
 
-    // Discover grid: two columns of square thumbnails, like Instagram Explore.
-    val exploreGridRows = remember(displayedExplorePosts) {
-        displayedExplorePosts.withIndex().chunked(2)
+    // Discover grid: a three-column mosaic of square thumbnails, lazily paged while scrolling.
+    var visibleTileCount by remember(cleanQuery, discoveryFilter, searchTab, shuffleSeed) {
+        mutableIntStateOf(EXPLORE_PAGE_SIZE)
+    }
+    val pagedExplorePosts = remember(displayedExplorePosts, visibleTileCount) {
+        displayedExplorePosts.take(visibleTileCount)
+    }
+    val exploreGridRows = remember(pagedExplorePosts) {
+        pagedExplorePosts.withIndex().chunked(EXPLORE_GRID_COLUMNS)
+    }
+    val hasMoreExploreTiles = displayedExplorePosts.size > pagedExplorePosts.size
+    val exploreListState = rememberLazyListState()
+
+    LaunchedEffect(exploreListState, hasMoreExploreTiles) {
+        snapshotFlow {
+            val lastVisible = exploreListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to exploreListState.layoutInfo.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (hasMoreExploreTiles && total > 0 && lastVisible >= total - 4) {
+                    visibleTileCount += EXPLORE_PAGE_SIZE
+                }
+            }
     }
 
     LaunchedEffect(displayedExplorePosts) {
@@ -367,11 +423,29 @@ fun ExploreSearchScreen(
                 .widthIn(max = 680.dp)
                 .align(Alignment.TopCenter)
         ) {
+            // Explore title
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Explore",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("explore_title")
+                )
+            }
+
             // Instagram-Style Top Search Pill + Three-Dot Overflow Menu
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
+                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -414,6 +488,15 @@ fun ExploreSearchScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("explore_search_input")
+                            )
+                        }
+                        if (isSearchDebouncing) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .testTag("explore_search_loading")
                             )
                         }
                         if (searchQuery.isNotEmpty()) {
@@ -488,12 +571,36 @@ fun ExploreSearchScreen(
                 }
             }
 
+            val showExploreLoading = cleanQuery.isBlank() &&
+                isExploreRefreshing &&
+                allExplorePosts.isEmpty()
+            val showExploreError = cleanQuery.isBlank() &&
+                !isExploreRefreshing &&
+                exploreErrorMessage != null &&
+                allExplorePosts.isEmpty()
+
             LazyColumn(
+                state = exploreListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("explore_grid_list"),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
+                if (showExploreLoading) {
+                    item(key = "explore_loading_skeleton") {
+                        ExploreGridSkeleton()
+                    }
+                }
+
+                if (showExploreError) {
+                    item(key = "explore_error_state") {
+                        ExploreLoadErrorState(
+                            message = exploreErrorMessage,
+                            onRetry = onRefreshExplore
+                        )
+                    }
+                }
+
                 // Active Now Strip
                 if (cleanQuery.isBlank() && activeMembers.isNotEmpty()) {
                     item(key = "explore_active_now_strip") {
@@ -737,7 +844,7 @@ fun ExploreSearchScreen(
                 }
 
                 // Empty State vs Explore Mosaic Grid
-                val hasNoResults = if (cleanQuery.isBlank()) {
+                val hasNoResults = !showExploreLoading && !showExploreError && if (cleanQuery.isBlank()) {
                     displayedExplorePosts.isEmpty()
                 } else {
                     !showAccountsSection && displayedExplorePosts.isEmpty()
@@ -786,7 +893,7 @@ fun ExploreSearchScreen(
                                 .padding(bottom = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            repeat(2) { column ->
+                            repeat(EXPLORE_GRID_COLUMNS) { column ->
                                 val entry = row.getOrNull(column)
                                 if (entry == null) {
                                     Spacer(modifier = Modifier.weight(1f))
@@ -810,6 +917,24 @@ fun ExploreSearchScreen(
                                             .aspectRatio(1f)
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    if (hasMoreExploreTiles) {
+                        item(key = "explore_pagination_loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp)
+                                    .testTag("explore_pagination_loading"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = ExploreInstagramBlue,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
                         }
                     }
@@ -1425,6 +1550,86 @@ private fun ExplorePostGridTile(
                     .padding(7.dp)
                     .size(18.dp)
             )
+        }
+    }
+}
+
+/** Shimmering three-column placeholder mosaic shown while the first Explore page loads. */
+@Composable
+private fun ExploreGridSkeleton() {
+    val transition = rememberInfiniteTransition(label = "explore_skeleton")
+    val shimmerAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "explore_skeleton_alpha"
+    )
+    val placeholder = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = shimmerAlpha)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .testTag("explore_loading_skeleton")
+    ) {
+        repeat(3) { rowIndex ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                repeat(EXPLORE_GRID_COLUMNS) { columnIndex ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f)
+                            .background(placeholder)
+                            .testTag("explore_skeleton_tile_${rowIndex}_$columnIndex")
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Error card with retry for a failed Explore/discovery load. */
+@Composable
+private fun ExploreLoadErrorState(message: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp)
+            .testTag("explore_error_state"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(36.dp)
+        )
+        Text(
+            text = "Couldn't load Explore",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = message.ifBlank { "Check your connection and try again." },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Button(
+            onClick = onRetry,
+            colors = ButtonDefaults.buttonColors(containerColor = ExploreInstagramBlue),
+            modifier = Modifier.testTag("explore_error_retry")
+        ) {
+            Text("Try again")
         }
     }
 }

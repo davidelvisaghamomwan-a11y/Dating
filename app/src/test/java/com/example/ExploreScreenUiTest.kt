@@ -9,6 +9,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -40,6 +41,13 @@ class ExploreScreenUiTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
+
+    /** Search results are debounced, so wait for the filtered node instead of just idling. */
+    private fun waitForTag(tag: String, timeoutMillis: Long = 3_000) {
+        composeTestRule.waitUntil(timeoutMillis) {
+            composeTestRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     @Test
     fun exploreSearchScreen_showsRecommendedAccountsAndFiltersPublicPhotoVideoGrid() {
@@ -254,7 +262,7 @@ class ExploreScreenUiTest {
 
         // Search by @username
         composeTestRule.onNodeWithTag("explore_search_input").performTextInput("@mateo_surf")
-        composeTestRule.waitForIdle()
+        waitForTag("explore_user_row_${creator.userId}")
         composeTestRule.onNodeWithTag("explore_user_row_${creator.userId}").assertIsDisplayed()
         composeTestRule.onNodeWithText("@mateo_surf • Lisbon, Portugal").assertIsDisplayed()
 
@@ -262,9 +270,13 @@ class ExploreScreenUiTest {
         composeTestRule.onNodeWithTag("explore_search_clear").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("explore_search_input").performTextInput("Atlantic")
-        composeTestRule.waitForIdle()
+        // Wait for the debounced query to actually filter the reels out of the grid.
+        composeTestRule.waitUntil(3_000) {
+            composeTestRule.onAllNodesWithTag("explore_grid_tile_reel_reel_surf")
+                .fetchSemanticsNodes()
+                .isEmpty()
+        }
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_surf").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("explore_grid_tile_reel_reel_surf").assertDoesNotExist()
 
         // Tapping a thumbnail opens the full post in the feed card (complete-image framing)
         composeTestRule.onNodeWithTag("explore_grid_tile_feed_fp_surf").performClick()

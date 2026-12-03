@@ -279,7 +279,12 @@ class SocialConversionUiTest {
         composeTestRule.onNodeWithTag("explore_active_users_row").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_active_user_${activeUser.userId}").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_search_input").performTextInput("Kai")
-        composeTestRule.waitForIdle()
+        // Search results are debounced before they replace the discovery grid.
+        composeTestRule.waitUntil(3_000) {
+            composeTestRule.onAllNodesWithTag("explore_user_row_${activeUser.userId}")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
         composeTestRule.onNodeWithTag("explore_user_row_${activeUser.userId}").assertIsDisplayed()
         composeTestRule.onNodeWithTag("explore_user_follow_${activeUser.userId}").performClick()
         assertEquals(activeUser.userId, followedUid)

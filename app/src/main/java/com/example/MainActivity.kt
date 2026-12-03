@@ -1134,6 +1134,8 @@ private fun MainKindredApp(
                                         videoPosts = videoFeedState,
                                         profilesByUid = profilesByUid,
                                         activeMembers = activeMembersState,
+                                        isExploreRefreshing = isFeedRefreshing,
+                                        exploreErrorMessage = feedErrorMessage,
                                         onOpenActiveUsers = {
                                             navController.navigate(ROUTE_ACTIVE_USERS) {
                                                 launchSingleTop = true
