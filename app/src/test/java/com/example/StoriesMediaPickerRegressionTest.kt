@@ -21,6 +21,7 @@ import com.example.model.StoryMediaHandoff
 import com.example.ui.components.KindredMediaPicker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +40,27 @@ class StoriesMediaPickerRegressionTest {
 
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /**
+     * `FileProvider` caches its parsed `<paths>` roots per authority in a process-wide static map,
+     * and it keeps whatever cache directory the *first* caller in the process had. Robolectric
+     * gives every test method its own data directory, so the second test in this class that opens
+     * the camera resolved those stale roots and threw
+     * "Failed to find configured root that contains …/story_media_capture/story_video_….mp4" —
+     * a test-isolation artefact, not a picker bug (the roots in `res/xml/file_paths.xml` do cover
+     * `story_media_capture/`, and the same helper works for photos and for chat video capture).
+     * Clearing the cache before each test makes the roots resolve against this test's own context.
+     */
+    @Before
+    fun resetFileProviderRootCache() {
+        androidx.core.content.FileProvider::class.java.declaredFields
+            .filter { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            .filter { java.util.Map::class.java.isAssignableFrom(it.type) }
+            .forEach { field ->
+                field.isAccessible = true
+                (field.get(null) as? MutableMap<*, *>)?.clear()
+            }
+    }
 
     private val photo = KindredMediaItem(
         id = 1,
