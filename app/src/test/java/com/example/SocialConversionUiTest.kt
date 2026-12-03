@@ -471,6 +471,9 @@ class SocialConversionUiTest {
         composeTestRule.onNodeWithTag("profile_grid_tile_post_${initialPost.id}").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
+        // Photos open the fullscreen viewer first; its Post options button opens the post dialog.
+        composeTestRule.onNodeWithContentDescription("Post options").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithContentDescription("Post options").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Delete Post").performClick()
