@@ -154,6 +154,25 @@ class MediaStoreQueryAndAlbumTest {
         )
     }
 
+    @Test
+    fun columnDisplayNameResolvesToSdkConstant() {
+        assertEquals(MediaStore.MediaColumns.DISPLAY_NAME, MediaStoreQueryPlanner.COLUMN_DISPLAY_NAME)
+        assertEquals("_display_name", MediaStoreQueryPlanner.COLUMN_DISPLAY_NAME)
+    }
+
+    @Test
+    fun projectionsContainValidSdkColumns() {
+        val imageProjection = MediaStoreQueryPlanner.projection(MediaQueryKind.IMAGE, 35)
+        val videoProjection = MediaStoreQueryPlanner.projection(MediaQueryKind.VIDEO, 35)
+
+        assertTrue(imageProjection.contains(MediaStore.MediaColumns.DISPLAY_NAME))
+        assertTrue(videoProjection.contains(MediaStore.MediaColumns.DISPLAY_NAME))
+        assertTrue(imageProjection.contains(MediaStore.MediaColumns._ID))
+        assertTrue(videoProjection.contains(MediaStore.MediaColumns._ID))
+        assertFalse(imageProjection.contains("display_name"))
+        assertFalse(videoProjection.contains("display_name"))
+    }
+
     // --- Cursor parsing ------------------------------------------------------------------------
 
     @Test

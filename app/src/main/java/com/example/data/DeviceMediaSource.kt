@@ -159,20 +159,20 @@ data class MediaQuerySpec(
  */
 object MediaStoreQueryPlanner {
 
-    const val COLUMN_ID = "_id"
-    const val COLUMN_DATE_ADDED = "date_added"
-    const val COLUMN_DATE_TAKEN = "date_taken"
-    const val COLUMN_DISPLAY_NAME = "display_name"
-    const val COLUMN_SIZE = "_size"
-    const val COLUMN_WIDTH = "width"
-    const val COLUMN_HEIGHT = "height"
-    const val COLUMN_MIME_TYPE = "mime_type"
-    const val COLUMN_BUCKET_ID = "bucket_id"
-    const val COLUMN_BUCKET_NAME = "bucket_display_name"
-    const val COLUMN_RELATIVE_PATH = "relative_path"
-    const val COLUMN_IS_PENDING = "is_pending"
-    const val COLUMN_IS_TRASHED = "is_trashed"
-    const val COLUMN_DURATION = "duration"
+    const val COLUMN_ID = MediaStore.MediaColumns._ID
+    const val COLUMN_DATE_ADDED = MediaStore.MediaColumns.DATE_ADDED
+    const val COLUMN_DATE_TAKEN = MediaStore.MediaColumns.DATE_TAKEN
+    const val COLUMN_DISPLAY_NAME = MediaStore.MediaColumns.DISPLAY_NAME
+    const val COLUMN_SIZE = MediaStore.MediaColumns.SIZE
+    const val COLUMN_WIDTH = MediaStore.MediaColumns.WIDTH
+    const val COLUMN_HEIGHT = MediaStore.MediaColumns.HEIGHT
+    const val COLUMN_MIME_TYPE = MediaStore.MediaColumns.MIME_TYPE
+    const val COLUMN_BUCKET_ID = MediaStore.MediaColumns.BUCKET_ID
+    const val COLUMN_BUCKET_NAME = MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
+    const val COLUMN_RELATIVE_PATH = MediaStore.MediaColumns.RELATIVE_PATH
+    const val COLUMN_IS_PENDING = MediaStore.MediaColumns.IS_PENDING
+    const val COLUMN_IS_TRASHED = MediaStore.MediaColumns.IS_TRASHED
+    const val COLUMN_DURATION = MediaStore.MediaColumns.DURATION
 
     const val SORT_NEWEST_FIRST = "$COLUMN_DATE_ADDED DESC, $COLUMN_ID DESC"
 
@@ -580,8 +580,9 @@ class MediaStoreDeviceMediaSource(
                         spec.selectionArgs,
                         spec.sortOrder
                     )?.use { cursor -> MediaCursorReader.read(cursor, spec.kind, spec.collectionUri) }
-                        ?: throw IllegalStateException("MediaStore returned no cursor for ${spec.kind} on ${spec.volume}")
+                        ?: throw IllegalStateException("MediaStore returned no cursor for ${spec.kind} on ${spec.volume} (uri=${spec.collectionUri})")
                 }.getOrElse { err ->
+                    android.util.Log.e("MediaStoreDeviceMediaSource", "MediaStore query failed for kind=${spec.kind}, volume=${spec.volume}, uri=${spec.collectionUri}, projection=${spec.projection.contentToString()}", err)
                     errors += err
                     emptyList()
                 }
