@@ -48,6 +48,12 @@ export interface Env {
   MEDIA_SIGNING_SECRET?: string;
   PRIVATE_URL_TTL_SECONDS?: string;
   PUBLIC_WORKER_URL?: string;
+  GOOGLE_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
+  GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
+  GOOGLE_PLAY_PACKAGE_NAME?: string;
+  GOOGLE_PLAY_ALLOWED_BASE_PLANS_JSON?: string;
+  GOOGLE_PLAY_ALLOW_TEST_PURCHASES?: string;
 }
 
 export type MediaVisibility = "public" | "private";
