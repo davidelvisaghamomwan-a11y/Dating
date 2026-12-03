@@ -86,7 +86,7 @@ class StoryViewerAndExpiryTest {
         composeTestRule.onNodeWithTag("story_viewer_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_media_container").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_bottom_controls_bar").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Send a reply...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Reply to story...").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_reply_input").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_reply_send_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_quick_reaction_❤️").assertIsDisplayed()
@@ -424,5 +424,49 @@ class StoryViewerAndExpiryTest {
         )
         assertFalse(freshByCreatedAtFallback.isExpiredAt(nowMs))
         assertEquals(StoryItem.STORY_TTL_MS - 60_000L, freshByCreatedAtFallback.remainingTtlMs(nowMs))
+    }
+
+    @Test
+    fun storyViewer_preventsReplyToExpiredStoryAndShowsCorrectPlaceholder() {
+        composeTestRule.mainClock.autoAdvance = false
+        val nowMs = System.currentTimeMillis()
+        val expiredStory = StoryItem(
+            id = "story_expired_1",
+            userId = "user_other",
+            authorName = "Maya Lin",
+            mediaType = "PHOTO",
+            mediaDataUrl = "https://example.com/expired.jpg",
+            expiresAtMs = nowMs - 1000L
+        )
+        var replyInvoked = false
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    StoryViewerDialog(
+                        stories = listOf(expiredStory),
+                        initialIndex = 0,
+                        currentUserId = "me_1",
+                        resolveVideoFile = { Result.failure(IllegalStateException("Unused")) },
+                        onMarkViewed = {},
+                        onDeleteStory = {},
+                        onOpenAuthorProfile = {},
+                        onReplyToStory = { _, _ -> replyInvoked = true },
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.mainClock.advanceTimeBy(100)
+        composeTestRule.onNodeWithText("Reply to story...").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("story_reply_input").performTextInput("You are beautiful ❤️")
+        composeTestRule.mainClock.advanceTimeBy(50)
+        composeTestRule.onNodeWithTag("story_reply_send_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(50)
+
+        assertFalse("Reply must not be sent for expired story", replyInvoked)
+        composeTestRule.onNodeWithText("Cannot reply to expired story").assertIsDisplayed()
     }
 }

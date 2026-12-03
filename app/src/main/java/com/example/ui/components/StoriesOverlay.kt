@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -489,6 +492,10 @@ fun StoryViewerDialog(
     }
 
     fun triggerQuickReaction(emoji: String) {
+        if (story.isExpiredAt()) {
+            feedbackPillMessage = "Cannot reply to expired story"
+            return
+        }
         selectedReactionEmoji = emoji
         feedbackPillMessage = "Reacted $emoji"
         onReplyToStory?.invoke(story.userId, emoji)
@@ -926,6 +933,7 @@ fun StoryViewerDialog(
                 color = Color.Black.copy(alpha = 0.72f),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                     .testTag("story_bottom_controls_bar")
             ) {
                 if (isOwner) {
@@ -1009,7 +1017,7 @@ fun StoryViewerDialog(
                                 onValueChange = { replyDraft = it },
                                 placeholder = {
                                     Text(
-                                        "Send a reply...",
+                                        "Reply to story...",
                                         color = Color.White.copy(alpha = 0.7f)
                                     )
                                 },
@@ -1033,11 +1041,20 @@ fun StoryViewerDialog(
                                 onClick = {
                                     val text = replyDraft.trim()
                                     if (text.isNotBlank()) {
+                                        if (story.isExpiredAt()) {
+                                            feedbackPillMessage = "Cannot reply to expired story"
+                                            return@IconButton
+                                        }
                                         isSendingReply = true
-                                        onReplyToStory?.invoke(story.userId, text)
-                                        replyDraft = ""
-                                        isSendingReply = false
-                                        feedbackPillMessage = "Reply sent"
+                                        try {
+                                            onReplyToStory?.invoke(story.userId, text)
+                                            replyDraft = ""
+                                            feedbackPillMessage = "Reply sent"
+                                        } catch (e: Exception) {
+                                            feedbackPillMessage = e.localizedMessage ?: "Failed to send reply"
+                                        } finally {
+                                            isSendingReply = false
+                                        }
                                     }
                                 },
                                 enabled = replyDraft.isNotBlank() && !isSendingReply,
