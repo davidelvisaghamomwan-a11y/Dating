@@ -205,9 +205,23 @@ fun StoriesTrayRow(
     onPostVideoStoryWithResult: ((prepared: PreparedVideoUpload, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onOpenVideoFeed: () -> Unit = {},
     onStatusMessage: (String) -> Unit = {},
+    /**
+     * Opens the shared media picker for a new Story. When the host supplies this, the tray uses the
+     * same picker as the Create sheet instead of the in-app camera studio; without it the studio
+     * stays reachable so the tray works on its own (e.g. in previews and tests).
+     */
+    onCreateStory: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showCreateStoryStudio by remember { mutableStateOf(false) }
+    val openStoryComposer: () -> Unit = {
+        val hostComposer = onCreateStory
+        if (hostComposer != null) {
+            hostComposer()
+        } else {
+            showCreateStoryStudio = true
+        }
+    }
 
     val myStories = remember(stories, currentUserId) { stories.filter { it.userId == currentUserId } }
     val myTargetStoryIndex = remember(stories, currentUserId) {
@@ -258,7 +272,7 @@ fun StoriesTrayRow(
                         if (hasMyStory) {
                             onOpenStory(myTargetStoryIndex)
                         } else {
-                            showCreateStoryStudio = true
+                            openStoryComposer()
                         }
                     }
                     .testTag("add_story_button")
@@ -302,7 +316,7 @@ fun StoriesTrayRow(
                         modifier = Modifier
                             .size(24.dp)
                             .align(Alignment.BottomEnd)
-                            .clickable { showCreateStoryStudio = true }
+                            .clickable { openStoryComposer() }
                             .testTag("your_story_plus_badge")
                     ) {
                         Box(contentAlignment = Alignment.Center) {

@@ -237,6 +237,7 @@ fun HomeFeedScreen(
     resolveStoryVideoFile: suspend (StoryItem) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     onReplyToStory: (authorUid: String, replyText: String) -> Unit = { _, _ -> },
     onOpenVideoFeed: () -> Unit = {},
+    onCreateStory: (() -> Unit)? = null,
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
@@ -754,6 +755,7 @@ fun HomeFeedScreen(
                             onPostPhotoStoryWithResult = onPostPhotoStoryWithResult,
                             onPostVideoStoryWithResult = onPostVideoStoryWithResult,
                             onOpenVideoFeed = onOpenVideoFeed,
+                            onCreateStory = onCreateStory,
                             onStatusMessage = onLocationError
                         )
                         HorizontalDivider(

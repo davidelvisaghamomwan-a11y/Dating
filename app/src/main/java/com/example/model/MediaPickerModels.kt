@@ -113,6 +113,23 @@ object PostMediaRules {
     }
 }
 
+/** Which Story surface a picked item opens. Photos open the editor; videos open the preview. */
+enum class StoryMediaDestination { EDITOR, VIDEO_PREVIEW }
+
+/**
+ * The Story hand-off from [com.example.ui.components.KindredMediaPicker] into the Story studio.
+ *
+ * A Story carries exactly one item, so extra selections are dropped rather than silently uploaded,
+ * and the item's own type decides whether the editor or the video preview opens. Kept free of
+ * Android/Compose types so the hand-off is unit-testable.
+ */
+object StoryMediaHandoff {
+    fun toStudio(selected: List<KindredMediaItem>): List<KindredMediaItem> = selected.take(1)
+
+    fun destinationFor(item: KindredMediaItem): StoryMediaDestination =
+        if (item.isVideo) StoryMediaDestination.VIDEO_PREVIEW else StoryMediaDestination.EDITOR
+}
+
 /**
  * Ordered, duplicate-free selection state. Kept free of Android/Compose types so the rules are
  * unit-testable: order is preserved for the editor, duplicates are ignored, and the configurable

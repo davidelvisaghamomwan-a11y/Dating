@@ -1011,6 +1011,10 @@ private fun MainKindredApp(
                                                 launchSingleTop = true
                                             }
                                         },
+                                        // "Your Story" opens the same media picker as the Create sheet.
+                                        onCreateStory = {
+                                            activeMediaPickerMode = MediaPickerMode.STORY
+                                        },
                                         suggestedProfiles = data.searchableProfiles,
                                         feedPosts = feedPostsState,
                                         videoPosts = videoFeedState,
@@ -2235,20 +2239,15 @@ private fun MainKindredApp(
                                             launchSingleTop = true
                                         }
                                     },
-                                    // Story keeps using the app's existing in-app camera flow.
-                                    onOpenCamera = if (pickerMode == MediaPickerMode.STORY) {
-                                        {
-                                            activeMediaPickerMode = null
-                                            mediaPickerNotice = null
-                                            showGlobalCreateStoryStudio = true
-                                        }
-                                    } else null,
+                                    // Story and Post both hand the camera off to the device camera app
+                                    // through the shared picker, so there is no in-app camera override.
                                     onMediaSelected = { items ->
                                         val mode = pickerMode
                                         if (mode == MediaPickerMode.STORY) {
                                             activeMediaPickerMode = null
                                             mediaPickerNotice = null
-                                            pendingStoryMedia = items.take(1)
+                                            pendingStoryMedia =
+                                                com.example.model.StoryMediaHandoff.toStudio(items)
                                             showGlobalCreateStoryStudio = true
                                         } else if (com.example.model.PostMediaRules.isMixed(items)) {
                                             // Belt and braces: the picker blocks mixed media, and the

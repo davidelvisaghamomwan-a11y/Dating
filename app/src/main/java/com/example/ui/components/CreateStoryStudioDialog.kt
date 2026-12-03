@@ -253,10 +253,9 @@ fun CreateStoryStudioDialog(
     // Media handed over by KindredMediaPicker goes through the same preview/caption/publish flow.
     LaunchedEffect(initialMedia) {
         val picked = initialMedia.firstOrNull() ?: return@LaunchedEffect
-        if (picked.isVideo) {
-            processVideoUri(picked.uri)
-        } else {
-            processPhotoUri(picked.uri)
+        when (com.example.model.StoryMediaHandoff.destinationFor(picked)) {
+            com.example.model.StoryMediaDestination.EDITOR -> processPhotoUri(picked.uri)
+            com.example.model.StoryMediaDestination.VIDEO_PREVIEW -> processVideoUri(picked.uri)
         }
     }
 
