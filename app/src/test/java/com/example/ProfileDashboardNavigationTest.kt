@@ -1,8 +1,10 @@
+
 package com.example
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -188,9 +190,9 @@ class ProfileDashboardNavigationTest {
         val scrollBefore = profileListState?.firstVisibleItemIndex ?: -1
         assertTrue("Profile list should have scrolled before opening the dashboard", scrollBefore > 0)
 
-        node("open_dashboard").performScrollTo().performClick()
-node("activity_screen").assertIsDisplayed()
-pressSystemBack()
+        node("open_dashboard").performClick()
+        node("activity_screen").assertIsDisplayed()
+        pressSystemBack()
 
         composeTestRule.onNodeWithText("Count 1", useUnmergedTree = true).assertIsDisplayed()
         // profileListState is re-captured on the restored composition, so this reads the live state.
@@ -250,22 +252,25 @@ private fun ProfileStub(
     val listState = rememberLazyListState()
     SideEffect { onListState(listState) }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("profile_list")
-    ) {
-        item {
-            Column {
-                Button(onClick = onOpenDashboard, modifier = Modifier.testTag("open_dashboard")) {
-                    Text("Professional dashboard")
-                }
-                CounterButton()
-            }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Button(
+            onClick = onOpenDashboard,
+            modifier = Modifier.testTag("open_dashboard")
+        ) {
+            Text("Professional dashboard")
         }
-        items(200) { index ->
-            Text("Post $index")
+
+        CounterButton()
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("profile_list")
+        ) {
+            items(200) { index ->
+                Text("Post $index")
+            }
         }
     }
 }
