@@ -3,15 +3,30 @@ import {
   getCloudinaryConfig,
   uploadPublicMediaToCloudinary,
 } from "./cloudinary.ts";
+import { HttpFirebaseAdminBackend, verifyAdminRequest } from "./firebaseAdmin.ts";
+import type { FirebaseAdminBackend } from "./firebaseAdmin.ts";
 import { extractBearerToken, verifyFirebaseIdToken } from "./firebaseAuth.ts";
 import { createSignedPrivateMediaUrl, verifySignedPrivateMediaParams } from "./signing.ts";
+import { DEFAULT_TEST_COMMUNITY_ID } from "./testCommunityData.ts";
+import {
+  deleteSelectedTestAccounts,
+  deleteTestCommunity,
+} from "./testCommunityDeletion.ts";
+import {
+  generateTestCommunity,
+  getTestCommunityOverview,
+  runScheduledActivityTick,
+  setTestCommunityStatus,
+} from "./testCommunityService.ts";
 import { HttpError } from "./types.ts";
 import type {
   Env,
+  ExecutionContextLike,
   MediaUploadResponse,
   R2BucketLike,
   R2ObjectBodyLike,
   R2RangeSpec,
+  ScheduledControllerLike,
   VerifiedFirebaseUser,
 } from "./types.ts";
 import {
@@ -26,6 +41,8 @@ export interface WorkerRuntimeDeps {
   fetcher?: typeof fetch;
   overrideKeyByKid?: (kid: string) => Promise<CryptoKey | null>;
   nowSec?: () => number;
+  nowMs?: () => number;
+  adminBackend?: FirebaseAdminBackend;
 }
 
 const PRIVATE_FALLBACK_PREFIX = "private/";
@@ -566,6 +583,27 @@ async function handleDelete(
   return jsonResponse({ ok: true, deleted: true, objectKey });
 }
 
+function resolveAdminBackend(env: Env, deps: WorkerRuntimeDeps): FirebaseAdminBackend {
+  return (
+    deps.adminBackend ??
+    new HttpFirebaseAdminBackend(env, {
+      fetcher: deps.fetcher,
+      nowSec: deps.nowSec,
+    })
+  );
+}
+
+function resolveWorkerOrigin(request: Request, env: Env): string {
+  return env.PUBLIC_WORKER_URL?.trim().replace(/\/+$/, "") || new URL(request.url).origin;
+}
+
+function isServiceAccountConfigured(env: Env): boolean {
+  return Boolean(
+    env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim() ||
+      (env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim() && env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim())
+  );
+}
+
 export async function handleRequest(
   request: Request,
   env: Env,
@@ -584,6 +622,7 @@ export async function handleRequest(
         privateBucketBound: Boolean(env.KINDRED_PRIVATE),
         cloudinaryConfigured: Boolean(getCloudinaryConfig(env)),
         signingConfigured: Boolean(env.MEDIA_SIGNING_SECRET?.trim()),
+        testCommunityConfigured: isServiceAccountConfigured(env),
       });
     }
 
@@ -609,6 +648,110 @@ export async function handleRequest(
       return await handleDelete(request, env, deps);
     }
 
+    if (path.startsWith("/admin/test-community/")) {
+      const backend = resolveAdminBackend(env, deps);
+      await verifyAdminRequest(request, env, backend, deps);
+      const workerOrigin = resolveWorkerOrigin(request, env);
+      const nowMs = deps.nowMs?.() ?? Date.now();
+
+      if (method === "GET" && path === "/admin/test-community/overview") {
+        const communityId = url.searchParams.get("communityId")?.trim() || DEFAULT_TEST_COMMUNITY_ID;
+        const overview = await getTestCommunityOverview(backend, communityId);
+        return jsonResponse({ ok: true, ...overview });
+      }
+
+      if (method === "POST" && path === "/admin/test-community/generate") {
+        const body = (await request.json().catch(() => ({}))) as {
+          communityId?: string;
+          seedInitialActivity?: boolean;
+        };
+        const result = await generateTestCommunity({
+          env,
+          backend,
+          workerOrigin,
+          communityId: body?.communityId,
+          seedInitialActivity: body?.seedInitialActivity,
+          fetcher: deps.fetcher,
+          nowMs,
+        });
+        return jsonResponse({ ok: true, ...result });
+      }
+
+      if (method === "POST" && path === "/admin/test-community/control") {
+        const body = (await request.json().catch(() => null)) as {
+          action?: string;
+          communityId?: string;
+          maxActions?: number;
+        } | null;
+        const action = body?.action?.trim().toUpperCase() ?? "";
+        const communityId = body?.communityId?.trim() || DEFAULT_TEST_COMMUNITY_ID;
+
+        if (action === "PAUSE") {
+          const summary = await setTestCommunityStatus(backend, communityId, "PAUSED", nowMs);
+          return jsonResponse({ ok: true, action, summary });
+        }
+        if (action === "RESUME") {
+          const summary = await setTestCommunityStatus(backend, communityId, "ACTIVE", nowMs);
+          return jsonResponse({ ok: true, action, summary });
+        }
+        if (action === "STOP") {
+          const summary = await setTestCommunityStatus(backend, communityId, "STOPPED", nowMs);
+          return jsonResponse({ ok: true, action, summary });
+        }
+        if (action === "TICK") {
+          const tick = await runScheduledActivityTick({
+            env,
+            backend,
+            workerOrigin,
+            communityId,
+            forceManual: true,
+            maxActions: body?.maxActions,
+            fetcher: deps.fetcher,
+            nowMs,
+          });
+          return jsonResponse({ ok: true, action, tick });
+        }
+        throw new HttpError(400, "INVALID_ACTION", "Unsupported test-community control action.");
+      }
+
+      if (method === "POST" && path === "/admin/test-community/delete-accounts") {
+        const body = (await request.json().catch(() => null)) as {
+          uids?: unknown;
+          communityId?: string;
+        } | null;
+        const uids = Array.isArray(body?.uids)
+          ? body.uids.filter((u): u is string => typeof u === "string")
+          : [];
+        const report = await deleteSelectedTestAccounts({
+          env,
+          backend,
+          communityId: body?.communityId,
+          targetUids: uids,
+          fetcher: deps.fetcher,
+          nowMs,
+        });
+        return jsonResponse({ ok: true, report });
+      }
+
+      if (method === "POST" && path === "/admin/test-community/delete-community") {
+        const body = (await request.json().catch(() => null)) as {
+          confirmation?: string;
+          communityId?: string;
+          resumeJobId?: string;
+        } | null;
+        const report = await deleteTestCommunity({
+          env,
+          backend,
+          communityId: body?.communityId,
+          confirmationText: body?.confirmation ?? "",
+          resumeJobId: body?.resumeJobId,
+          fetcher: deps.fetcher,
+          nowMs,
+        });
+        return jsonResponse({ ok: true, report });
+      }
+    }
+
     return jsonResponse(
       { ok: false, error: "NOT_FOUND", message: `Route ${method} ${path} not found.` },
       404
@@ -622,8 +765,34 @@ export async function handleRequest(
   }
 }
 
+export async function handleScheduled(
+  _controller: ScheduledControllerLike,
+  env: Env,
+  _ctx?: ExecutionContextLike,
+  deps: WorkerRuntimeDeps = {}
+): Promise<void> {
+  if (!deps.adminBackend && !isServiceAccountConfigured(env)) {
+    return;
+  }
+  const backend = resolveAdminBackend(env, deps);
+  const workerOrigin = env.PUBLIC_WORKER_URL?.trim().replace(/\/+$/, "") || "https://kindred-media-api.davidelvisaghamomwan.workers.dev";
+  await runScheduledActivityTick({
+    env,
+    backend,
+    workerOrigin,
+    communityId: DEFAULT_TEST_COMMUNITY_ID,
+    forceManual: false,
+    maxActions: 6,
+    fetcher: deps.fetcher,
+    nowMs: deps.nowMs?.() ?? Date.now(),
+  });
+}
+
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
+  },
+  scheduled(controller: ScheduledControllerLike, env: Env, ctx: ExecutionContextLike): void {
+    ctx.waitUntil(handleScheduled(controller, env, ctx));
   },
 };

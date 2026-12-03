@@ -10,6 +10,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.util.TestCommunityAnalytics
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -187,10 +188,15 @@ object GoogleAuthHelper {
         onAuthError: (String) -> Unit,
         scope: CoroutineScope
     ) {
+        val cleanEmail = email.trim()
+        if (TestCommunityAnalytics.isTestAccountEmail(cleanEmail)) {
+            onAuthError("Test community accounts are automated system profiles and cannot be signed into.")
+            return
+        }
         resetAutoSignInSuppression()
         scope.launch {
             try {
-                Firebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
+                Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
                 onAuthSuccess()
             } catch (e: CancellationException) {
                 throw e
@@ -209,10 +215,15 @@ object GoogleAuthHelper {
         onAuthError: (String) -> Unit,
         scope: CoroutineScope
     ) {
+        val cleanEmail = email.trim()
+        if (TestCommunityAnalytics.isTestAccountEmail(cleanEmail)) {
+            onAuthError("This email domain is reserved for automated Kindred test accounts.")
+            return
+        }
         resetAutoSignInSuppression()
         scope.launch {
             try {
-                val result = Firebase.auth.createUserWithEmailAndPassword(email.trim(), password).await()
+                val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
                 val user = result.user
                 if (user != null && displayName.isNotBlank()) {
                     runCatching {
@@ -242,6 +253,10 @@ object GoogleAuthHelper {
         val cleanEmail = email.trim()
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
             onError("Enter your account email above to receive a password reset link.")
+            return
+        }
+        if (TestCommunityAnalytics.isTestAccountEmail(cleanEmail)) {
+            onError("Password reset is disabled for automated test accounts.")
             return
         }
         scope.launch {

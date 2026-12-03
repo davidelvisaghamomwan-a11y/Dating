@@ -104,3 +104,29 @@ test(
     assert.equal(privateUnauthRes.status, 401);
   }
 );
+
+test(
+  "Live /admin/test-community/* routes are deployed and require admin authentication (401, not 404)",
+  { skip: !liveBaseUrl },
+  async () => {
+    const overviewRes = await fetch(`${liveBaseUrl}/admin/test-community/overview`);
+    const overviewText = await overviewRes.text();
+    console.log("LIVE /admin/test-community/overview (no auth) status:", overviewRes.status, "body:", overviewText);
+    assert.notEqual(
+      overviewRes.status,
+      404,
+      "GET /admin/test-community/overview returned 404; Test Community Worker routes are not deployed."
+    );
+    assert.equal(overviewRes.status, 401);
+
+    const generateRes = await fetch(`${liveBaseUrl}/admin/test-community/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const generateText = await generateRes.text();
+    console.log("LIVE /admin/test-community/generate (no auth) status:", generateRes.status, "body:", generateText);
+    assert.equal(generateRes.status, 401);
+  }
+);
+

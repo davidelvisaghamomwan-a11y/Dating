@@ -60,6 +60,7 @@ import coil.compose.AsyncImage
 import com.example.model.AdminActivityLogRecord
 import com.example.model.BlueTickPlan
 import com.example.model.FeedPost
+import com.example.model.GenuineAnalyticsSummary
 import com.example.model.ProfileVerificationRecord
 import com.example.model.PublicProfile
 import com.example.model.ReportRecord
@@ -69,24 +70,28 @@ import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.components.KindredVerifiedBlue
 import com.example.ui.components.ModeratorDeletePostDialog
 import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.TestBadgePill
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
 import com.example.util.MediaImageHelper
+import com.example.util.TestCommunityAnalytics
 
 private sealed interface AdminModerationContentItem {
     val key: String
     val contentId: String
     val userId: String
     val authorName: String
+    val isTestAccount: Boolean
     val typeBadge: String
     val caption: String
     val createdAtSeconds: Long
 
     data class PostItem(
         val post: FeedPost,
-        override val authorName: String
+        override val authorName: String,
+        override val isTestAccount: Boolean
     ) : AdminModerationContentItem {
         override val contentId: String = post.id.ifBlank { post.postId }
         override val key: String = "admin_post_$contentId"
@@ -102,7 +107,8 @@ private sealed interface AdminModerationContentItem {
 
     data class ReelItem(
         val reel: VideoPost,
-        override val authorName: String
+        override val authorName: String,
+        override val isTestAccount: Boolean
     ) : AdminModerationContentItem {
         override val contentId: String = reel.id
         override val key: String = "admin_reel_$contentId"
@@ -157,23 +163,49 @@ fun AdminDashboardScreen(
     onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String, relatedReportId: String?) -> Unit = { _, _, _, _ -> },
     verifications: List<ProfileVerificationRecord> = emptyList(),
     onSetUserVerification: (targetUid: String, verified: Boolean, tier: String) -> Unit = { _, _, _ -> },
-    onOpenActivityLog: () -> Unit = {}
+    onOpenActivityLog: () -> Unit = {},
+    genuineAnalytics: GenuineAnalyticsSummary? = null,
+    onOpenTestCommunity: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var deleteTarget by remember { mutableStateOf<AdminDeleteTarget?>(null) }
     val profilesByUid = remember(allProfiles) { allProfiles.associateBy { it.userId } }
+    val effectiveGenuineAnalytics = remember(genuineAnalytics, allProfiles, feedPosts, verifications) {
+        genuineAnalytics ?: TestCommunityAnalytics.summarizeGenuineAnalytics(
+            allProfiles = allProfiles,
+            feedPosts = feedPosts,
+            stories = emptyList(),
+            verifications = verifications
+        )
+    }
 
     val moderationContentItems = remember(feedPosts, videoPosts, profilesByUid) {
         buildList {
             feedPosts.forEach { post ->
-                val resolvedName = profilesByUid[post.userId]?.displayName?.takeIf { it.isNotBlank() }
+                val author = profilesByUid[post.userId]
+                val resolvedName = author?.displayName?.takeIf { it.isNotBlank() }
                     ?: post.authorName.ifBlank { post.userId }
-                add(AdminModerationContentItem.PostItem(post = post, authorName = resolvedName))
+                val isTest = post.isTestAccount || TestCommunityAnalytics.isTestProfile(author)
+                add(
+                    AdminModerationContentItem.PostItem(
+                        post = post,
+                        authorName = resolvedName,
+                        isTestAccount = isTest
+                    )
+                )
             }
             videoPosts.forEach { reel ->
-                val resolvedName = profilesByUid[reel.userId]?.displayName?.takeIf { it.isNotBlank() }
+                val author = profilesByUid[reel.userId]
+                val resolvedName = author?.displayName?.takeIf { it.isNotBlank() }
                     ?: reel.authorName.ifBlank { reel.userId }
-                add(AdminModerationContentItem.ReelItem(reel = reel, authorName = resolvedName))
+                val isTest = TestCommunityAnalytics.isTestProfile(author)
+                add(
+                    AdminModerationContentItem.ReelItem(
+                        reel = reel,
+                        authorName = resolvedName,
+                        isTestAccount = isTest
+                    )
+                )
             }
         }.sortedByDescending { it.createdAtSeconds }
     }
@@ -188,6 +220,20 @@ fun AdminDashboardScreen(
                         modifier = Modifier.testTag("admin_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    androidx.compose.material3.TextButton(
+                        onClick = onOpenTestCommunity,
+                        modifier = Modifier.testTag("admin_open_test_community_button")
+                    ) {
+                        Text("Test Community")
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = onOpenActivityLog,
+                        modifier = Modifier.testTag("admin_open_activity_log_button")
+                    ) {
+                        Text("Log")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -388,6 +434,43 @@ fun AdminDashboardScreen(
                         }
 
                         1 -> {
+                            item(key = "admin_genuine_analytics_card") {
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_genuine_analytics_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Genuine Community Metrics (Test Accounts Excluded)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = "Genuine members: ${effectiveGenuineAnalytics.genuineMembersCount} • " +
+                                                "Verified: ${effectiveGenuineAnalytics.genuineVerifiedMembersCount} • " +
+                                                "Posts: ${effectiveGenuineAnalytics.genuineFeedPostsCount} • " +
+                                                "Test excluded: ${effectiveGenuineAnalytics.testMembersExcludedCount}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        OutlinedButton(
+                                            onClick = onOpenTestCommunity,
+                                            modifier = Modifier.testTag("admin_manage_test_community_button")
+                                        ) {
+                                            Text("Open Test Community Manager")
+                                        }
+                                    }
+                                }
+                            }
                             items(allProfiles, key = { it.userId }) { member ->
                                 Card(
                                     shape = RoundedCornerShape(18.dp),
@@ -410,11 +493,18 @@ fun AdminDashboardScreen(
                                                 Text(
                                                     text = "${member.displayName}, ${member.age} ${member.flagEmoji()}",
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 if (member.isVerified) {
                                                     VerifiedBadgeIcon(size = 15.dp)
                                                 }
+                                                TestBadgePill(
+                                                    isTestAccount = member.isTestAccount || member.testCommunityId.isNotBlank(),
+                                                    isModerator = true
+                                                )
                                             }
                                             Text(
                                                 text = "${member.formattedLocation()} • ${if (member.suspended) "SUSPENDED" else "Active"}",
@@ -485,7 +575,12 @@ fun AdminDashboardScreen(
                                                         style = MaterialTheme.typography.titleSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    TestBadgePill(
+                                                        isTestAccount = item.isTestAccount,
+                                                        isModerator = true
                                                     )
                                                 }
                                                 Text(
@@ -675,7 +770,10 @@ fun AdminDashboardScreen(
                                 val state = remember(allProfiles) {
                                     buildTestCommunityDashboardState(allProfiles)
                                 }
-                                TestCommunityPanel(state = state)
+                                TestCommunityPanel(
+                                    state = state,
+                                    onOpenTestCommunity = onOpenTestCommunity
+                                )
                             }
                         }
                     }
@@ -726,7 +824,10 @@ internal fun buildTestCommunityDashboardState(profiles: List<PublicProfile>): Te
 }
 
 @Composable
-private fun TestCommunityPanel(state: TestCommunityDashboardState) {
+private fun TestCommunityPanel(
+    state: TestCommunityDashboardState,
+    onOpenTestCommunity: () -> Unit
+) {
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -746,7 +847,7 @@ private fun TestCommunityPanel(state: TestCommunityDashboardState) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Test accounts are flagged on their own profile and are left out of the real member count. Nothing on this screen creates, verifies or deletes anything yet.",
+                text = "Test accounts are flagged on their profiles (isTestAccount) and excluded from genuine member metrics.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -774,7 +875,7 @@ private fun TestCommunityPanel(state: TestCommunityDashboardState) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Real members",
+                        text = "Genuine members",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -791,39 +892,14 @@ private fun TestCommunityPanel(state: TestCommunityDashboardState) {
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-            UnavailableTestCommunityAction(
-                title = "Generate 50 test accounts",
-                reason = "Not available yet — creating accounts needs server-side functions that are not deployed.",
-                tag = "admin_test_community_generate"
-            )
-            UnavailableTestCommunityAction(
-                title = "Start activity engine",
-                reason = "Not available yet — the scheduled activity engine needs a deployed backend.",
-                tag = "admin_test_community_activity"
-            )
-            UnavailableTestCommunityAction(
-                title = "Delete test community",
-                reason = "Not available yet — removing test accounts in bulk needs server-side functions that are not deployed.",
-                tag = "admin_test_community_delete"
-            )
+            Button(
+                onClick = onOpenTestCommunity,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_tab_open_test_community_button")
+            ) {
+                Text("Open Global Test Community Manager")
+            }
         }
-    }
-}
-
-@Composable
-private fun UnavailableTestCommunityAction(title: String, reason: String, tag: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(
-            onClick = { },
-            enabled = false,
-            modifier = Modifier.testTag(tag)
-        ) {
-            Text(title)
-        }
-        Text(
-            text = reason,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

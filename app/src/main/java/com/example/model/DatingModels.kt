@@ -5,6 +5,7 @@ import com.example.util.CountryFlagHelper
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
@@ -22,8 +23,7 @@ data class PrivateUser(
     val exactLongitude: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-    // Global Test Community markers. Absent means a real user: false / null.
-    val isTestAccount: Boolean = false,
+    @get:PropertyName("isTestAccount") @field:PropertyName("isTestAccount") val isTestAccount: Boolean = false,
     val testCommunityId: String? = null
 )
 
@@ -66,12 +66,13 @@ data class PublicProfile(
     val category: String = "",
     val isVerified: Boolean = false,
     val verifiedTier: String = "",
+    @get:PropertyName("isTestAccount") @field:PropertyName("isTestAccount") val isTestAccount: Boolean = false,
+    val testCommunityId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-    // Global Test Community markers. Absent means a real user: false / null.
-    val isTestAccount: Boolean = false,
-    val testCommunityId: String? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+
+    fun isTestProfile(): Boolean = isTestAccount || testCommunityId.isNotBlank()
 
     fun allProfilePhotos(): List<String> =
         (listOfNotNull(photoDataUrl) + profilePhotos)
@@ -480,6 +481,8 @@ data class StoryItem(
     val viewerUids: List<String> = emptyList(),
     val expiresAt: Timestamp? = null,
     val expiresAtMs: Long = 0L,
+    @get:PropertyName("isTestAccount") @field:PropertyName("isTestAccount") val isTestAccount: Boolean = false,
+    val testCommunityId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun expiryTimestampMs(): Long? {
@@ -574,6 +577,8 @@ data class FeedPost(
     val commentCount: Long = 0L,
     val commentsCount: Long = 0L,
     val location: String = "",
+    @get:PropertyName("isTestAccount") @field:PropertyName("isTestAccount") val isTestAccount: Boolean = false,
+    val testCommunityId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun allPhotoUrls(): List<String> {

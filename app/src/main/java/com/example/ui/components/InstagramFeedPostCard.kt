@@ -366,6 +366,10 @@ fun InstagramFeedPostCard(
                         if (authorProfile?.isVerified == true) {
                             VerifiedBadgeIcon(size = 14.dp)
                         }
+                        TestBadgePill(
+                            isTestAccount = post.isTestAccount || authorProfile?.isTestAccount == true,
+                            isModerator = isModerator
+                        )
                         if (flag.isNotBlank()) {
                             Text(text = flag, fontSize = 12.sp)
                         }

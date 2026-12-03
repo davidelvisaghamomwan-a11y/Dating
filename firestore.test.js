@@ -2095,4 +2095,82 @@ test("Profile picture updates via publicProfiles and geoCells batch commit succe
   await assertSucceeds(batch.commit());
 });
 
+test("Global Test Community protects isTestAccount spoofing, blocks test verification, and restricts automation collections to admin reads", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_123", { email: "davidelvisaghamomwan@gmail.com", email_verified: true }).firestore();
+  const created = pastDate(10000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("publicProfiles").doc(ALICE_UID).set(makePublicProfile(ALICE_UID, created));
+    await db.collection("publicProfiles").doc("tc_global_01").set({
+      ...makePublicProfile("tc_global_01", created),
+      displayName: "Camila",
+      isTestAccount: true,
+      testCommunityId: "global_test_community_v1",
+      isVerified: false,
+      verifiedTier: "",
+    });
+    await db.collection("testCommunities").doc("global_test_community_v1").set({
+      communityId: "global_test_community_v1",
+      status: "ACTIVE",
+      totalGeneratedAccounts: 50,
+    });
+    await db.collection("testCommunityAccounts").doc("tc_global_01").set({
+      uid: "tc_global_01",
+      testCommunityId: "global_test_community_v1",
+      isTestAccount: true,
+    });
+  });
+
+  // Ordinary client cannot self-assign isTestAccount on profile create or update
+  await assertFails(
+    bobDb.collection("publicProfiles").doc(BOB_UID).set({
+      ...makePublicProfile(BOB_UID, created),
+      isTestAccount: true,
+      testCommunityId: "global_test_community_v1",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      isTestAccount: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Neither test owner nor admin client can set isVerified = true on a test account
+  const testDb = testEnv.authenticatedContext("tc_global_01").firestore();
+  await assertFails(
+    testDb.collection("verifications").doc("tc_global_01").set({
+      userId: "tc_global_01",
+      phoneVerified: true,
+      selfieCaptured: true,
+      paymentStatus: "NONE",
+      verificationStatus: "DRAFT",
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    adminDb.collection("publicProfiles").doc("tc_global_01").update({
+      isVerified: true,
+      verifiedTier: "BLUE_MONTHLY",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Test Community backend collections deny regular users, allow admin reads, and deny client writes
+  await assertFails(aliceDb.collection("testCommunities").doc("global_test_community_v1").get());
+  await assertFails(aliceDb.collection("testCommunityAccounts").doc("tc_global_01").get());
+  await assertSucceeds(adminDb.collection("testCommunities").doc("global_test_community_v1").get());
+  await assertSucceeds(adminDb.collection("testCommunityAccounts").doc("tc_global_01").get());
+  await assertFails(
+    adminDb.collection("testCommunities").doc("global_test_community_v1").set({
+      communityId: "global_test_community_v1",
+      status: "STOPPED",
+    })
+  );
+});
+
+
 

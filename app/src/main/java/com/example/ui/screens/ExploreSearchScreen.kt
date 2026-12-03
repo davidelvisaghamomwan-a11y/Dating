@@ -95,6 +95,7 @@ import com.example.model.VideoPost
 import com.example.ui.components.ExploreFullScreenViewerDialog
 import com.example.ui.components.ExplorePostItem
 import com.example.ui.components.InstagramFeedPostCard
+import com.example.ui.components.TestBadgePill
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
@@ -763,6 +764,7 @@ fun ExploreSearchScreen(
                                         isFollowing = isFollowing,
                                         followsYou = followsYou,
                                         postCount = postCountByUid[profile.userId] ?: 0,
+                                        isModerator = isModerator,
                                         onOpenProfile = { onOpenUserProfile(profile.userId) },
                                         onToggleFollow = {
                                             sessionInteractedRecUids = sessionInteractedRecUids + profile.userId
@@ -822,6 +824,7 @@ fun ExploreSearchScreen(
                             candidate = candidate,
                             isFollowing = isFollowingUid(candidate.profile.userId),
                             followsYou = isFollowerUid(candidate.profile.userId),
+                            isModerator = isModerator,
                             onToggleFollow = { onToggleFollow(candidate.profile) },
                             onClick = { onOpenUserProfile(candidate.profile.userId) }
                         )
@@ -975,6 +978,7 @@ fun ExploreSearchScreen(
                             candidate = candidate,
                             isFollowing = isFollowingUid(candidate.profile.userId),
                             followsYou = isFollowerUid(candidate.profile.userId),
+                            isModerator = isModerator,
                             onToggleFollow = {
                                 sessionInteractedRecUids = sessionInteractedRecUids + candidate.profile.userId
                                 onToggleFollow(candidate.profile)
@@ -1232,6 +1236,7 @@ private fun ExploreRecommendedAccountCard(
     isFollowing: Boolean,
     followsYou: Boolean,
     postCount: Int,
+    isModerator: Boolean = false,
     onOpenProfile: () -> Unit,
     onToggleFollow: () -> Unit,
     onDismiss: () -> Unit
@@ -1308,6 +1313,10 @@ private fun ExploreRecommendedAccountCard(
                     if (profile.isVerified) {
                         VerifiedBadgeIcon(size = 14.dp)
                     }
+                    TestBadgePill(
+                        isTestAccount = profile.isTestAccount,
+                        isModerator = isModerator
+                    )
                 }
 
                 Text(
@@ -1381,6 +1390,7 @@ private fun ExploreSearchUserRow(
     candidate: DiscoveryCandidate,
     isFollowing: Boolean,
     followsYou: Boolean,
+    isModerator: Boolean = false,
     onToggleFollow: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -1418,6 +1428,10 @@ private fun ExploreSearchUserRow(
                 if (profile.isVerified) {
                     VerifiedBadgeIcon(size = 15.dp)
                 }
+                TestBadgePill(
+                    isTestAccount = profile.isTestAccount,
+                    isModerator = isModerator
+                )
                 if (flag.isNotBlank()) {
                     Text(text = flag, style = MaterialTheme.typography.bodySmall)
                 }

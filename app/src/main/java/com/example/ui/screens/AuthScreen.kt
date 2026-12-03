@@ -72,6 +72,7 @@ import com.example.auth.GoogleAuthHelper
 import com.example.auth.PendingRegistrationPrefs
 import com.example.model.KindredConstants
 import com.example.ui.theme.GrandHotelFamily
+import com.example.util.TestCommunityAnalytics
 
 enum class AuthMode {
     SIGN_IN,
@@ -160,6 +161,10 @@ fun AuthScreen(
         val cleanEmail = emailOrIdentifier.trim()
         if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
             errorMessage = "Please enter a valid email address, or tap Continue with Google below."
+            return
+        }
+        if (TestCommunityAnalytics.isTestAccountEmail(cleanEmail)) {
+            errorMessage = "Test community accounts are automated system profiles and cannot be accessed via login."
             return
         }
         if (password.length < 6) {

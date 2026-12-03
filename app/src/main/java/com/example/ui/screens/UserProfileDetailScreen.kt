@@ -98,6 +98,7 @@ import com.example.model.FeedPost
 import com.example.model.ProfileVideoItem
 import com.example.model.PublicProfile
 import com.example.model.StoryHighlight
+import com.example.ui.components.TestBadgePill
 import com.example.model.StoryItem
 import com.example.model.UserPresence
 import com.example.model.VideoPost
@@ -185,6 +186,7 @@ fun UserProfileDetailScreen(
     onDeleteHighlight: (String) -> Unit = {},
     userPosts: List<FeedPost> = emptyList(),
     userReels: List<VideoPost> = emptyList(),
+    isModerator: Boolean = false,
     onStatusMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -310,6 +312,10 @@ fun UserProfileDetailScreen(
                                 modifier = Modifier.testTag("user_detail_header_verified_badge")
                             )
                         }
+                        TestBadgePill(
+                            isTestAccount = profile.isTestAccount,
+                            isModerator = isModerator
+                        )
                     }
                 },
                 navigationIcon = {
@@ -428,6 +434,10 @@ fun UserProfileDetailScreen(
                                     modifier = Modifier.testTag("user_detail_name_verified_badge")
                                 )
                             }
+                            TestBadgePill(
+                                isTestAccount = profile.isTestAccount,
+                                isModerator = isModerator
+                            )
                         }
 
                         // Location subtitle from profile metadata

@@ -120,6 +120,7 @@ fun SettingsScreen(
     onOpenFollowersFollowing: () -> Unit = {},
     onOpenActivity: () -> Unit = {},
     onOpenAdminDashboard: () -> Unit = {},
+    onOpenTestCommunity: () -> Unit = {},
     onUnblockUser: (String) -> Unit = {},
     onNotificationsGranted: () -> Unit = {},
     onBeforeSignOut: suspend () -> Unit = {},
@@ -449,12 +450,18 @@ fun SettingsScreen(
                             testTag = "settings_row_updates"
                         )
                     }
-                    if (isAdmin && matches("admin", "moderation", "reports")) {
+                    if (isAdmin && matches("admin", "moderation", "reports", "test", "community")) {
                         InstagramSettingsRow(
                             icon = Icons.Outlined.AdminPanelSettings,
                             title = "Admin moderation dashboard",
                             onClick = onOpenAdminDashboard,
                             testTag = "settings_row_admin"
+                        )
+                        InstagramSettingsRow(
+                            icon = Icons.Outlined.Group,
+                            title = "Global Test Community manager",
+                            onClick = onOpenTestCommunity,
+                            testTag = "settings_row_test_community"
                         )
                     }
                     SettingsSectionDivider()

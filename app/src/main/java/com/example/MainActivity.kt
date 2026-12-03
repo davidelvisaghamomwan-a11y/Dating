@@ -143,6 +143,7 @@ import com.example.ui.screens.FriendsHubScreen
 import com.example.ui.screens.MatchesAndChatScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TestCommunityManagerScreen
 import com.example.ui.screens.UserProfileDetailScreen
 import com.example.ui.screens.VerificationScreen
 import com.example.ui.screens.VideoFeedScreen
@@ -188,6 +189,7 @@ const val ROUTE_FRIENDS_HUB_BASE = "friends_hub"
 const val ROUTE_FRIENDS_HUB = "friends_hub?tab={tab}"
 const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
 const val ROUTE_ADMIN_ACTIVITY_LOG = "admin_activity_log"
+const val ROUTE_TEST_COMMUNITY_MANAGER = "test_community_manager"
 const val ROUTE_VERIFICATION = "verification"
 
 private data class NavTabItem(
@@ -434,6 +436,11 @@ private fun MainKindredApp(
     val myVerificationState by viewModel.myVerificationState.collectAsStateWithLifecycle()
     val adminVerificationsState by viewModel.adminVerificationsState.collectAsStateWithLifecycle()
     val adminActivityLogState by viewModel.adminActivityLogState.collectAsStateWithLifecycle()
+    val genuineAnalyticsState by viewModel.genuineAnalyticsState.collectAsStateWithLifecycle()
+    val testCommunityOverviewState by viewModel.testCommunityOverviewState.collectAsStateWithLifecycle()
+    val testCommunityBusy by viewModel.testCommunityBusy.collectAsStateWithLifecycle()
+    val testCommunityErrorState by viewModel.testCommunityErrorState.collectAsStateWithLifecycle()
+    val testCommunityDeletionReport by viewModel.testCommunityDeletionReport.collectAsStateWithLifecycle()
     val moderationNoticesState by viewModel.moderationNoticesState.collectAsStateWithLifecycle()
     var activeModerationAlertNotice by remember { mutableStateOf<ModerationNoticeRecord?>(null) }
     val statusMessage by viewModel.actionStatusMessage.collectAsStateWithLifecycle()
@@ -1675,6 +1682,11 @@ private fun MainKindredApp(
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onOpenTestCommunity = {
+                                            navController.navigate(ROUTE_TEST_COMMUNITY_MANAGER) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                         onUnblockUser = { targetUid ->
                                             viewModel.unblockUser(targetUid)
                                         },
@@ -1849,6 +1861,7 @@ private fun MainKindredApp(
                                         },
                                         userPosts = targetUserPosts,
                                         userReels = targetUserReels,
+                                        isModerator = isAdminUser,
                                         onStatusMessage = { msg -> viewModel.postStatusMessage(msg) }
                                     )
                                 }
@@ -2001,6 +2014,12 @@ private fun MainKindredApp(
                                                 navController.navigate(ROUTE_ADMIN_ACTIVITY_LOG) {
                                                     launchSingleTop = true
                                                 }
+                                            },
+                                            genuineAnalytics = genuineAnalyticsState,
+                                            onOpenTestCommunity = {
+                                                navController.navigate(ROUTE_TEST_COMMUNITY_MANAGER) {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         )
                                     } else {
@@ -2016,6 +2035,41 @@ private fun MainKindredApp(
                                             logEntries = adminActivityLogState,
                                             profilesByUid = profilesByUid,
                                             onBack = { navController.popBackStack() }
+                                        )
+                                    } else {
+                                        LaunchedEffect(Unit) {
+                                            navController.popBackStack()
+                                        }
+                                    }
+                                }
+
+                                composable(ROUTE_TEST_COMMUNITY_MANAGER) {
+                                    if (isAdminUser) {
+                                        LaunchedEffect(Unit) {
+                                            viewModel.refreshTestCommunityOverview()
+                                        }
+                                        TestCommunityManagerScreen(
+                                            overview = testCommunityOverviewState,
+                                            genuineAnalytics = genuineAnalyticsState,
+                                            isBusy = testCommunityBusy,
+                                            errorMessage = testCommunityErrorState,
+                                            deletionReport = testCommunityDeletionReport,
+                                            onBack = { navController.popBackStack() },
+                                            onRefresh = { viewModel.refreshTestCommunityOverview() },
+                                            onGenerateCommunity = { viewModel.generateTestCommunity() },
+                                            onControlAutomation = { action -> viewModel.controlTestCommunity(action) },
+                                            onDeleteSelectedAccounts = { uids -> viewModel.deleteSelectedTestAccounts(uids) },
+                                            onDeleteEntireCommunity = { confirmationText, resumeJobId ->
+                                                viewModel.deleteEntireTestCommunity(
+                                                    confirmationText = confirmationText,
+                                                    resumeJobId = resumeJobId
+                                                )
+                                            },
+                                            onOpenAccountProfile = { account ->
+                                                openUserProfileRoute(account.uid)
+                                            },
+                                            onDismissDeletionReport = { viewModel.clearTestCommunityDeletionReport() },
+                                            onDismissError = { viewModel.clearTestCommunityError() }
                                         )
                                     } else {
                                         LaunchedEffect(Unit) {

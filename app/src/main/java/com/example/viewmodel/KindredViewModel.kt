@@ -9,6 +9,7 @@ import com.example.data.CloudMediaStorageService
 import com.example.data.KindredRepository
 import com.example.data.ProfileBootstrapGuard
 import com.example.data.SocialAndMediaRepository
+import com.example.data.TestCommunityRepository
 import com.example.model.AdminActivityLogRecord
 import com.example.model.ActiveMemberPresenceItem
 import com.example.model.BlockRecord
@@ -23,6 +24,7 @@ import com.example.model.FavoriteRecord
 import com.example.model.FeedComment
 import com.example.model.FeedPost
 import com.example.model.FollowRecord
+import com.example.model.GenuineAnalyticsSummary
 import com.example.model.KindredConstants
 import com.example.model.MatchRecord
 import com.example.model.MatchThreadItem
@@ -38,6 +40,9 @@ import com.example.model.SocialActivityItem
 import com.example.model.StoryHighlight
 import com.example.model.StoryItem
 import com.example.model.SuggestedFriendItem
+import com.example.model.TestCommunityOverview
+import com.example.model.TestCommunitySummary
+import com.example.model.TestDeletionJobSummary
 import com.example.model.TypingStatus
 import com.example.model.UiState
 import com.example.model.UserPresence
@@ -53,6 +58,7 @@ import com.example.util.PreparedVideoUpload
 import com.example.util.PresenceUtils
 import com.example.util.ProfilePhotoPersistence
 import com.example.util.ResolvedDeviceLocation
+import com.example.util.TestCommunityAnalytics
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -166,7 +172,8 @@ class KindredViewModel(
     val userEmail: String?,
     val defaultDisplayName: String?,
     private val socialRepo: SocialAndMediaRepository = repository.socialRepository,
-    private val profilePhotoCache: ProfilePhotoPersistence.Cache? = null
+    private val profilePhotoCache: ProfilePhotoPersistence.Cache? = null,
+    private val testCommunityRepo: TestCommunityRepository = TestCommunityRepository()
 ) : ViewModel() {
 
     private fun <T> Flow<T>.asFirestoreUiState(label: String): StateFlow<UiState<T>> =
@@ -1354,6 +1361,187 @@ class KindredViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = emptyList()
         )
+
+    val genuineAnalyticsState: StateFlow<GenuineAnalyticsSummary> = combine(
+        combine(allProfilesFlow, adminAllProfilesState) { discoverable, adminProfiles ->
+            adminProfiles.ifEmpty { discoverable }
+        },
+        feedPostsState,
+        activeStoriesState,
+        allFollowsState,
+        adminVerificationsState
+    ) { profiles, posts, stories, follows, verifications ->
+        TestCommunityAnalytics.summarizeGenuineAnalytics(
+            allProfiles = profiles,
+            feedPosts = posts,
+            stories = stories,
+            follows = follows,
+            verifications = verifications
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = GenuineAnalyticsSummary()
+    )
+
+    private val _testCommunityOverview = MutableStateFlow(TestCommunityOverview())
+    val testCommunityOverviewState: StateFlow<TestCommunityOverview> = _testCommunityOverview.asStateFlow()
+
+    private val _testCommunityBusy = MutableStateFlow(false)
+    val testCommunityBusy: StateFlow<Boolean> = _testCommunityBusy.asStateFlow()
+
+    private val _testCommunityError = MutableStateFlow<String?>(null)
+    val testCommunityErrorState: StateFlow<String?> = _testCommunityError.asStateFlow()
+
+    private val _testCommunityDeletionReport = MutableStateFlow<TestDeletionJobSummary?>(null)
+    val testCommunityDeletionReport: StateFlow<TestDeletionJobSummary?> = _testCommunityDeletionReport.asStateFlow()
+
+    fun clearTestCommunityError() {
+        _testCommunityError.value = null
+    }
+
+    fun clearTestCommunityDeletionReport() {
+        _testCommunityDeletionReport.value = null
+    }
+
+    fun refreshTestCommunityOverview(
+        communityId: String = TestCommunitySummary.DEFAULT_COMMUNITY_ID
+    ) {
+        if (!_isAdminUser.value) return
+        viewModelScope.launch {
+            _testCommunityBusy.value = true
+            _testCommunityError.value = null
+            testCommunityRepo.fetchOverview(communityId)
+                .onSuccess { overview ->
+                    _testCommunityOverview.value = overview
+                }
+                .onFailure { err ->
+                    _testCommunityError.value = err.localizedMessage ?: "Failed to load Test Community status."
+                }
+            _testCommunityBusy.value = false
+        }
+    }
+
+    fun generateTestCommunity(
+        communityId: String = TestCommunitySummary.DEFAULT_COMMUNITY_ID
+    ) {
+        if (!_isAdminUser.value || _testCommunityBusy.value) return
+        viewModelScope.launch {
+            _testCommunityBusy.value = true
+            _testCommunityError.value = null
+            testCommunityRepo.generateCommunity(communityId = communityId, seedInitialActivity = true)
+                .onSuccess { (createdCount, totalCount) ->
+                    _actionStatusMessage.value = if (createdCount > 0) {
+                        "Generated $createdCount test accounts ($totalCount total)."
+                    } else {
+                        "All $totalCount test accounts are already present."
+                    }
+                    testCommunityRepo.fetchOverview(communityId).onSuccess { overview ->
+                        _testCommunityOverview.value = overview
+                    }
+                    autoRefreshFeed()
+                }
+                .onFailure { err ->
+                    val message = err.localizedMessage ?: "Failed to generate test accounts."
+                    _testCommunityError.value = message
+                    _actionStatusMessage.value = message
+                }
+            _testCommunityBusy.value = false
+        }
+    }
+
+    fun controlTestCommunity(
+        action: String,
+        communityId: String = TestCommunitySummary.DEFAULT_COMMUNITY_ID,
+        maxActions: Int = 6
+    ) {
+        if (!_isAdminUser.value || _testCommunityBusy.value) return
+        viewModelScope.launch {
+            _testCommunityBusy.value = true
+            _testCommunityError.value = null
+            testCommunityRepo.controlAutomation(action = action, communityId = communityId, maxActions = maxActions)
+                .onSuccess {
+                    _actionStatusMessage.value = when (action.uppercase()) {
+                        "PAUSE" -> "Test Community automation paused."
+                        "RESUME" -> "Test Community automation resumed."
+                        "STOP" -> "Test Community automation stopped."
+                        "TICK" -> "Completed automated social activity cycle."
+                        else -> "Updated Test Community state."
+                    }
+                    testCommunityRepo.fetchOverview(communityId).onSuccess { overview ->
+                        _testCommunityOverview.value = overview
+                    }
+                    autoRefreshFeed()
+                }
+                .onFailure { err ->
+                    val message = err.localizedMessage ?: "Failed to control Test Community automation."
+                    _testCommunityError.value = message
+                    _actionStatusMessage.value = message
+                }
+            _testCommunityBusy.value = false
+        }
+    }
+
+    fun deleteSelectedTestAccounts(
+        uids: List<String>,
+        communityId: String = TestCommunitySummary.DEFAULT_COMMUNITY_ID
+    ) {
+        val cleanUids = uids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (!_isAdminUser.value || cleanUids.isEmpty() || _testCommunityBusy.value) return
+        viewModelScope.launch {
+            _testCommunityBusy.value = true
+            _testCommunityError.value = null
+            testCommunityRepo.deleteSelectedAccounts(cleanUids, communityId)
+                .onSuccess { report ->
+                    _testCommunityDeletionReport.value = report
+                    _actionStatusMessage.value =
+                        "Removed ${report.completedCount}/${report.totalTargets} test accounts (${report.deletedMediaCount} media assets)."
+                    testCommunityRepo.fetchOverview(communityId).onSuccess { overview ->
+                        _testCommunityOverview.value = overview
+                    }
+                    autoRefreshFeed()
+                }
+                .onFailure { err ->
+                    val message = err.localizedMessage ?: "Failed to delete selected test accounts."
+                    _testCommunityError.value = message
+                    _actionStatusMessage.value = message
+                }
+            _testCommunityBusy.value = false
+        }
+    }
+
+    fun deleteEntireTestCommunity(
+        confirmationText: String,
+        communityId: String = TestCommunitySummary.DEFAULT_COMMUNITY_ID,
+        resumeJobId: String? = null
+    ) {
+        if (!_isAdminUser.value || _testCommunityBusy.value) return
+        viewModelScope.launch {
+            _testCommunityBusy.value = true
+            _testCommunityError.value = null
+            testCommunityRepo.deleteCommunity(
+                confirmationText = confirmationText,
+                communityId = communityId,
+                resumeJobId = resumeJobId
+            ).onSuccess { report ->
+                _testCommunityDeletionReport.value = report
+                _actionStatusMessage.value = if (report.failedCount == 0) {
+                    "Deleted Test Community (${report.completedCount} accounts, ${report.deletedMediaCount} media assets)."
+                } else {
+                    "Deletion finished with ${report.failedCount} failed account(s). Tap Resume Failed Batch."
+                }
+                testCommunityRepo.fetchOverview(communityId).onSuccess { overview ->
+                    _testCommunityOverview.value = overview
+                }
+                autoRefreshFeed()
+            }.onFailure { err ->
+                val message = err.localizedMessage ?: "Bulk deletion failed."
+                _testCommunityError.value = message
+                _actionStatusMessage.value = message
+            }
+            _testCommunityBusy.value = false
+        }
+    }
 
     private val _actionStatusMessage = MutableStateFlow<String?>(null)
     val actionStatusMessage: StateFlow<String?> = _actionStatusMessage.asStateFlow()

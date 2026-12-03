@@ -3419,6 +3419,12 @@ class SocialAndMediaRepository(
                 )
             }
             val pubRef = db.collection("publicProfiles").document(cleanTargetUid)
+            val pubSnap = runCatching { pubRef.get(Source.DEFAULT).await() }.getOrNull()
+            if (pubSnap?.getBoolean("isTestAccount") == true || !pubSnap?.getString("testCommunityId").isNullOrBlank()) {
+                return Result.failure(
+                    IllegalStateException("Test community accounts cannot hold verification badges.")
+                )
+            }
             val verifRef = verificationDocRef(cleanTargetUid)
             val resolvedTier = if (verified) {
                 BlueTickPlan.fromTier(tier).tier
@@ -3447,7 +3453,6 @@ class SocialAndMediaRepository(
             }
 
             // Keep the Explore/Nearby GeoCell mirror in step with the admin decision.
-            val pubSnap = runCatching { pubRef.get(Source.DEFAULT).await() }.getOrNull()
             listOf(pubSnap?.getString("geohash3"), pubSnap?.getString("geohash4"))
                 .mapNotNull { it?.takeIf { value -> value.length in 3..6 } }
                 .distinct()
