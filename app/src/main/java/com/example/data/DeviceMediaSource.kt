@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.example.model.KindredMediaItem
 import com.example.model.KindredMediaType
@@ -178,8 +179,10 @@ object MediaStoreQueryPlanner {
 
     /** External volumes that can hold media. Includes SD cards, not just the primary volume. */
     fun volumes(context: Context, sdkInt: Int = Build.VERSION.SDK_INT): List<String> = when {
-        sdkInt >= Build.VERSION_CODES.Q -> {
-            val names = runCatching { MediaStore.getExternalVolumeNames(context) }
+        // The injected sdkInt keeps this planner unit-testable; the runtime check keeps the
+        // API-29 call legal on older devices if a caller passes a simulated level.
+        sdkInt >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+            val names = runCatching { getExternalVolumeNames(context) }
                 .getOrDefault(emptySet())
                 .filter { it.isNotBlank() }
                 .sorted()
@@ -187,6 +190,10 @@ object MediaStoreQueryPlanner {
         }
         else -> listOf("external")
     }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun getExternalVolumeNames(context: Context): Set<String> =
+        MediaStore.getExternalVolumeNames(context)
 
     fun mediaKindsFor(albumId: String?): List<MediaQueryKind> = when (albumId) {
         MediaAlbum.VIDEOS -> listOf(MediaQueryKind.VIDEO)

@@ -155,6 +155,23 @@ class MediaStoreQueryAndAlbumTest {
     }
 
     @Test
+    fun legacyDevicesUseGenericExternalVolumeWithoutCallingApi29() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+
+        assertEquals(listOf("external"), MediaStoreQueryPlanner.volumes(context, sdkInt = 28))
+    }
+
+    @Test
+    fun modernDevicesAlwaysReturnAtLeastThePrimaryVolume() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+
+        val volumes = MediaStoreQueryPlanner.volumes(context, sdkInt = 35)
+
+        assertTrue(volumes.isNotEmpty())
+        assertTrue(volumes.none { it.isBlank() })
+    }
+
+    @Test
     fun columnDisplayNameResolvesToSdkConstant() {
         assertEquals(MediaStore.MediaColumns.DISPLAY_NAME, MediaStoreQueryPlanner.COLUMN_DISPLAY_NAME)
         assertEquals("_display_name", MediaStoreQueryPlanner.COLUMN_DISPLAY_NAME)
