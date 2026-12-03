@@ -188,9 +188,9 @@ class ProfileDashboardNavigationTest {
         val scrollBefore = profileListState?.firstVisibleItemIndex ?: -1
         assertTrue("Profile list should have scrolled before opening the dashboard", scrollBefore > 0)
 
-        node("open_dashboard").performClick()
-        node("activity_screen").assertIsDisplayed()
-        pressSystemBack()
+        node("open_dashboard").performScrollTo().performClick()
+node("activity_screen").assertIsDisplayed()
+pressSystemBack()
 
         composeTestRule.onNodeWithText("Count 1", useUnmergedTree = true).assertIsDisplayed()
         // profileListState is re-captured on the restored composition, so this reads the live state.
