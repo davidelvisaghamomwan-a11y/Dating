@@ -1722,7 +1722,93 @@ test("Admin email fallback requires a verified email and admin-doc access still 
   await assertSucceeds(adminDocDb.collection("reports").get());
 });
 
- test("Admin moderator-verification flow still works while non-admins cannot use it", async () => {
+ test("Admin can approve and revoke another user's Blue Tick across profile, verification, and GeoCells", async () => {
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_1", {
+      email: "davidelvisaghamomwan@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const created = pastDate(10000);
+  const cellRef = adminDb.collection("geoCells").doc("9q8y").collection("profiles").doc(ALICE_UID);
+  const profileRef = adminDb.collection("publicProfiles").doc(ALICE_UID);
+  const verificationRef = adminDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("verifications")
+    .doc("current");
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("publicProfiles").doc(ALICE_UID).set(makePublicProfile(ALICE_UID, created));
+    await db.collection("geoCells").doc("9q8y").collection("profiles").doc(ALICE_UID).set(
+      makeGeoCellProfile(ALICE_UID, "9q8y", created)
+    );
+    await db.collection("users").doc(ALICE_UID).collection("verifications").doc("current").set({
+      userId: ALICE_UID,
+      phoneVerified: true,
+      phoneVerifiedAt: pastDate(900),
+      selfieCaptured: true,
+      selfieCapturedAt: pastDate(850),
+      billingPurchaseToken: "tok_play_pending_12345",
+      paymentStatus: "ACTIVE",
+      verificationStatus: "IN_PROGRESS",
+      updatedAt: pastDate(800),
+    });
+  });
+
+  // Approval: the same three documents the app updates in one batch.
+  const approveTs = pastDate(500);
+  const approve = adminDb.batch();
+  approve.update(verificationRef, {
+    verificationStatus: "VERIFIED",
+    paymentStatus: "ACTIVE",
+    updatedAt: approveTs,
+  });
+  approve.update(profileRef, {
+    isVerified: true,
+    verifiedTier: "BLUE_MONTHLY",
+    updatedAt: approveTs,
+  });
+  approve.update(cellRef, {
+    isVerified: true,
+    verifiedTier: "BLUE_MONTHLY",
+    updatedAt: approveTs,
+  });
+  await assertSucceeds(approve.commit());
+
+  const approvedCell = await cellRef.get();
+  if (approvedCell.data().isVerified !== true || approvedCell.data().verifiedTier !== "BLUE_MONTHLY") {
+    throw new Error("Admin approval did not mirror the badge onto GeoCells");
+  }
+
+  // Revocation: remove the badge from all three documents.
+  const revokeTs = pastDate(300);
+  const revoke = adminDb.batch();
+  revoke.update(verificationRef, {
+    verificationStatus: "REVOKED",
+    paymentStatus: "EXPIRED",
+    updatedAt: revokeTs,
+  });
+  revoke.update(profileRef, {
+    isVerified: false,
+    verifiedTier: "",
+    updatedAt: revokeTs,
+  });
+  revoke.update(cellRef, {
+    isVerified: false,
+    verifiedTier: "",
+    updatedAt: revokeTs,
+  });
+  await assertSucceeds(revoke.commit());
+
+  const revokedCell = await cellRef.get();
+  if (revokedCell.data().isVerified !== false || revokedCell.data().verifiedTier !== "") {
+    throw new Error("Admin revocation did not clear the GeoCell badge");
+  }
+});
+
+test("Admin moderator-verification flow still works while non-admins cannot use it", async () => {
   const adminUid = "admin_uid_1";
   const adminDb = testEnv.authenticatedContext(adminUid, {
     email: "davidelvisaghamomwan@gmail.com",

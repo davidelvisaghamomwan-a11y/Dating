@@ -742,7 +742,23 @@ service cloud.firestore {
                        (!('verifiedTier' in incoming()) ||
                         incoming().verifiedTier == getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('verifiedTier', '')) &&
                        (!('createdAt' in incoming()) || !('createdAt' in existing()) || incoming().createdAt == existing().createdAt || isValidTimestamp(incoming().createdAt)) &&
-                       isValidTimestamp(incoming().updatedAt);
+                       isValidTimestamp(incoming().updatedAt) ||
+                       (
+                         // Admins may only mirror a badge decision onto another user's GeoCell row.
+                         !isOwner(userId) &&
+                         isAdmin() &&
+                         isValidGeoCellId(cellId) &&
+                         isValidId(userId) &&
+                         incoming().userId == userId &&
+                         (!('userId' in existing()) || existing().userId == userId) &&
+                         incoming().get('suspended', false) == existing().get('suspended', false) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['isVerified', 'verifiedTier', 'updatedAt']) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (!incoming().get('isVerified', false) ||
+                          getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('isVerified', false) == true) &&
+                         incoming().get('verifiedTier', '') ==
+                          getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('verifiedTier', '')
+                       );
 
       allow delete: if isOwner(userId) && isValidGeoCellId(cellId) && isValidId(userId);
     }
