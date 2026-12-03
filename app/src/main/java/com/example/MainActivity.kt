@@ -407,6 +407,7 @@ private fun MainKindredApp(
     val videoFeedState by viewModel.videoFeedState.collectAsStateWithLifecycle()
     val feedPostsState by viewModel.feedPostsState.collectAsStateWithLifecycle()
     val isFeedRefreshing by viewModel.isFeedRefreshing.collectAsStateWithLifecycle()
+    val feedErrorMessage by viewModel.feedErrorMessage.collectAsStateWithLifecycle()
     val hasMoreFeedPosts by viewModel.hasMoreFeedPosts.collectAsStateWithLifecycle()
     val isLoadingMoreFeedPosts by viewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
     val myShowcaseVideos by remember(user.uid) {
@@ -1087,6 +1088,7 @@ private fun MainKindredApp(
                                             }
                                         },
                                         isFeedRefreshing = isFeedRefreshing,
+                                        feedErrorMessage = feedErrorMessage,
                                         onRefreshFeed = {
                                             viewModel.refreshFeed()
                                         },

@@ -936,6 +936,8 @@ class KindredViewModel(
 
     private val _isFeedRefreshing = MutableStateFlow(false)
     val isFeedRefreshing: StateFlow<Boolean> = _isFeedRefreshing.asStateFlow()
+    private val _feedErrorMessage = MutableStateFlow<String?>(null)
+    val feedErrorMessage: StateFlow<String?> = _feedErrorMessage.asStateFlow()
     val hasMoreFeedPosts: StateFlow<Boolean> = socialRepo.hasMoreFeedPosts
     val isLoadingMoreFeedPosts: StateFlow<Boolean> = socialRepo.isLoadingMoreFeedPosts
     private val isAutoFeedRefreshing = AtomicBoolean(false)
@@ -953,6 +955,7 @@ class KindredViewModel(
         if (_isFeedRefreshing.value) return
         viewModelScope.launch {
             _isFeedRefreshing.value = true
+            _feedErrorMessage.value = null
             try {
                 kotlinx.coroutines.supervisorScope {
                     val uid = currentUserId
@@ -963,14 +966,18 @@ class KindredViewModel(
                     runCatching { storiesJob.await() }
                     runCatching { videosJob.await() }
                     postsRes.onFailure { err ->
-                        _actionStatusMessage.value = err.localizedMessage ?: "Unable to refresh feed from server"
+                        val message = err.localizedMessage ?: "Unable to refresh feed from server"
+                        _feedErrorMessage.value = message
+                        _actionStatusMessage.value = message
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Feed refresh failed gracefully", e)
-                _actionStatusMessage.value = e.localizedMessage ?: "Unable to refresh feed from server"
+                val message = e.localizedMessage ?: "Unable to refresh feed from server"
+                _feedErrorMessage.value = message
+                _actionStatusMessage.value = message
             } finally {
                 delay(250L)
                 _isFeedRefreshing.value = false
@@ -991,6 +998,7 @@ class KindredViewModel(
                     postsJob.await()
                     storiesJob.await()
                     videosJob.await()
+                    _feedErrorMessage.value = null
                 }
             } catch (e: CancellationException) {
                 throw e

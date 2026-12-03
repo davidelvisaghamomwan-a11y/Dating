@@ -9,7 +9,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -66,11 +70,13 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
@@ -261,6 +267,7 @@ fun HomeFeedScreen(
     onToggleVideoCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     onOpenReelInVideoFeed: (reelId: String) -> Unit = { onOpenVideoFeed() },
     isFeedRefreshing: Boolean = false,
+    feedErrorMessage: String? = null,
     onRefreshFeed: () -> Unit = {},
     onAutoRefreshFeed: () -> Unit = onRefreshFeed,
     hasMorePosts: Boolean = false,
@@ -615,11 +622,25 @@ fun HomeFeedScreen(
                     }
                 }
 
-                // Top Right: Activity Heart (with badge) & Direct Messages Send (with badge)
+                // Top Right: Create Post shortcut, Activity Heart (with badge) & Direct Messages (with badge)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
+                    IconButton(
+                        onClick = { showPostComposerSheet = true },
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("home_create_post_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddBox,
+                            contentDescription = "Create Post",
+                            tint = HomeCardPrimaryInk,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+
                     IconButton(
                         onClick = onOpenActivity,
                         modifier = Modifier
@@ -743,6 +764,20 @@ fun HomeFeedScreen(
 
                     // Timeline Posts & Reels Stream
                     if (visibleTimelineItems.isEmpty()) {
+                        if (isFeedRefreshing && feedErrorMessage == null) {
+                            item(key = "feed_loading_skeleton") {
+                                FeedLoadingSkeleton()
+                            }
+                        }
+                        if (!isFeedRefreshing && feedErrorMessage != null) {
+                            item(key = "feed_error_state") {
+                                FeedErrorState(
+                                    message = feedErrorMessage,
+                                    onRetry = onRefreshFeed
+                                )
+                            }
+                        }
+                        if (!isFeedRefreshing && feedErrorMessage == null) {
                         item(key = "empty_feed_posts") {
                             Column(
                                 modifier = Modifier
@@ -797,6 +832,7 @@ fun HomeFeedScreen(
                                     onToggleFollow = onToggleFollow
                                 )
                             }
+                        }
                         }
                     } else {
                         itemsIndexed(visibleTimelineItems, key = { _, item -> item.key }) { index, item ->
@@ -2108,3 +2144,135 @@ private fun HomeReelPostCard(
     }
 }
 
+/** Shimmer placeholder cards shown while the first page of the timeline is loading. */
+@Composable
+private fun FeedLoadingSkeleton() {
+    val transition = rememberInfiniteTransition(label = "feed_skeleton")
+    val shimmerAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "feed_skeleton_alpha"
+    )
+    val placeholder = HomeCardPillSurface.copy(alpha = shimmerAlpha)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("feed_loading_skeleton")
+    ) {
+        repeat(3) { index ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp)
+                    .testTag("feed_skeleton_card_$index"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(placeholder)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(placeholder)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(placeholder.copy(alpha = shimmerAlpha * 0.7f))
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .background(placeholder)
+                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(placeholder)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .width(168.dp)
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(placeholder)
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = HomeCardBorderSubtle.copy(alpha = 0.7f)
+                )
+            }
+        }
+    }
+}
+
+/** Full-width error card with a retry action, shown when the timeline cannot be loaded. */
+@Composable
+private fun FeedErrorState(message: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp)
+            .testTag("feed_error_state"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = null,
+            tint = HomeCardSecondaryInk,
+            modifier = Modifier.size(36.dp)
+        )
+        Text(
+            text = "Couldn't load your feed",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = HomeCardPrimaryInk
+        )
+        Text(
+            text = message.ifBlank { "Check your connection and try again." },
+            style = MaterialTheme.typography.bodySmall,
+            color = HomeCardSecondaryInk,
+            textAlign = TextAlign.Center
+        )
+        Button(
+            onClick = onRetry,
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0095F6)),
+            modifier = Modifier.testTag("feed_error_retry_button")
+        ) {
+            Text("Try again")
+        }
+    }
+}
