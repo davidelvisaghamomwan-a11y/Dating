@@ -273,7 +273,12 @@ function createEnvAndFetcher(publicJwk: JsonWebKey, failCloudinaryUpload = false
   };
 
   const fetcher: typeof fetch = async (input, _init) => {
-    const url = typeof input === "string" ? input : input.url;
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
     if (url.includes("jwk")) {
       return new Response(JSON.stringify({ keys: [publicJwk] }), {
         status: 200,

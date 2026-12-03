@@ -46,7 +46,11 @@ async function generateServiceAccountFixture() {
     ["sign", "verify"]
   )) as CryptoKeyPair;
 
-  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+  const exportedKey = await crypto.subtle.exportKey("pkcs8", keyPair.privateKey);
+  if (!(exportedKey instanceof ArrayBuffer)) {
+    throw new Error("Expected ArrayBuffer from PKCS#8 key export.");
+  }
+  const pkcs8 = new Uint8Array(exportedKey);
   const b64 = bytesToBase64(pkcs8);
   const lines = b64.match(/.{1,64}/g)?.join("\n") ?? b64;
   const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${lines}\n-----END PRIVATE KEY-----`;
