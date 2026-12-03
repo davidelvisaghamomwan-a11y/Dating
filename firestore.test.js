@@ -1614,38 +1614,72 @@ test("Profile verification enforces owner-only records, zero-trust Blue Tick act
     bobDb.collection("users").doc(ALICE_UID).collection("verifications").doc("current").delete()
   );
 
-  // Step 3: Atomic WriteBatch activating ACTIVE payment + VERIFIED status + publicProfiles.isVerified succeeds
+  // Step 3: A paid submission can claim ACTIVE payment, but a normal user cannot mark it VERIFIED.
   const activateTs = pastDate(500);
-  const batch = aliceDb.batch();
-  batch.set(
-    aliceDb.collection("users").doc(ALICE_UID).collection("verifications").doc("current"),
-    {
-      userId: ALICE_UID,
-      phoneNumberMasked: "+1 ••••• 0199",
-      phoneVerified: true,
-      phoneVerifiedAt: pastDate(700),
-      selfieDataUrl: "https://example.com/selfie.jpg",
-      selfieStoragePath: `users/${ALICE_UID}/verification/selfie_1.jpg`,
-      selfieCaptured: true,
-      selfieCapturedAt: pastDate(650),
-      planId: "quarterly_blue",
-      planTitle: "Quarterly Plus",
-      planPriceDisplay: "$24.99 / 3 mo",
-      billingProductId: "kindred_verified_quarterly",
-      billingPurchaseToken: "tok_play_12345",
-      billingOrderId: "GPA.1234-5678",
-      paymentStatus: "ACTIVE",
-      verificationStatus: "VERIFIED",
-      paidUntilMs: Date.now() + 86400000,
+  const paidSubmission = {
+    userId: ALICE_UID,
+    phoneNumberMasked: "+1 ••••• 0199",
+    phoneVerified: true,
+    phoneVerifiedAt: pastDate(700),
+    selfieDataUrl: "https://example.com/selfie.jpg",
+    selfieStoragePath: `users/${ALICE_UID}/verification/selfie_1.jpg`,
+    selfieCaptured: true,
+    selfieCapturedAt: pastDate(650),
+    planId: "quarterly_blue",
+    planTitle: "Quarterly Plus",
+    planPriceDisplay: "$24.99 / 3 mo",
+    billingProductId: "kindred_verified_quarterly",
+    billingPurchaseToken: "tok_play_12345",
+    billingOrderId: "GPA.1234-5678",
+    paymentStatus: "ACTIVE",
+    verificationStatus: "IN_PROGRESS",
+    paidUntilMs: Date.now() + 86400000,
+    updatedAt: activateTs,
+  };
+
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set({ ...paidSubmission, verificationStatus: "VERIFIED" })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set(paidSubmission)
+  );
+
+  // Even with a plausible purchase token and ACTIVE payment, the badge itself stays admin-only.
+  await assertFails(
+    aliceDb.collection("publicProfiles").doc(ALICE_UID).update({
+      isVerified: true,
+      verifiedTier: "BLUE_QUARTERLY",
       updatedAt: activateTs,
+    })
+  );
+
+  // Admin approval activates the badge and verification record.
+  const approvalBatch = adminDb.batch();
+  approvalBatch.update(
+    adminDb.collection("users").doc(ALICE_UID).collection("verifications").doc("current"),
+    {
+      verificationStatus: "VERIFIED",
+      paymentStatus: "ACTIVE",
+      updatedAt: pastDate(400),
     }
   );
-  batch.update(aliceDb.collection("publicProfiles").doc(ALICE_UID), {
+  approvalBatch.update(adminDb.collection("publicProfiles").doc(ALICE_UID), {
     isVerified: true,
     verifiedTier: "BLUE_QUARTERLY",
-    updatedAt: activateTs,
+    updatedAt: pastDate(400),
   });
-  await assertSucceeds(batch.commit());
+  await assertSucceeds(approvalBatch.commit());
 
   // Admin can list verification records and revoke/approve another user's Blue Tick
   await assertSucceeds(adminDb.collectionGroup("verifications").get());
@@ -1780,6 +1814,24 @@ test("Verification badges cannot be forged through geoCells or self-assigned mod
         selfieCaptured: true,
         billingPurchaseToken: "tok_self_granted",
         paymentStatus: "MODERATOR_VERIFIED",
+        verificationStatus: "VERIFIED",
+        updatedAt: pastDate(800),
+      })
+  );
+
+  // A fabricated ACTIVE payment token still cannot mark the record VERIFIED.
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set({
+        userId: ALICE_UID,
+        phoneVerified: true,
+        selfieCaptured: true,
+        billingPurchaseToken: "fake_play_token_12345",
+        paymentStatus: "ACTIVE",
         verificationStatus: "VERIFIED",
         updatedAt: pastDate(800),
       })

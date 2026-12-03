@@ -3346,38 +3346,41 @@ class SocialAndMediaRepository(
             payload["billingPurchaseToken"] = if (isAdmin) "MODERATOR_AUTO_VERIFIED" else purchaseToken.take(512)
             payload["billingOrderId"] = if (isAdmin) "MODERATOR_FREE" else orderId.take(128)
             payload["paymentStatus"] = if (isAdmin) "MODERATOR_VERIFIED" else "ACTIVE"
-            payload["verificationStatus"] = "VERIFIED"
+            // Paid plans are reviewed by an admin; only the moderator path auto-approves.
+            payload["verificationStatus"] = if (isAdmin) "VERIFIED" else "IN_PROGRESS"
             payload["paidUntilMs"] = paidUntil
             payload["updatedAt"] = FieldValue.serverTimestamp()
 
             batch.set(verifRef, payload)
-            batch.update(
-                pubRef,
-                mapOf(
-                    "isVerified" to true,
-                    "verifiedTier" to plan.tier,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (isAdmin) {
+                batch.update(
+                    pubRef,
+                    mapOf(
+                        "isVerified" to true,
+                        "verifiedTier" to plan.tier,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
 
-            // Sync existing GeoCells so verified badge shows up in Explore & Nearby too
-            listOf(existingPublic.geohash3, existingPublic.geohash4)
-                .filter { it.length in 3..6 }
-                .distinct()
-                .forEach { cellId ->
-                    val cellRef = db.collection("geoCells").document(cellId).collection("profiles").document(uid)
-                    val cellSnap = runCatching { cellRef.get(Source.DEFAULT).await() }.getOrNull()
-                    if (cellSnap != null && cellSnap.exists()) {
-                        batch.update(
-                            cellRef,
-                            mapOf(
-                                "isVerified" to true,
-                                "verifiedTier" to plan.tier,
-                                "updatedAt" to FieldValue.serverTimestamp()
+                // Sync existing GeoCells so the verified badge shows up in Explore & Nearby too.
+                listOf(existingPublic.geohash3, existingPublic.geohash4)
+                    .filter { it.length in 3..6 }
+                    .distinct()
+                    .forEach { cellId ->
+                        val cellRef = db.collection("geoCells").document(cellId).collection("profiles").document(uid)
+                        val cellSnap = runCatching { cellRef.get(Source.DEFAULT).await() }.getOrNull()
+                        if (cellSnap != null && cellSnap.exists()) {
+                            batch.update(
+                                cellRef,
+                                mapOf(
+                                    "isVerified" to true,
+                                    "verifiedTier" to plan.tier,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
-                        )
+                        }
                     }
-                }
+            }
 
             batch.commit().await()
             if (isAdmin) {
@@ -3442,6 +3445,26 @@ class SocialAndMediaRepository(
                     )
                 )
             }
+
+            // Keep the Explore/Nearby GeoCell mirror in step with the admin decision.
+            val pubSnap = runCatching { pubRef.get(Source.DEFAULT).await() }.getOrNull()
+            listOf(pubSnap?.getString("geohash3"), pubSnap?.getString("geohash4"))
+                .mapNotNull { it?.takeIf { value -> value.length in 3..6 } }
+                .distinct()
+                .forEach { cellId ->
+                    val cellRef = db.collection("geoCells").document(cellId).collection("profiles").document(cleanTargetUid)
+                    val cellSnap = runCatching { cellRef.get(Source.DEFAULT).await() }.getOrNull()
+                    if (cellSnap != null && cellSnap.exists()) {
+                        batch.update(
+                            cellRef,
+                            mapOf(
+                                "isVerified" to verified,
+                                "verifiedTier" to resolvedTier,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
             batch.commit().await()
             writeAdminActivityLog(
                 action = if (verified) "GRANT_VERIFICATION" else "REVOKE_VERIFICATION",

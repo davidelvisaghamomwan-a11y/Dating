@@ -201,6 +201,9 @@ fun VerificationScreen(
     val isPhoneVerified = verification?.phoneVerified == true
     val isSelfieCaptured = verification?.selfieCaptured == true
     val isFullyVerified = myProfile?.isVerified == true || verification?.isFullyVerified == true
+    val isPendingReview = !isFullyVerified &&
+        verification?.verificationStatus == "IN_PROGRESS" &&
+        verification?.paymentStatus == "ACTIVE"
 
     // Auto-sync linked Firebase phone number if the user already verified via Firebase Auth
     LaunchedEffect(firebasePhoneNumber, isPhoneVerified) {
@@ -421,6 +424,8 @@ fun VerificationScreen(
                                         val activeTier = verification?.planTitle?.takeIf { it.isNotBlank() }
                                             ?: BlueTickPlan.fromTier(myProfile?.verifiedTier).title
                                         "Verified Blue Tick Active • $activeTier"
+                                    } else if (isPendingReview) {
+                                        "Blue Tick payment received • Awaiting admin review"
                                     } else {
                                         stringResource(R.string.verification_subtitle)
                                     },
@@ -973,6 +978,15 @@ fun VerificationScreen(
                             )
                         }
 
+                        if (isPendingReview) {
+                            Text(
+                                text = "Your Blue Tick request has been submitted for admin review. You will receive the badge once it is approved.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = KindredVerifiedBlue,
+                                modifier = Modifier.testTag("verification_pending_review_hint")
+                            )
+                        }
+
                         Button(
                             onClick = {
                                 if (isModerator) {
@@ -1000,7 +1014,8 @@ fun VerificationScreen(
                                 isSelfieCaptured &&
                                 !isBusy &&
                                 !billingState.isLaunchingPurchase &&
-                                !isFullyVerified,
+                                !isFullyVerified &&
+                                !isPendingReview,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = KindredVerifiedBlue,
                                 contentColor = Color.White
@@ -1021,6 +1036,8 @@ fun VerificationScreen(
                             Text(
                                 text = if (isFullyVerified) {
                                     "Blue Tick Active (${verification?.planTitle?.ifBlank { selectedPlan.title } ?: selectedPlan.title})"
+                                } else if (isPendingReview) {
+                                    "Blue Tick Pending Review"
                                 } else if (isModerator) {
                                     "Activate Moderator Blue Tick (Free)"
                                 } else {

@@ -3534,7 +3534,7 @@ class KindredViewModel(
             )
             _isBusy.value = false
             res.onSuccess {
-                _actionStatusMessage.value = "Blue Tick verification is now active on your profile!"
+                _actionStatusMessage.value = "Blue Tick verification request submitted."
                 onDone(true, null)
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Could not activate Blue Tick verification"

@@ -528,7 +528,8 @@ service cloud.firestore {
                                  // the existing free moderator-verification flow.
                                  (incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED'] ||
                                   (isAdmin() && incoming().paymentStatus == 'MODERATOR_VERIFIED')) &&
-                                 incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS', 'VERIFIED'] &&
+                                 (incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS'] ||
+                                  (isAdmin() && incoming().verificationStatus == 'VERIFIED')) &&
                                  (!('phoneNumberMasked' in incoming()) || (incoming().phoneNumberMasked is string && incoming().phoneNumberMasked.size() <= 32)) &&
                                  (!('selfieDataUrl' in incoming()) || (incoming().selfieDataUrl is string && incoming().selfieDataUrl.size() <= 500000)) &&
                                  (!('selfieStoragePath' in incoming()) || isValidStoragePath(incoming().selfieStoragePath)) &&
@@ -582,14 +583,23 @@ service cloud.firestore {
              changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
              (
                !changed.hasAny(['isVerified', 'verifiedTier']) ||
-               !request.resource.data.get('isVerified', false) ||
                (
-                 existsAfter(/databases/$(database)/documents/users/$(userId)/verifications/current) &&
-                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.phoneVerified == true &&
-                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.selfieCaptured == true &&
-                 (                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' ||
-                 (isAdmin() && getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'MODERATOR_VERIFIED')) &&
-                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.verificationStatus == 'VERIFIED'
+                 isAdmin() &&
+                 (
+                   !request.resource.data.get('isVerified', false) ||
+                   (
+                     existsAfter(/databases/$(database)/documents/users/$(userId)/verifications/current) &&
+                     getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.phoneVerified == true &&
+                     getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.selfieCaptured == true &&
+                     getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.verificationStatus == 'VERIFIED' &&
+                     (getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' ||
+                      getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'MODERATOR_VERIFIED')
+                   )
+                 )
+               ) ||
+               (
+                 !request.resource.data.get('isVerified', false) &&
+                 request.resource.data.get('verifiedTier', '') == ''
                )
              ) &&
              isValidPublicProfileUsernameUpdate(request.resource.data, resource.data, request.auth.uid, changed) &&
