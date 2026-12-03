@@ -1232,6 +1232,7 @@ test("Moderator can delete violating user posts and send moderation notices to t
 
   const modDb = testEnv.authenticatedContext(adminUid, {
     email: "davidelvisaghamomwan@gmail.com",
+    email_verified: true,
   }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
@@ -1545,7 +1546,10 @@ test("Profile verification enforces owner-only records, zero-trust Blue Tick act
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const adminDb = testEnv
-    .authenticatedContext("admin_uid_1", { email: "davidelvisaghamomwan@gmail.com" })
+    .authenticatedContext("admin_uid_1", {
+      email: "davidelvisaghamomwan@gmail.com",
+      email_verified: true,
+    })
     .firestore();
   const created = pastDate(10000);
 
@@ -1664,6 +1668,245 @@ test("Profile verification enforces owner-only records, zero-trust Blue Tick act
         updatedAt: pastDate(300),
       })
   );
+});
+
+test("Admin email fallback requires a verified email and admin-doc access still works", async () => {
+  const unverifiedAdminDb = testEnv
+    .authenticatedContext("admin_uid_unverified", {
+      email: "davidelvisaghamomwan@gmail.com",
+      email_verified: false,
+    })
+    .firestore();
+
+  await assertFails(unverifiedAdminDb.collection("reports").get());
+  await assertFails(unverifiedAdminDb.collectionGroup("verifications").get());
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("admins").doc("admin_uid_doc").set({ role: "admin" });
+  });
+  const adminDocDb = testEnv.authenticatedContext("admin_uid_doc").firestore();
+  await assertSucceeds(adminDocDb.collection("reports").get());
+});
+
+ test("Admin moderator-verification flow still works while non-admins cannot use it", async () => {
+  const adminUid = "admin_uid_1";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "davidelvisaghamomwan@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const created = pastDate(10000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("publicProfiles").doc(adminUid).set(makePublicProfile(adminUid, created));
+  });
+
+  const verifyTs = pastDate(500);
+  const batch = adminDb.batch();
+  batch.set(
+    adminDb.collection("users").doc(adminUid).collection("verifications").doc("current"),
+    {
+      userId: adminUid,
+      phoneNumberMasked: "+1 ••••• 0199",
+      phoneVerified: true,
+      phoneVerifiedAt: pastDate(700),
+      selfieDataUrl: "https://example.com/selfie.jpg",
+      selfieCaptured: true,
+      selfieCapturedAt: pastDate(650),
+      billingPurchaseToken: "MODERATOR_AUTO_VERIFIED",
+      paymentStatus: "MODERATOR_VERIFIED",
+      verificationStatus: "VERIFIED",
+      updatedAt: verifyTs,
+    }
+  );
+  batch.update(adminDb.collection("publicProfiles").doc(adminUid), {
+    isVerified: true,
+    verifiedTier: "MODERATOR_VERIFIED",
+    updatedAt: verifyTs,
+  });
+  await assertSucceeds(batch.commit());
+
+  // The same owner-tier write from a non-admin is still rejected.
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("verifications").doc("current").set({
+      userId: BOB_UID,
+      phoneVerified: true,
+      selfieCaptured: true,
+      billingPurchaseToken: "tok_self_granted",
+      paymentStatus: "MODERATOR_VERIFIED",
+      verificationStatus: "VERIFIED",
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+test("Verification badges cannot be forged through geoCells or self-assigned moderator tier", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_1", {
+      email: "davidelvisaghamomwan@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const created = pastDate(10000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("publicProfiles").doc(ALICE_UID).set(makePublicProfile(ALICE_UID, created));
+    await context.firestore().collection("geoCells").doc("9q8y").collection("profiles").doc(ALICE_UID).set(makeGeoCellProfile(ALICE_UID, "9q8y", created));
+  });
+
+  await assertFails(
+    aliceDb
+      .collection("geoCells")
+      .doc("9q8y")
+      .collection("profiles")
+      .doc(ALICE_UID)
+      .update({
+        isVerified: true,
+        verifiedTier: "BLUE_MONTHLY",
+        updatedAt: pastDate(900),
+      })
+  );
+
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set({
+        userId: ALICE_UID,
+        phoneVerified: true,
+        selfieCaptured: true,
+        billingPurchaseToken: "tok_self_granted",
+        paymentStatus: "MODERATOR_VERIFIED",
+        verificationStatus: "VERIFIED",
+        updatedAt: pastDate(800),
+      })
+  );
+
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("verifications")
+      .doc("current")
+      .set({
+        userId: ALICE_UID,
+        phoneVerified: true,
+        selfieCaptured: true,
+        paymentStatus: "ACTIVE",
+        verificationStatus: "VERIFIED",
+        updatedAt: pastDate(800),
+      })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("publicProfiles").doc(ALICE_UID).update({
+      isVerified: true,
+      verifiedTier: "BLUE_MONTHLY",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("geoCells")
+      .doc("9q8y")
+      .collection("profiles")
+      .doc(ALICE_UID)
+      .update({
+        isVerified: true,
+        verifiedTier: "BLUE_MONTHLY",
+        updatedAt: pastDate(300),
+      })
+  );
+});
+
+test("Profile video visibility, followers, blocks, and media chunks are enforced server-side", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext("admin_uid_1", {
+      email: "davidelvisaghamomwan@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const created = pastDate(10000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("publicProfiles").doc(ALICE_UID).set({
+      ...makePublicProfile(ALICE_UID, created),
+      videosVisibility: "FOLLOWERS_ONLY",
+    });
+    await db.collection("publicProfiles").doc(ALICE_UID).collection("videos").doc("video_1").set({
+      userId: ALICE_UID,
+      caption: "Private showcase",
+      mediaDurationSec: 12,
+      chunkCount: 1,
+      mediaStoragePath: `users/${ALICE_UID}/profile_videos/video_1.mp4`,
+      createdAt: created,
+    });
+    await db
+      .collection("publicProfiles")
+      .doc(ALICE_UID)
+      .collection("videos")
+      .doc("video_1")
+      .collection("mediaChunks")
+      .doc("chunk_0")
+      .set({
+        ownerUid: ALICE_UID,
+        seq: 0,
+        dataBase64: "AAAA",
+        createdAt: created,
+      });
+  });
+
+  const videoRef = (db) =>
+    db.collection("publicProfiles").doc(ALICE_UID).collection("videos").doc("video_1");
+  const chunkRef = (db) => videoRef(db).collection("mediaChunks").doc("chunk_0");
+
+  // A one-sided friendship cannot be minted to bypass FRIENDS_ONLY/MATCHES_AND_FRIENDS access.
+  await assertFails(
+    bobDb.collection("friendships").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      createdBy: BOB_UID,
+      createdAt: pastDate(950),
+    })
+  );
+
+  // Non-follower cannot read the video, list the collection, or fetch its media chunk.
+  await assertFails(videoRef(bobDb).get());
+  await assertFails(bobDb.collection("publicProfiles").doc(ALICE_UID).collection("videos").get());
+  await assertFails(chunkRef(bobDb).get());
+
+  // Following Alice grants follower-only access.
+  await assertSucceeds(
+    bobDb.collection("follows").doc(`${BOB_UID}_${ALICE_UID}`).set({
+      followerUid: BOB_UID,
+      followingUid: ALICE_UID,
+      createdAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(videoRef(bobDb).get());
+  await assertSucceeds(bobDb.collection("publicProfiles").doc(ALICE_UID).collection("videos").get());
+  await assertSucceeds(chunkRef(bobDb).get());
+
+  // Owner and admin always retain access.
+  await assertSucceeds(videoRef(aliceDb).get());
+  await assertSucceeds(videoRef(adminDb).get());
+
+  // Blocking revokes the blocked viewer's access immediately, even though the follow row remains.
+  await assertSucceeds(
+    aliceDb.collection("blocks").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      blockerUid: ALICE_UID,
+      blockedUid: BOB_UID,
+      createdAt: pastDate(800),
+    })
+  );
+  await assertFails(videoRef(bobDb).get());
+  await assertFails(chunkRef(bobDb).get());
 });
 
 test("Profile picture updates via publicProfiles and geoCells batch commit succeed", async () => {

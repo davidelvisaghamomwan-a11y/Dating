@@ -14,7 +14,11 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        ('email' in request.auth.token && request.auth.token.email == 'davidelvisaghamomwan@gmail.com')
+        (
+          'email' in request.auth.token &&
+          request.auth.token.get('email_verified', false) == true &&
+          request.auth.token.email == 'davidelvisaghamomwan@gmail.com'
+        )
       );
     }
 
@@ -310,6 +314,63 @@ service cloud.firestore {
              !exists(/databases/$(database)/documents/blocks/$(uidB + '_' + uidA));
     }
 
+    function sortedPairId(uidA, uidB) {
+      return uidA < uidB ? (uidA + '_' + uidB) : (uidB + '_' + uidA);
+    }
+
+    function isFollowingProfile(ownerUid) {
+      return exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + ownerUid));
+    }
+
+    function isFriendProfile(ownerUid) {
+      return exists(/databases/$(database)/documents/friendships/$(sortedPairId(request.auth.uid, ownerUid)));
+    }
+
+    function isMatchedProfile(ownerUid) {
+      let matchId = sortedPairId(request.auth.uid, ownerUid);
+      return exists(/databases/$(database)/documents/matches/$(matchId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.participantUids &&
+             // A one-sided DIRECT conversation must not unlock "matches only" content.
+             get(/databases/$(database)/documents/matches/$(matchId)).data.get('conversationType', 'MATCH') == 'MATCH';
+    }
+
+    // Friendships may only be minted from a request the other participant accepted.
+    function hasAcceptedFriendRequest(uidA, uidB) {
+      let forwardId = uidA + '_' + uidB;
+      let reverseId = uidB + '_' + uidA;
+      return (
+               existsAfter(/databases/$(database)/documents/friendRequests/$(forwardId)) &&
+               getAfter(/databases/$(database)/documents/friendRequests/$(forwardId)).data.status == 'ACCEPTED' &&
+               getAfter(/databases/$(database)/documents/friendRequests/$(forwardId)).data.fromUid == uidA &&
+               getAfter(/databases/$(database)/documents/friendRequests/$(forwardId)).data.toUid == uidB
+             ) || (
+               existsAfter(/databases/$(database)/documents/friendRequests/$(reverseId)) &&
+               getAfter(/databases/$(database)/documents/friendRequests/$(reverseId)).data.status == 'ACCEPTED' &&
+               getAfter(/databases/$(database)/documents/friendRequests/$(reverseId)).data.fromUid == uidB &&
+               getAfter(/databases/$(database)/documents/friendRequests/$(reverseId)).data.toUid == uidA
+             );
+    }
+
+    // Server-side enforcement of the profile video visibility setting. Profile photos and bio are
+    // embedded in the public profile document itself and still rely on client-side filtering.
+    function canViewProfileVideos(ownerUid) {
+      let visibility = get(/databases/$(database)/documents/publicProfiles/$(ownerUid))
+                         .data.get('videosVisibility', 'EVERYONE');
+      return isSignedIn() &&
+             isNotBlockedBetween(request.auth.uid, ownerUid) &&
+             (
+               visibility == 'EVERYONE' ||
+               isOwner(ownerUid) ||
+               isAdmin() ||
+               (visibility == 'FOLLOWERS_ONLY' && isFollowingProfile(ownerUid)) ||
+               (
+                 (visibility == 'FRIENDS_ONLY' || visibility == 'MATCHES_AND_FRIENDS') &&
+                 (isFriendProfile(ownerUid) || isFollowingProfile(ownerUid))
+               ) ||
+               (visibility == 'MATCHES_AND_FRIENDS' && isMatchedProfile(ownerUid))
+             );
+    }
+
     function isValidReportRecord(data) {
       return data.reporterUid is string && isValidId(data.reporterUid) &&
              data.reportedUid is string && isValidId(data.reportedUid) &&
@@ -463,7 +524,10 @@ service cloud.firestore {
                                  incoming().userId == request.auth.uid &&
                                  incoming().phoneVerified is bool &&
                                  incoming().selfieCaptured is bool &&
-                                  incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED', 'MODERATOR_VERIFIED'] &&
+                                  // Non-admins may never grant themselves the moderator tier; admins retain
+                                 // the existing free moderator-verification flow.
+                                 (incoming().paymentStatus in ['NONE', 'ACTIVE', 'EXPIRED'] ||
+                                  (isAdmin() && incoming().paymentStatus == 'MODERATOR_VERIFIED')) &&
                                  incoming().verificationStatus in ['UNVERIFIED', 'IN_PROGRESS', 'VERIFIED'] &&
                                  (!('phoneNumberMasked' in incoming()) || (incoming().phoneNumberMasked is string && incoming().phoneNumberMasked.size() <= 32)) &&
                                  (!('selfieDataUrl' in incoming()) || (incoming().selfieDataUrl is string && incoming().selfieDataUrl.size() <= 500000)) &&
@@ -473,11 +537,19 @@ service cloud.firestore {
                                  (!('planPriceDisplay' in incoming()) || (incoming().planPriceDisplay is string && incoming().planPriceDisplay.size() <= 40)) &&
                                  (!('billingProductId' in incoming()) || (incoming().billingProductId is string && incoming().billingProductId.size() <= 80)) &&
                                  (!('billingPurchaseToken' in incoming()) || (incoming().billingPurchaseToken is string && incoming().billingPurchaseToken.size() <= 512)) &&
+                                 (incoming().paymentStatus != 'ACTIVE' ||
+                                  ('billingPurchaseToken' in incoming() &&
+                                   incoming().billingPurchaseToken is string &&
+                                   incoming().billingPurchaseToken.size() >= 10)) &&
                                  (!('billingOrderId' in incoming()) || (incoming().billingOrderId is string && incoming().billingOrderId.size() <= 128)) &&
                                  (!('paidUntilMs' in incoming()) || (incoming().paidUntilMs is int && incoming().paidUntilMs >= 0)) &&
                                  (!('phoneVerifiedAt' in incoming()) || isValidTimestamp(incoming().phoneVerifiedAt)) &&
                                  (!('selfieCapturedAt' in incoming()) || isValidTimestamp(incoming().selfieCapturedAt)) &&
-                                 (incoming().verificationStatus != 'VERIFIED' || (incoming().phoneVerified == true && incoming().selfieCaptured == true && (incoming().paymentStatus == 'ACTIVE' || incoming().paymentStatus == 'MODERATOR_VERIFIED'))) &&
+                                 (incoming().verificationStatus != 'VERIFIED' ||
+                                  (incoming().phoneVerified == true &&
+                                   incoming().selfieCaptured == true &&
+                                   (incoming().paymentStatus == 'ACTIVE' ||
+                                    (isAdmin() && incoming().paymentStatus == 'MODERATOR_VERIFIED')))) &&
                                  incoming().keys().hasAll(['userId', 'phoneVerified', 'selfieCaptured', 'paymentStatus', 'verificationStatus', 'updatedAt']) &&
                                  incoming().keys().hasOnly(['userId', 'phoneNumberMasked', 'phoneVerified', 'phoneVerifiedAt', 'selfieDataUrl', 'selfieStoragePath', 'selfieCaptured', 'selfieCapturedAt', 'planId', 'planTitle', 'planPriceDisplay', 'billingProductId', 'billingPurchaseToken', 'billingOrderId', 'paymentStatus', 'verificationStatus', 'paidUntilMs', 'updatedAt']) &&
                                  isValidTimestamp(incoming().updatedAt);
@@ -515,7 +587,8 @@ service cloud.firestore {
                  existsAfter(/databases/$(database)/documents/users/$(userId)/verifications/current) &&
                  getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.phoneVerified == true &&
                  getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.selfieCaptured == true &&
-                 (getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' || getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'MODERATOR_VERIFIED') &&
+                 (                 getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'ACTIVE' ||
+                 (isAdmin() && getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.paymentStatus == 'MODERATOR_VERIFIED')) &&
                  getAfter(/databases/$(database)/documents/users/$(userId)/verifications/current).data.verificationStatus == 'VERIFIED'
                )
              ) &&
@@ -559,7 +632,7 @@ service cloud.firestore {
 
       // 3b. Profile Showcase Videos (/publicProfiles/{userId}/videos/{videoId})
       match /videos/{videoId} {
-        allow get, list: if isSignedIn() && isValidId(userId);
+        allow get, list: if isSignedIn() && isValidId(userId) && canViewProfileVideos(userId);
 
         allow create: if isOwner(userId) &&
                          isValidId(userId) &&
@@ -582,7 +655,7 @@ service cloud.firestore {
         allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(videoId);
 
         match /mediaChunks/{chunkId} {
-          allow get, list: if isSignedIn() && isValidId(userId) && isValidId(videoId);
+          allow get, list: if isSignedIn() && isValidId(userId) && isValidId(videoId) && canViewProfileVideos(userId);
           allow create: if isOwner(userId) &&
                            isValidId(userId) &&
                            isValidId(videoId) &&
@@ -636,6 +709,12 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'gender', 'bio', 'cityLabel', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
                        isValidGeoCellProfile(incoming(), cellId) &&
+                       // The discovery mirror may only repeat the badge already granted on the
+                       // authoritative public profile; it can never mint verification itself.
+                       (!incoming().get('isVerified', false) ||
+                        getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('isVerified', false) == true) &&
+                       (!('verifiedTier' in incoming()) ||
+                        incoming().verifiedTier == getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('verifiedTier', '')) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
@@ -648,6 +727,10 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'gender', 'bio', 'cityLabel', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'geohash', 'cellPrecision', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
                        isValidGeoCellProfile(incoming(), cellId) &&
+                       (!incoming().get('isVerified', false) ||
+                        getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('isVerified', false) == true) &&
+                       (!('verifiedTier' in incoming()) ||
+                        incoming().verifiedTier == getAfter(/databases/$(database)/documents/publicProfiles/$(userId)).data.get('verifiedTier', '')) &&
                        (!('createdAt' in incoming()) || !('createdAt' in existing()) || incoming().createdAt == existing().createdAt || isValidTimestamp(incoming().createdAt)) &&
                        isValidTimestamp(incoming().updatedAt);
 
@@ -1075,7 +1158,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['participantUids', 'createdBy', 'createdAt']) &&
                        incoming().keys().hasOnly(['participantUids', 'createdBy', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
-                       isNotBlockedBetween(incoming().participantUids[0], incoming().participantUids[1]);
+                       isNotBlockedBetween(incoming().participantUids[0], incoming().participantUids[1]) &&
+                       hasAcceptedFriendRequest(incoming().participantUids[0], incoming().participantUids[1]);
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(friendshipId) && request.auth.uid in existing().participantUids;

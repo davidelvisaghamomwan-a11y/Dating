@@ -2481,8 +2481,13 @@ class SocialAndMediaRepository(
     }
 
     suspend fun checkIsAdmin(email: String?): Boolean {
-        val uid = auth.currentUser?.uid ?: return false
-        if (email != null && email.equals(KindredConstants.ADMIN_EMAIL, ignoreCase = true)) {
+        val currentUser = auth.currentUser ?: return false
+        val uid = currentUser.uid
+        if (
+            email != null &&
+            email.equals(KindredConstants.ADMIN_EMAIL, ignoreCase = true) &&
+            currentUser.isEmailVerified
+        ) {
             return true
         }
         return runCatching {
@@ -2967,6 +2972,20 @@ class SocialAndMediaRepository(
 
     // --- Delete Account & Personal Data ---
 
+    /** Deletes child collections that Firestore does not cascade when a parent document is removed. */
+    private suspend fun deleteChildCollectionsBestEffort(parent: DocumentSnapshot, names: List<String>) {
+        names.forEach { name ->
+            runCatching {
+                val docs = parent.reference.collection(name).limit(400).get().await().documents
+                if (docs.isNotEmpty()) {
+                    val batch = db.batch()
+                    docs.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+        }
+    }
+
     suspend fun deleteAccountAndData(): Result<Unit> {
         var docPath = "users"
         return try {
@@ -2986,6 +3005,7 @@ class SocialAndMediaRepository(
                     ownedStoragePaths += it
                 }
                 vids.documents.forEach { ownedStoragePaths += it.extractOwnedStoragePaths() }
+                vids.documents.forEach { deleteChildCollectionsBestEffort(it, listOf("mediaChunks")) }
                 val batch = db.batch()
                 favs.documents.forEach { batch.delete(it.reference) }
                 tokens.documents.forEach { batch.delete(it.reference) }
@@ -3018,6 +3038,9 @@ class SocialAndMediaRepository(
                         }
                     }
                 }
+                stories.documents.forEach { deleteChildCollectionsBestEffort(it, listOf("mediaChunks")) }
+                videoPosts.documents.forEach { deleteChildCollectionsBestEffort(it, listOf("mediaChunks", "comments")) }
+                feedPosts.documents.forEach { deleteChildCollectionsBestEffort(it, listOf("mediaChunks", "comments")) }
                 val batch = db.batch()
                 stories.documents.forEach { batch.delete(it.reference) }
                 videoPosts.documents.forEach { batch.delete(it.reference) }
@@ -3045,6 +3068,63 @@ class SocialAndMediaRepository(
                     }
                     if (g4.length == 4) {
                         db.collection("geoCells").document(g4).collection("profiles").document(uid).delete().await()
+                    }
+                    val username = pubSnap.getString("username").orEmpty().trim()
+                    if (username.isNotBlank()) {
+                        runCatching {
+                            db.collection("usernames").document(username).delete().await()
+                        }
+                    }
+                }
+            }
+
+            // Remove the account's social-graph rows. These are best-effort: a failure here must
+            // never block deletion of the account and its media.
+            runCatching {
+                val socialQueries = listOf(
+                    db.collection("swipes").whereEqualTo("fromUserId", uid),
+                    db.collection("blocks").whereEqualTo("blockerUid", uid),
+                    db.collection("profileViews").whereEqualTo("viewerUid", uid),
+                    db.collection("profileViews").whereEqualTo("targetUid", uid),
+                    db.collection("profileLikes").whereEqualTo("fromUid", uid),
+                    db.collection("friendRequests").whereEqualTo("fromUid", uid),
+                    db.collection("friendRequests").whereEqualTo("toUid", uid),
+                    db.collection("friendships").whereArrayContains("participantUids", uid)
+                )
+                socialQueries.forEach { query ->
+                    runCatching {
+                        val docs = query.limit(400).get().await().documents
+                        if (docs.isNotEmpty()) {
+                            val batch = db.batch()
+                            docs.forEach { batch.delete(it.reference) }
+                            batch.commit().await()
+                        }
+                    }
+                }
+            }
+
+            // Delete the messages this account sent. The conversation itself is retained for the
+            // other participant; rules allow a sender to delete their own messages.
+            runCatching {
+                val matches = db.collection("matches")
+                    .whereArrayContains("participantUids", uid)
+                    .limit(100)
+                    .get()
+                    .await()
+                matches.documents.forEach { match ->
+                    runCatching {
+                        val sent = db.collection("matches").document(match.id)
+                            .collection("messages")
+                            .whereEqualTo("senderId", uid)
+                            .limit(300)
+                            .get()
+                            .await()
+                        if (sent.documents.isNotEmpty()) {
+                            sent.documents.forEach { deleteChildCollectionsBestEffort(it, listOf("mediaChunks")) }
+                            val batch = db.batch()
+                            sent.documents.forEach { batch.delete(it.reference) }
+                            batch.commit().await()
+                        }
                     }
                 }
             }
