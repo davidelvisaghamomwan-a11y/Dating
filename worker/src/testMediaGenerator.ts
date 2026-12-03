@@ -263,7 +263,7 @@ export async function uploadTestMediaAsset(params: {
     assetId,
     seed,
     variant,
-    fetcher = fetch,
+    fetcher,
   } = params;
 
   const bytes = generateSyntheticPng(seed, variant);

@@ -118,3 +118,20 @@ export interface MediaUploadResponse {
   cloudinaryOptimized: boolean;
   uploadedAt: string;
 }
+
+/**
+ * Invokes either a custom test fetcher or native globalThis.fetch while preserving
+ * globalThis as the receiver (`this`) so Cloudflare Workers never throws Illegal invocation.
+ */
+export function invokeFetch(
+  customFetcher: typeof fetch | undefined,
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Promise<Response> {
+  if (customFetcher && customFetcher !== globalThis.fetch) {
+    const fn = customFetcher;
+    return fn(input, init);
+  }
+  return globalThis.fetch(input, init);
+}
+

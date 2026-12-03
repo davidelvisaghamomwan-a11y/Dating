@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { clearJwksCacheForTests } from "../src/firebaseAuth.ts";
+import { clearGoogleAuthCacheForTests } from "../src/googleAuth.ts";
 import { handleRequest, handleScheduled } from "../src/index.ts";
 import { DEFAULT_TEST_COMMUNITY_ID, FICTIONAL_TEST_PROFILES } from "../src/testCommunityData.ts";
 import { runScheduledActivityTick } from "../src/testCommunityService.ts";
@@ -14,6 +15,7 @@ import type {
   CreateAuthUserInput,
   FirebaseAdminBackend,
   FirestoreDocument,
+  FirestoreValue,
   FirestoreWriteOp,
   StructuredQuerySpec,
 } from "../src/firebaseAdmin.ts";
@@ -199,6 +201,14 @@ function uint8ToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
 async function generateTestRsaKeys() {
   const keyPair = (await crypto.subtle.generateKey(
     {
@@ -218,7 +228,13 @@ async function generateTestRsaKeys() {
   publicJwk.kid = "tc-kid-1";
   publicJwk.alg = "RS256";
   publicJwk.use = "sig";
-  return { ...keyPair, publicJwk };
+  const exportedPrivateKey = await crypto.subtle.exportKey("pkcs8", keyPair.privateKey);
+  if (!(exportedPrivateKey instanceof ArrayBuffer)) {
+    throw new Error("Expected ArrayBuffer from pkcs8 exportKey");
+  }
+  const pkcs8Base64 = uint8ToBase64(new Uint8Array(exportedPrivateKey));
+  const privateKeyPem = `-----BEGIN PRIVATE KEY-----\n${pkcs8Base64}\n-----END PRIVATE KEY-----`;
+  return { ...keyPair, publicJwk, privateKeyPem };
 }
 
 async function signJwt(
@@ -622,4 +638,326 @@ test("Deletion requires exact confirmation, protects genuine users, removes R2/C
   assert.ok(backend.authUsers.has("genuine_user_1"));
   assert.equal(publicBucket.store.size, 0);
   assert.ok(deletedCloudinaryKeys.length >= 50);
+});
+
+test("HttpFirebaseAdminBackend preserves globalThis fetch receiver on generate and enforces generation lock", async () => {
+  clearJwksCacheForTests();
+  clearGoogleAuthCacheForTests();
+
+  const keys = await generateTestRsaKeys();
+  const { env: baseEnv, publicBucket } = createEnvAndFetcher(keys.publicJwk);
+  const env: Env = {
+    ...baseEnv,
+    GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      client_email: "kindred-test@gen-lang-client-0075373033.iam.gserviceaccount.com",
+      private_key: keys.privateKeyPem,
+      token_uri: "https://oauth2.googleapis.com/token",
+      project_id: "gen-lang-client-0075373033",
+    }),
+  };
+  const adminJwt = await signJwt(keys.privateKey, "admin_uid_1", "davidelvisaghamomwan@gmail.com");
+
+  const firestoreDocs = new Map<string, Record<string, FirestoreValue>>();
+  const authUsers = new Map<string, { localId: string; email: string }>();
+  let strictFetchCalls = 0;
+
+  function matchesFieldFilter(
+    fields: Record<string, FirestoreValue>,
+    filter: { field?: { fieldPath?: string }; op?: string; value?: FirestoreValue }
+  ): boolean {
+    const fieldPath = filter.field?.fieldPath ?? "";
+    const actual = fields[fieldPath];
+    const expected = filter.value;
+    if (!actual || !expected) return false;
+    if (filter.op === "EQUAL") {
+      if ("stringValue" in actual && "stringValue" in expected) {
+        return actual.stringValue === expected.stringValue;
+      }
+      if ("booleanValue" in actual && "booleanValue" in expected) {
+        return actual.booleanValue === expected.booleanValue;
+      }
+      if ("integerValue" in actual && "integerValue" in expected) {
+        return actual.integerValue === expected.integerValue;
+      }
+    }
+    return false;
+  }
+
+  const originalFetch = globalThis.fetch;
+  function strictMockFetch(
+    this: unknown,
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> {
+    if (this !== globalThis) {
+      throw new TypeError("Illegal invocation: function called with incorrect 'this' reference.");
+    }
+    strictFetchCalls++;
+
+    const urlStr =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    if (urlStr.includes("jwk")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ keys: [keys.publicJwk] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+    }
+
+    if (urlStr === "https://oauth2.googleapis.com/token") {
+      return Promise.resolve(
+        new Response(JSON.stringify({ access_token: "test-oauth-access-token", expires_in: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+    }
+
+    if (urlStr.includes("api.cloudinary.com")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            public_id: "mock-cloudinary-id",
+            secure_url: "https://res.cloudinary.com/kindred-demo/image/upload/mock.png",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    }
+
+    if (urlStr.includes("identitytoolkit.googleapis.com/v1/projects/")) {
+      const payload = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        photoUrl?: string;
+      };
+      if (urlStr.endsWith("/accounts")) {
+        const localId = payload.localId ?? `uid_${authUsers.size + 1}`;
+        const email = payload.email ?? "";
+        authUsers.set(localId, { localId, email });
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              localId,
+              email,
+              displayName: payload.displayName,
+              photoUrl: payload.photoUrl,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ users: [] }), { status: 200 }));
+    }
+
+    if (urlStr.startsWith("https://firestore.googleapis.com/v1/")) {
+      const parsed = new URL(urlStr);
+      const docMarker = "/v1/";
+      const rawPath = parsed.pathname.slice(parsed.pathname.indexOf(docMarker) + docMarker.length);
+
+      if (rawPath.endsWith(":commit")) {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+          writes?: Array<{
+            update?: { name?: string; fields?: Record<string, FirestoreValue> };
+            delete?: string;
+          }>;
+        };
+        for (const write of body.writes ?? []) {
+          if (write.delete) {
+            firestoreDocs.delete(write.delete);
+          } else if (write.update?.name) {
+            firestoreDocs.set(write.update.name, write.update.fields ?? {});
+          }
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ writeResults: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        );
+      }
+
+      if (rawPath.endsWith(":runQuery")) {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+          structuredQuery?: {
+            from?: Array<{ collectionId?: string }>;
+            where?: {
+              fieldFilter?: { field?: { fieldPath?: string }; op?: string; value?: FirestoreValue };
+              compositeFilter?: {
+                filters?: Array<{
+                  fieldFilter?: { field?: { fieldPath?: string }; op?: string; value?: FirestoreValue };
+                }>;
+              };
+            };
+            limit?: number;
+          };
+        };
+        const collectionId = body.structuredQuery?.from?.[0]?.collectionId ?? "";
+        const filters: Array<{ field?: { fieldPath?: string }; op?: string; value?: FirestoreValue }> = [];
+        if (body.structuredQuery?.where?.fieldFilter) {
+          filters.push(body.structuredQuery.where.fieldFilter);
+        }
+        for (const sub of body.structuredQuery?.where?.compositeFilter?.filters ?? []) {
+          if (sub.fieldFilter) filters.push(sub.fieldFilter);
+        }
+
+        const matched: Array<{ document: { name: string; fields: Record<string, FirestoreValue> } }> = [];
+        for (const [name, fields] of firestoreDocs.entries()) {
+          const segments = name.split("/");
+          if (segments[segments.length - 2] !== collectionId) continue;
+          if (!filters.every((f) => matchesFieldFilter(fields, f))) continue;
+          matched.push({ document: { name, fields } });
+        }
+        const limited =
+          body.structuredQuery?.limit && matched.length > body.structuredQuery.limit
+            ? matched.slice(0, body.structuredQuery.limit)
+            : matched;
+        return Promise.resolve(
+          new Response(JSON.stringify(limited.length > 0 ? limited : [{}]), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        );
+      }
+
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET") {
+        const fields = firestoreDocs.get(rawPath);
+        if (!fields) {
+          return Promise.resolve(new Response(JSON.stringify({ error: { status: "NOT_FOUND" } }), { status: 404 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ name: rawPath, fields }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        );
+      }
+
+      if (method === "PATCH") {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+          fields?: Record<string, FirestoreValue>;
+        };
+        const existing = firestoreDocs.get(rawPath) ?? {};
+        const maskPaths = parsed.searchParams.getAll("updateMask.fieldPaths");
+        const next: Record<string, FirestoreValue> = { ...existing };
+        const incoming = body.fields ?? {};
+        if (maskPaths.length > 0) {
+          for (const key of maskPaths) {
+            if (key in incoming) {
+              next[key] = incoming[key];
+            }
+          }
+        } else {
+          Object.assign(next, incoming);
+        }
+        firestoreDocs.set(rawPath, next);
+        return Promise.resolve(
+          new Response(JSON.stringify({ name: rawPath, fields: next }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        );
+      }
+    }
+
+    return Promise.resolve(new Response(`Unexpected URL: ${urlStr}`, { status: 404 }));
+  }
+
+  globalThis.fetch = strictMockFetch as typeof fetch;
+  try {
+    // Do NOT pass deps.adminBackend or deps.fetcher so real HttpFirebaseAdminBackend and globalThis.fetch run
+    const genRes1 = await handleRequest(
+      new Request("https://worker.test/admin/test-community/generate", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminJwt}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ seedInitialActivity: false }),
+      }),
+      env,
+      { nowSec: () => 1_760_000_000, nowMs: () => 1_760_000_000_000 }
+    );
+    assert.equal(genRes1.status, 200);
+    const genJson1 = (await genRes1.json()) as {
+      ok: boolean;
+      createdCount: number;
+      existingCount: number;
+      totalAccounts: number;
+    };
+    assert.equal(genJson1.ok, true);
+    assert.equal(genJson1.createdCount, 50);
+    assert.equal(genJson1.existingCount, 0);
+    assert.equal(genJson1.totalAccounts, 50);
+    assert.equal(authUsers.size, 50);
+    assert.ok(publicBucket.store.size >= 50);
+    assert.ok(strictFetchCalls > 100);
+
+    const docPrefix = `projects/${env.FIREBASE_PROJECT_ID}/databases/${env.FIRESTORE_DATABASE_ID}/documents`;
+    const samplePub = firestoreDocs.get(`${docPrefix}/publicProfiles/tc_global_01`);
+    assert.ok(samplePub);
+    assert.deepEqual(samplePub.isTestAccount, { booleanValue: true });
+    assert.deepEqual(samplePub.isVerified, { booleanValue: false });
+    const samplePriv = firestoreDocs.get(`${docPrefix}/users/tc_global_01`);
+    assert.ok(samplePriv);
+    const sampleEmailVal = samplePriv.email;
+    assert.ok(sampleEmailVal && "stringValue" in sampleEmailVal);
+    assert.ok(sampleEmailVal.stringValue.endsWith("@test-community.kindred.invalid"));
+
+    // Retry while all 50 exist creates 0 duplicates and releases lock cleanly
+    const genRes2 = await handleRequest(
+      new Request("https://worker.test/admin/test-community/generate", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminJwt}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ seedInitialActivity: false }),
+      }),
+      env,
+      { nowSec: () => 1_760_000_000, nowMs: () => 1_760_000_060_000 }
+    );
+    assert.equal(genRes2.status, 200);
+    const genJson2 = (await genRes2.json()) as { createdCount: number; existingCount: number; totalAccounts: number };
+    assert.equal(genJson2.createdCount, 0);
+    assert.equal(genJson2.existingCount, 50);
+    assert.equal(genJson2.totalAccounts, 50);
+
+    // Concurrent generation request while an active lock exists must fail with 409 GENERATION_IN_PROGRESS
+    const summaryPath = `${docPrefix}/testCommunities/${DEFAULT_TEST_COMMUNITY_ID}`;
+    const summaryFields = firestoreDocs.get(summaryPath) ?? {};
+    firestoreDocs.set(summaryPath, {
+      ...summaryFields,
+      lockOwnerId: { stringValue: "gen_in_flight" },
+      lockExpiresAtMs: { integerValue: String(1_760_000_200_000) },
+    });
+
+    const lockedRes = await handleRequest(
+      new Request("https://worker.test/admin/test-community/generate", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminJwt}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ seedInitialActivity: false }),
+      }),
+      env,
+      { nowSec: () => 1_760_000_000, nowMs: () => 1_760_000_100_000 }
+    );
+    assert.equal(lockedRes.status, 409);
+    const lockedJson = (await lockedRes.json()) as { error: string };
+    assert.equal(lockedJson.error, "GENERATION_IN_PROGRESS");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGoogleAuthCacheForTests();
+    clearJwksCacheForTests();
+  }
 });

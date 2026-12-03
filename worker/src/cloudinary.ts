@@ -1,4 +1,4 @@
-import { HttpError } from "./types.ts";
+import { HttpError, invokeFetch } from "./types.ts";
 import type { Env, MediaKind } from "./types.ts";
 
 export interface CloudinaryConfig {
@@ -81,7 +81,7 @@ export async function uploadPublicMediaToCloudinary(
   contentType: string,
   mediaKind: MediaKind,
   objectKey: string,
-  fetcher: typeof fetch = fetch
+  fetcher?: typeof fetch
 ): Promise<CloudinaryUploadResult> {
   if (mediaKind === "audio") {
     throw new HttpError(400, "INVALID_MEDIA_KIND", "Audio attachments should not be uploaded to public Cloudinary.");
@@ -108,7 +108,7 @@ export async function uploadPublicMediaToCloudinary(
   form.append("signature", signature);
 
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/${resourceType}/upload`;
-  const res = await fetcher(endpoint, {
+  const res = await invokeFetch(fetcher, endpoint, {
     method: "POST",
     body: form,
   });
@@ -142,7 +142,7 @@ export async function deletePublicMediaFromCloudinary(
   config: CloudinaryConfig,
   objectKey: string,
   resourceTypeHint?: "image" | "video",
-  fetcher: typeof fetch = fetch
+  fetcher?: typeof fetch
 ): Promise<void> {
   const publicId = objectKeyToCloudinaryPublicId(objectKey);
   const candidates: Array<"image" | "video"> = resourceTypeHint
@@ -165,6 +165,6 @@ export async function deletePublicMediaFromCloudinary(
     form.append("signature", signature);
 
     const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/${resourceType}/destroy`;
-    await fetcher(endpoint, { method: "POST", body: form }).catch(() => undefined);
+    await invokeFetch(fetcher, endpoint, { method: "POST", body: form }).catch(() => undefined);
   }
 }

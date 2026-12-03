@@ -240,243 +240,262 @@ export async function generateTestCommunity(params: {
   if (summary.status === "DELETING") {
     throw new HttpError(409, "COMMUNITY_DELETING", "Cannot generate accounts while test community deletion is in progress.");
   }
+  if (summary.lockOwnerId && summary.lockExpiresAtMs > nowMs) {
+    throw new HttpError(409, "GENERATION_IN_PROGRESS", "Test community generation is already in progress. Please wait and refresh.");
+  }
 
-  const existingAccountDocs = await params.backend.runQuery({
-    collectionId: "testCommunityAccounts",
-    filters: [{ field: "testCommunityId", op: "EQUAL", value: communityId }],
+  const genLockId = randomShortId("gen");
+  await params.backend.patchDocument(`testCommunities/${communityId}`, {
+    lockOwnerId: genLockId,
+    lockExpiresAtMs: nowMs + LEASE_TTL_MS,
+    updatedAt: fsTimestamp(nowMs),
   });
-  const existingByUid = new Map<string, FirestoreDocument>(
-    existingAccountDocs.map((doc) => [doc.id, doc])
-  );
 
   let createdCount = 0;
   let existingCount = 0;
+  let totalAccounts = 0;
   const todayKey = todayUtcKey(nowMs);
 
-  for (const seed of profiles) {
-    const existingAccount = existingByUid.get(seed.uid);
-    const existingPublic = existingAccount
-      ? await params.backend.getDocument(`publicProfiles/${seed.uid}`)
-      : null;
+  try {
+    const existingAccountDocs = await params.backend.runQuery({
+      collectionId: "testCommunityAccounts",
+      filters: [{ field: "testCommunityId", op: "EQUAL", value: communityId }],
+    });
+    const existingByUid = new Map<string, FirestoreDocument>(
+      existingAccountDocs.map((doc) => [doc.id, doc])
+    );
 
-    if (existingAccount && existingPublic && existingPublic.data.isTestAccount === true) {
-      existingCount++;
-      continue;
+    for (const seed of profiles) {
+      const existingAccount = existingByUid.get(seed.uid);
+      const existingPublic = existingAccount
+        ? await params.backend.getDocument(`publicProfiles/${seed.uid}`)
+        : null;
+
+      if (existingAccount && existingPublic && existingPublic.data.isTestAccount === true) {
+        existingCount++;
+        continue;
+      }
+
+      const assetId = `avatar_${seed.uid}_v1`;
+      const avatarUpload = await uploadTestMediaAsset({
+        env: params.env,
+        workerOrigin: params.workerOrigin,
+        ownerUid: seed.uid,
+        testCommunityId: communityId,
+        category: "profile_pictures",
+        assetId,
+        seed: seed.avatarSeed,
+        variant: "avatar",
+        fetcher: params.fetcher,
+      });
+
+      // Always discard password immediately after creating Firebase Auth account.
+      await params.backend.createAuthUser({
+        uid: seed.uid,
+        email: seed.email,
+        password: generateCryptographicPassword(),
+        displayName: seed.displayName,
+        photoUrl: avatarUpload.mediaUrl,
+        emailVerified: true,
+      });
+
+      const geohash7 = encodeGeoHash(seed.coarseLatitude, seed.coarseLongitude, 7);
+      const geohash3 = geohash7.slice(0, 3);
+      const geohash4 = geohash7.slice(0, 4);
+      const createdAtTs = fsTimestamp(nowMs);
+      const dobYear = Math.max(1975, Math.min(2005, new Date(nowMs).getUTCFullYear() - seed.age));
+      const dateOfBirth = `${dobYear}-05-15`;
+
+      const publicProfileData: Record<string, unknown> = {
+        userId: seed.uid,
+        displayName: seed.displayName,
+        age: seed.age,
+        dateOfBirth,
+        gender: seed.gender,
+        bio: seed.bio,
+        cityLabel: seed.cityLabel,
+        country: seed.country,
+        coarseLatitude: fsDouble(seed.coarseLatitude),
+        coarseLongitude: fsDouble(seed.coarseLongitude),
+        geohash: geohash7,
+        geohash3,
+        geohash4,
+        interests: seed.interests,
+        photoDataUrl: avatarUpload.mediaUrl,
+        photoStoragePath: avatarUpload.objectKey,
+        profilePhotos: [avatarUpload.mediaUrl],
+        photoStoragePaths: [avatarUpload.objectKey],
+        avatarSeed: seed.avatarSeed,
+        discoverable: true,
+        profileCompleted: true,
+        suspended: false,
+        hideOnlineStatus: false,
+        photosVisibility: "EVERYONE",
+        videosVisibility: "EVERYONE",
+        infoVisibility: "EVERYONE",
+        username: seed.username,
+        usernameChangeMonth: "",
+        usernameChangesInMonth: 0,
+        pronouns: seed.pronouns,
+        profileLink: "",
+        pageInfo: `${seed.cityLabel}, ${seed.country}`,
+        category: seed.category,
+        isVerified: false,
+        verifiedTier: "",
+        isTestAccount: true,
+        testCommunityId: communityId,
+        createdAt: createdAtTs,
+        updatedAt: createdAtTs,
+      };
+
+      const privateUserData: Record<string, unknown> = {
+        userId: seed.uid,
+        email: seed.email,
+        interestedIn: "Everyone",
+        minAgePref: 18,
+        maxAgePref: 60,
+        maxDistanceKm: 100,
+        hideOnlineStatus: false,
+        exactLatitude: fsDouble(seed.coarseLatitude),
+        exactLongitude: fsDouble(seed.coarseLongitude),
+        isTestAccount: true,
+        testCommunityId: communityId,
+        createdAt: createdAtTs,
+        updatedAt: createdAtTs,
+      };
+
+      const geoCellBase: Record<string, unknown> = {
+        userId: seed.uid,
+        geohash: geohash7,
+        displayName: seed.displayName,
+        age: seed.age,
+        dateOfBirth,
+        gender: seed.gender,
+        bio: seed.bio,
+        cityLabel: seed.cityLabel,
+        country: seed.country,
+        coarseLatitude: fsDouble(seed.coarseLatitude),
+        coarseLongitude: fsDouble(seed.coarseLongitude),
+        interests: seed.interests,
+        photoDataUrl: avatarUpload.mediaUrl,
+        photoStoragePath: avatarUpload.objectKey,
+        profilePhotos: [avatarUpload.mediaUrl],
+        photoStoragePaths: [avatarUpload.objectKey],
+        avatarSeed: seed.avatarSeed,
+        discoverable: true,
+        profileCompleted: true,
+        suspended: false,
+        hideOnlineStatus: false,
+        photosVisibility: "EVERYONE",
+        videosVisibility: "EVERYONE",
+        infoVisibility: "EVERYONE",
+        isVerified: false,
+        verifiedTier: "",
+        isTestAccount: true,
+        testCommunityId: communityId,
+        createdAt: createdAtTs,
+        updatedAt: createdAtTs,
+      };
+
+      const writes: FirestoreWriteOp[] = [
+        { type: "set", path: `users/${seed.uid}`, data: privateUserData },
+        { type: "set", path: `publicProfiles/${seed.uid}`, data: publicProfileData },
+        {
+          type: "set",
+          path: `usernames/${seed.username}`,
+          data: { userId: seed.uid, username: seed.username, isTestAccount: true, testCommunityId: communityId, updatedAt: createdAtTs },
+        },
+        {
+          type: "set",
+          path: `geoCells/${geohash3}/profiles/${seed.uid}`,
+          data: { ...geoCellBase, cellPrecision: 3 },
+        },
+        {
+          type: "set",
+          path: `geoCells/${geohash4}/profiles/${seed.uid}`,
+          data: { ...geoCellBase, cellPrecision: 4 },
+        },
+        {
+          type: "set",
+          path: `presence/${seed.uid}`,
+          data: {
+            userId: seed.uid,
+            online: seed.index % 3 !== 0,
+            hideOnlineStatus: false,
+            lastSeenAt: createdAtTs,
+            updatedAt: createdAtTs,
+          },
+        },
+        {
+          type: "set",
+          path: `testMediaAssets/${avatarUpload.assetId}`,
+          data: {
+            assetId: avatarUpload.assetId,
+            ownerUid: seed.uid,
+            testCommunityId: communityId,
+            objectKey: avatarUpload.objectKey,
+            mediaUrl: avatarUpload.mediaUrl,
+            cloudinaryPublicId: avatarUpload.cloudinaryPublicId ?? "",
+            resourceType: avatarUpload.resourceType,
+            category: "profile_pictures",
+            isTestMedia: true,
+            createdAtMs: nowMs,
+          },
+        },
+        {
+          type: "set",
+          path: `testCommunityAccounts/${seed.uid}`,
+          data: {
+            uid: seed.uid,
+            testCommunityId: communityId,
+            seedIndex: seed.index,
+            username: seed.username,
+            displayName: seed.displayName,
+            country: seed.country,
+            cityLabel: seed.cityLabel,
+            gender: seed.gender,
+            age: seed.age,
+            category: seed.category,
+            interests: seed.interests,
+            avatarUrl: avatarUpload.mediaUrl,
+            avatarObjectKey: avatarUpload.objectKey,
+            avatarCloudinaryPublicId: avatarUpload.cloudinaryPublicId ?? "",
+            isTestAccount: true,
+            status: "ACTIVE",
+            dailyActionDate: todayKey,
+            dailyActionsCount: 0,
+            postsCount: 0,
+            storiesCount: 0,
+            followsCount: 0,
+            likesCount: 0,
+            commentsCount: 0,
+            messagesCount: 0,
+            lastActiveAtMs: nowMs,
+            createdAt: createdAtTs,
+            updatedAt: createdAtTs,
+          },
+        },
+      ];
+
+      await params.backend.commitWrites(writes);
+      createdCount++;
     }
 
-    const assetId = `avatar_${seed.uid}_v1`;
-    const avatarUpload = await uploadTestMediaAsset({
-      env: params.env,
-      workerOrigin: params.workerOrigin,
-      ownerUid: seed.uid,
-      testCommunityId: communityId,
-      category: "profile_pictures",
-      assetId,
-      seed: seed.avatarSeed,
-      variant: "avatar",
-      fetcher: params.fetcher,
+    totalAccounts = createdCount + existingCount;
+    await params.backend.patchDocument(`testCommunities/${communityId}`, {
+      status: summary.status === "STOPPED" ? "ACTIVE" : summary.status,
+      targetAccountCount: profiles.length,
+      totalGeneratedAccounts: totalAccounts,
+      activeAccountsCount: totalAccounts,
+      updatedAt: fsTimestamp(nowMs),
     });
-
-    // Always discard password immediately after creating Firebase Auth account.
-    await params.backend.createAuthUser({
-      uid: seed.uid,
-      email: seed.email,
-      password: generateCryptographicPassword(),
-      displayName: seed.displayName,
-      photoUrl: avatarUpload.mediaUrl,
-      emailVerified: true,
-    });
-
-    const geohash7 = encodeGeoHash(seed.coarseLatitude, seed.coarseLongitude, 7);
-    const geohash3 = geohash7.slice(0, 3);
-    const geohash4 = geohash7.slice(0, 4);
-    const createdAtTs = fsTimestamp(nowMs);
-    const dobYear = Math.max(1975, Math.min(2005, new Date(nowMs).getUTCFullYear() - seed.age));
-    const dateOfBirth = `${dobYear}-05-15`;
-
-    const publicProfileData: Record<string, unknown> = {
-      userId: seed.uid,
-      displayName: seed.displayName,
-      age: seed.age,
-      dateOfBirth,
-      gender: seed.gender,
-      bio: seed.bio,
-      cityLabel: seed.cityLabel,
-      country: seed.country,
-      coarseLatitude: fsDouble(seed.coarseLatitude),
-      coarseLongitude: fsDouble(seed.coarseLongitude),
-      geohash: geohash7,
-      geohash3,
-      geohash4,
-      interests: seed.interests,
-      photoDataUrl: avatarUpload.mediaUrl,
-      photoStoragePath: avatarUpload.objectKey,
-      profilePhotos: [avatarUpload.mediaUrl],
-      photoStoragePaths: [avatarUpload.objectKey],
-      avatarSeed: seed.avatarSeed,
-      discoverable: true,
-      profileCompleted: true,
-      suspended: false,
-      hideOnlineStatus: false,
-      photosVisibility: "EVERYONE",
-      videosVisibility: "EVERYONE",
-      infoVisibility: "EVERYONE",
-      username: seed.username,
-      usernameChangeMonth: "",
-      usernameChangesInMonth: 0,
-      pronouns: seed.pronouns,
-      profileLink: "",
-      pageInfo: `${seed.cityLabel}, ${seed.country}`,
-      category: seed.category,
-      isVerified: false,
-      verifiedTier: "",
-      isTestAccount: true,
-      testCommunityId: communityId,
-      createdAt: createdAtTs,
-      updatedAt: createdAtTs,
-    };
-
-    const privateUserData: Record<string, unknown> = {
-      userId: seed.uid,
-      email: seed.email,
-      interestedIn: "Everyone",
-      minAgePref: 18,
-      maxAgePref: 60,
-      maxDistanceKm: 100,
-      hideOnlineStatus: false,
-      exactLatitude: fsDouble(seed.coarseLatitude),
-      exactLongitude: fsDouble(seed.coarseLongitude),
-      isTestAccount: true,
-      testCommunityId: communityId,
-      createdAt: createdAtTs,
-      updatedAt: createdAtTs,
-    };
-
-    const geoCellBase: Record<string, unknown> = {
-      userId: seed.uid,
-      geohash: geohash7,
-      displayName: seed.displayName,
-      age: seed.age,
-      dateOfBirth,
-      gender: seed.gender,
-      bio: seed.bio,
-      cityLabel: seed.cityLabel,
-      country: seed.country,
-      coarseLatitude: fsDouble(seed.coarseLatitude),
-      coarseLongitude: fsDouble(seed.coarseLongitude),
-      interests: seed.interests,
-      photoDataUrl: avatarUpload.mediaUrl,
-      photoStoragePath: avatarUpload.objectKey,
-      profilePhotos: [avatarUpload.mediaUrl],
-      photoStoragePaths: [avatarUpload.objectKey],
-      avatarSeed: seed.avatarSeed,
-      discoverable: true,
-      profileCompleted: true,
-      suspended: false,
-      hideOnlineStatus: false,
-      photosVisibility: "EVERYONE",
-      videosVisibility: "EVERYONE",
-      infoVisibility: "EVERYONE",
-      isVerified: false,
-      verifiedTier: "",
-      isTestAccount: true,
-      testCommunityId: communityId,
-      createdAt: createdAtTs,
-      updatedAt: createdAtTs,
-    };
-
-    const writes: FirestoreWriteOp[] = [
-      { type: "set", path: `users/${seed.uid}`, data: privateUserData },
-      { type: "set", path: `publicProfiles/${seed.uid}`, data: publicProfileData },
-      {
-        type: "set",
-        path: `usernames/${seed.username}`,
-        data: { userId: seed.uid, username: seed.username, isTestAccount: true, testCommunityId: communityId, updatedAt: createdAtTs },
-      },
-      {
-        type: "set",
-        path: `geoCells/${geohash3}/profiles/${seed.uid}`,
-        data: { ...geoCellBase, cellPrecision: 3 },
-      },
-      {
-        type: "set",
-        path: `geoCells/${geohash4}/profiles/${seed.uid}`,
-        data: { ...geoCellBase, cellPrecision: 4 },
-      },
-      {
-        type: "set",
-        path: `presence/${seed.uid}`,
-        data: {
-          userId: seed.uid,
-          online: seed.index % 3 !== 0,
-          hideOnlineStatus: false,
-          lastSeenAt: createdAtTs,
-          updatedAt: createdAtTs,
-        },
-      },
-      {
-        type: "set",
-        path: `testMediaAssets/${avatarUpload.assetId}`,
-        data: {
-          assetId: avatarUpload.assetId,
-          ownerUid: seed.uid,
-          testCommunityId: communityId,
-          objectKey: avatarUpload.objectKey,
-          mediaUrl: avatarUpload.mediaUrl,
-          cloudinaryPublicId: avatarUpload.cloudinaryPublicId ?? "",
-          resourceType: avatarUpload.resourceType,
-          category: "profile_pictures",
-          isTestMedia: true,
-          createdAtMs: nowMs,
-        },
-      },
-      {
-        type: "set",
-        path: `testCommunityAccounts/${seed.uid}`,
-        data: {
-          uid: seed.uid,
-          testCommunityId: communityId,
-          seedIndex: seed.index,
-          username: seed.username,
-          displayName: seed.displayName,
-          country: seed.country,
-          cityLabel: seed.cityLabel,
-          gender: seed.gender,
-          age: seed.age,
-          category: seed.category,
-          interests: seed.interests,
-          avatarUrl: avatarUpload.mediaUrl,
-          avatarObjectKey: avatarUpload.objectKey,
-          avatarCloudinaryPublicId: avatarUpload.cloudinaryPublicId ?? "",
-          isTestAccount: true,
-          status: "ACTIVE",
-          dailyActionDate: todayKey,
-          dailyActionsCount: 0,
-          postsCount: 0,
-          storiesCount: 0,
-          followsCount: 0,
-          likesCount: 0,
-          commentsCount: 0,
-          messagesCount: 0,
-          lastActiveAtMs: nowMs,
-          createdAt: createdAtTs,
-          updatedAt: createdAtTs,
-        },
-      },
-    ];
-
-    await params.backend.commitWrites(writes);
-    createdCount++;
+  } finally {
+    await params.backend.patchDocument(`testCommunities/${communityId}`, {
+      lockOwnerId: "",
+      lockExpiresAtMs: 0,
+      updatedAt: fsTimestamp(Date.now()),
+    }).catch(() => undefined);
   }
-
-  const totalAccounts = createdCount + existingCount;
-  await params.backend.patchDocument(`testCommunities/${communityId}`, {
-    status: summary.status === "STOPPED" ? "ACTIVE" : summary.status,
-    targetAccountCount: profiles.length,
-    totalGeneratedAccounts: totalAccounts,
-    activeAccountsCount: totalAccounts,
-    updatedAt: fsTimestamp(nowMs),
-  });
 
   let seededActivity: ActivityTickResult | undefined;
   if (params.seedInitialActivity !== false && createdCount > 0 && summary.totalPostsCount === 0) {

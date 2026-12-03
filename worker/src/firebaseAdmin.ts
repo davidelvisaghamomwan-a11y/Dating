@@ -1,6 +1,6 @@
 import { verifyFirebaseIdToken, extractBearerToken } from "./firebaseAuth.ts";
 import { getGoogleServiceAccountAccessToken } from "./googleAuth.ts";
-import { HttpError } from "./types.ts";
+import { HttpError, invokeFetch } from "./types.ts";
 import type { Env, VerifiedFirebaseUser } from "./types.ts";
 
 export const DEFAULT_FIRESTORE_DATABASE_ID = "ai-studio-android-kindred-f944b011-98ad-46e8-85f2-0ec16fe0da2b";
@@ -240,7 +240,7 @@ export class HttpFirebaseAdminBackend implements FirebaseAdminBackend {
   private readonly projectId: string;
   private readonly databaseId: string;
   private readonly env: Env;
-  private readonly fetcher: typeof fetch;
+  private readonly customFetcher?: typeof fetch;
   private readonly nowSec?: () => number;
 
   constructor(
@@ -253,7 +253,8 @@ export class HttpFirebaseAdminBackend implements FirebaseAdminBackend {
       throw new HttpError(500, "SERVER_MISCONFIGURED", "FIREBASE_PROJECT_ID is not configured.");
     }
     this.databaseId = resolveFirestoreDatabaseId(env);
-    this.fetcher = options.fetcher ?? fetch;
+    this.customFetcher =
+      options.fetcher && options.fetcher !== globalThis.fetch ? options.fetcher : undefined;
     this.nowSec = options.nowSec;
   }
 
@@ -272,7 +273,7 @@ export class HttpFirebaseAdminBackend implements FirebaseAdminBackend {
   private async getAccessToken(): Promise<string> {
     return getGoogleServiceAccountAccessToken(this.env, {
       scopes: FIREBASE_ADMIN_SCOPES,
-      fetcher: this.fetcher,
+      fetcher: this.customFetcher,
       nowSec: this.nowSec,
     });
   }
@@ -285,7 +286,7 @@ export class HttpFirebaseAdminBackend implements FirebaseAdminBackend {
     if (init.body && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json; charset=utf-8");
     }
-    return this.fetcher(url, { ...init, headers });
+    return invokeFetch(this.customFetcher, url, { ...init, headers });
   }
 
   async getDocument(path: string): Promise<FirestoreDocument | null> {

@@ -1,4 +1,4 @@
-import { HttpError } from "./types.ts";
+import { HttpError, invokeFetch } from "./types.ts";
 import type { Env } from "./types.ts";
 
 export const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -241,7 +241,8 @@ export async function getGoogleServiceAccountAccessToken(
     }
   }
 
-  const fetcher = options.fetcher ?? fetch;
+  const customFetcher =
+    options.fetcher && options.fetcher !== globalThis.fetch ? options.fetcher : undefined;
   const fetchPromise = (async () => {
     const assertion = await createGoogleServiceAccountJwtAssertion(creds, normalizedScopes, nowSec);
     const body = new URLSearchParams({
@@ -249,7 +250,7 @@ export async function getGoogleServiceAccountAccessToken(
       assertion,
     });
 
-    const response = await fetcher(creds.tokenUri, {
+    const response = await invokeFetch(customFetcher, creds.tokenUri, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

@@ -1,4 +1,4 @@
-import { HttpError } from "./types.ts";
+import { HttpError, invokeFetch } from "./types.ts";
 import type { VerifiedFirebaseUser } from "./types.ts";
 
 const FIREBASE_JWKS_URL =
@@ -56,7 +56,7 @@ async function importRs256Key(jwk: JwkWithMeta): Promise<CryptoKey> {
 }
 
 async function fetchJwksKeys(
-  fetcher: typeof fetch,
+  fetcher: typeof fetch | undefined,
   forceRefresh: boolean
 ): Promise<Map<string, CryptoKey>> {
   const now = Date.now();
@@ -64,7 +64,7 @@ async function fetchJwksKeys(
     return inMemoryJwksCache.keysByKid;
   }
 
-  const res = await fetcher(FIREBASE_JWKS_URL, {
+  const res = await invokeFetch(fetcher, FIREBASE_JWKS_URL, {
     headers: { Accept: "application/json" },
   });
   if (!res.ok) {
@@ -184,11 +184,10 @@ export async function verifyFirebaseIdToken(
   if (options.overrideKeyByKid) {
     verifyKey = await options.overrideKeyByKid(header.kid);
   } else {
-    const fetcher = options.fetcher ?? fetch;
-    let keys = await fetchJwksKeys(fetcher, false);
+    let keys = await fetchJwksKeys(options.fetcher, false);
     verifyKey = keys.get(header.kid) ?? null;
     if (!verifyKey) {
-      keys = await fetchJwksKeys(fetcher, true);
+      keys = await fetchJwksKeys(options.fetcher, true);
       verifyKey = keys.get(header.kid) ?? null;
     }
   }
