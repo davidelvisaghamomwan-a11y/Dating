@@ -345,6 +345,16 @@ class KindredRepository(
             val publicSnap = publicRef.get().await()
             val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
+            // A document that exists but could not be parsed must never be replaced wholesale by
+            // the creation payload: that would erase bio, gender, verification and the picture.
+            if (publicSnap.exists() && existingPublic == null) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Could not load your saved profile. Please try again in a moment."
+                    )
+                )
+            }
+
             // Replace legacy multi-photo arrays with the single currently active uploaded photo.
             val updatedPhotos = listOf(downloadUrl)
             val updatedPaths = listOf(storagePath)
@@ -529,6 +539,55 @@ class KindredRepository(
                 "Profile picture uploaded but could not be saved to your profile. Please try again."
             )
         }
+    }
+
+    /**
+     * Re-reads the saved profile and fails when the just-written content is not actually there.
+     *
+     * Only an ordinary profile save calls this: a reported success means Firestore confirmed the
+     * bio, gender and active picture, so the UI can never show "saved" for a write that vanished.
+     */
+    private suspend fun verifyProfileContentPersisted(
+        uid: String,
+        merge: ProfileContentMerge.Resolved,
+        keepPhotoMustRemain: Boolean
+    ) {
+        val snap = runCatching {
+            db.collection("publicProfiles").document(uid).get(Source.SERVER).await()
+        }.getOrElse {
+            throw IllegalStateException(
+                "Your profile changes could not be confirmed. Please check your connection and try again."
+            )
+        }
+        val confirmed = ProfileWriteVerification.isConfirmed(
+            merge = merge,
+            saved = ProfileWriteVerification.SavedProfile(
+                displayName = snap.getString("displayName"),
+                gender = snap.getString("gender"),
+                bio = snap.getString("bio"),
+                photoDataUrl = snap.getString("photoDataUrl")
+            ),
+            keepPhotoMustRemain = keepPhotoMustRemain
+        )
+        if (!confirmed) {
+            throw IllegalStateException(
+                "Your profile changes could not be saved. Please try again."
+            )
+        }
+    }
+
+    /**
+     * True when the signed-in account really has a `publicProfiles` document on the server.
+     *
+     * Used before profile bootstrap so a transient null snapshot can never be mistaken for a
+     * missing profile and rewrite saved bio, gender, verification or picture with defaults.
+     * On a read error it reports `true` so nothing destructive happens.
+     */
+    suspend fun publicProfileExistsOnServer(): Boolean {
+        return runCatching {
+            val uid = requireUserId()
+            db.collection("publicProfiles").document(uid).get(Source.SERVER).await().exists()
+        }.getOrDefault(true)
     }
 
     /**
@@ -1305,15 +1364,19 @@ class KindredRepository(
                         if (resolvedDob.isNotBlank()) {
                             updatePublic["dateOfBirth"] = resolvedDob
                         }
+                        // A save that supplied no picture is not a request to remove one: an
+                        // unrelated profile update must never erase the saved Cloudinary URL.
                         if (primaryPhoto != null) {
                             updatePublic["photoDataUrl"] = primaryPhoto
-                        } else if (txExistingPublic?.photoDataUrl != null) {
-                            updatePublic["photoDataUrl"] = FieldValue.delete()
+                        } else {
+                            updatePublic.remove("photoDataUrl")
+                            updatePublic.remove("profilePhotos")
+                            updatePublic.remove("photoStoragePaths")
                         }
                         if (primaryPhotoPath != null) {
                             updatePublic["photoStoragePath"] = primaryPhotoPath
-                        } else if (txExistingPublic?.photoStoragePath != null) {
-                            updatePublic["photoStoragePath"] = FieldValue.delete()
+                        } else {
+                            updatePublic.remove("photoStoragePath")
                         }
                         tx.update(publicRef, updatePublic)
                     } else {
@@ -1485,6 +1548,19 @@ class KindredRepository(
             val existingPublic = publicSnap.toObjectSafe<PublicProfile>()
 
             if (existingPublic == null) {
+                // Distinguish "the document is genuinely missing" from "this snapshot could not be
+                // read". Rewriting an existing profile from defaults would erase bio, gender,
+                // verification and the saved picture.
+                val serverSnap = runCatching {
+                    publicRef.get(Source.SERVER).await()
+                }.getOrNull()
+                if (serverSnap?.exists() == true) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Could not load your saved profile. Please reopen Kindred and try again."
+                        )
+                    )
+                }
                 val safeFallbackName = displayName?.trim()?.take(40)?.takeIf { it.length >= 2 }
                     ?: fallbackDisplayName?.trim()?.take(40)?.takeIf { it.length >= 2 }
                     ?: "Kindred Member"
@@ -1552,10 +1628,7 @@ class KindredRepository(
                 val cleanPhotoPaths = uploadedPhotos.storagePaths
                 savedPhotoUrls = cleanPhotos
                 savedPhotoPaths = cleanPhotoPaths
-                val primaryPhoto = cleanPhotos.firstOrNull()
-                val primaryPhotoPath = cleanPhotoPaths.firstOrNull()?.takeIf {
-                    it.startsWith("users/") || it.startsWith("profile_pictures/")
-                }
+                var mergeForVerification: ProfileContentMerge.Resolved? = null
 
                 db.runTransaction { tx ->
                     val txSnap = tx.get(publicRef)
@@ -1587,65 +1660,34 @@ class KindredRepository(
                     } else null
                     val oldClaimSnap = oldClaimRef?.let { tx.get(it) }
 
-                    val nextName = displayName?.trim()?.take(40)?.takeIf { it.length >= 2 } ?: latestPublic.displayName
-                    val nextGender = if (gender != null) {
-                        UsernameUtils.normalizeGender(gender, latestPublic.gender)
-                    } else {
-                        UsernameUtils.normalizeGender(latestPublic.gender, "Woman")
-                    }
-                    val nextAge = computedAge?.coerceIn(18, 99)?.toLong() ?: latestPublic.age
-                    val nextDob = dateOfBirth?.trim()?.take(16)?.takeIf { it.isNotBlank() } ?: latestPublic.dateOfBirth
-                    val nextCity = cityLabel?.trim()?.take(80)?.ifBlank { latestPublic.cityLabel } ?: latestPublic.cityLabel
-                    val nextCountry = country?.trim()?.take(80) ?: latestPublic.country
-                    val nextPronouns = pronouns?.trim()?.take(30) ?: latestPublic.pronouns
-                    val nextProfileLink = profileLink?.trim()?.take(200) ?: latestPublic.profileLink
-
-                    val updatePublic = mutableMapOf<String, Any>(
-                        "displayName" to nextName,
-                        "username" to nextUsername,
-                        "usernameChangeMonth" to eval.nextMonthKey,
-                        "usernameChangesInMonth" to eval.nextChangesInMonth,
-                        "pronouns" to nextPronouns,
-                        "profileLink" to nextProfileLink,
-                        "age" to nextAge,
-                        "gender" to nextGender,
-                        "bio" to cleanBio,
-                        "cityLabel" to nextCity,
-                        "country" to nextCountry,
-                        "interests" to cleanInterests,
-                        "profilePhotos" to cleanPhotos,
-                        "photoStoragePaths" to cleanPhotoPaths,
-                        "profileCompleted" to true,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    // Resolve every field from the freshest snapshot plus only the edits supplied.
+                    // Unedited fields keep their stored value, the active picture is only replaced
+                    // or explicitly removed, and verification fields are never touched.
+                    val merge = ProfileContentMerge.resolve(
+                        latest = latestPublic,
+                        displayName = displayName,
+                        gender = gender,
+                        computedAge = computedAge,
+                        dateOfBirth = dateOfBirth,
+                        bio = cleanBio,
+                        cityLabel = cityLabel,
+                        country = country,
+                        interests = cleanInterests,
+                        pronouns = pronouns,
+                        profileLink = profileLink,
+                        incomingPhotos = cleanPhotos,
+                        incomingPhotoPaths = cleanPhotoPaths,
+                        clearProfilePhoto = clearProfilePhoto,
+                        username = nextUsername,
+                        usernameChangeMonth = eval.nextMonthKey,
+                        usernameChangesInMonth = eval.nextChangesInMonth
                     )
+                    val updatePublic = merge.firestoreFields.toMutableMap()
                     if (pageInfo != null) {
                         updatePublic["pageInfo"] = pageInfo.trim().take(100)
                     }
                     if (category != null) {
                         updatePublic["category"] = category.trim().take(60)
-                    }
-                    if (nextDob.isNotBlank()) {
-                        updatePublic["dateOfBirth"] = nextDob
-                    }
-                    val eraseStoredPhoto = ProfilePhotoAudit.shouldEraseStoredPhoto(
-                        resolvedNewPhoto = primaryPhoto,
-                        clearRequested = clearProfilePhoto
-                    )
-                    if (primaryPhoto != null) {
-                        updatePublic["photoDataUrl"] = primaryPhoto
-                    } else if (eraseStoredPhoto) {
-                        updatePublic["photoDataUrl"] = FieldValue.delete()
-                    } else {
-                        // Keep the saved picture exactly as it is.
-                        updatePublic.remove("profilePhotos")
-                        updatePublic.remove("photoStoragePaths")
-                    }
-                    if (primaryPhotoPath != null) {
-                        updatePublic["photoStoragePath"] = primaryPhotoPath
-                    } else if (eraseStoredPhoto) {
-                        updatePublic["photoStoragePath"] = FieldValue.delete()
-                    } else {
-                        updatePublic.remove("photoStoragePath")
                     }
 
                     profileFieldError(updatePublic)?.let { throw IllegalArgumentException(it) }
@@ -1681,21 +1723,21 @@ class KindredRepository(
 
                     val geoProfilePayload = buildGeoCellPayload(
                         uid = uid,
-                        displayName = nextName,
-                        age = nextAge,
-                        gender = nextGender,
-                        bio = cleanBio,
-                        cityLabel = nextCity,
-                        country = nextCountry,
+                        displayName = merge.displayName,
+                        age = merge.age,
+                        gender = merge.gender,
+                        bio = merge.bio,
+                        cityLabel = merge.cityLabel,
+                        country = merge.country,
                         coarseLat = latestPublic.coarseLatitude,
                         coarseLng = latestPublic.coarseLongitude,
-                        interests = cleanInterests,
-                        photoDataUrl = primaryPhoto,
-                        photoStoragePath = primaryPhotoPath,
-                        profilePhotos = cleanPhotos,
-                        photoStoragePaths = cleanPhotoPaths,
+                        interests = merge.interests,
+                        photoDataUrl = merge.effectivePhotoUrl,
+                        photoStoragePath = merge.effectivePhotoStoragePath,
+                        profilePhotos = merge.effectivePhotos,
+                        photoStoragePaths = merge.effectivePhotoStoragePaths,
                         discoverable = latestPublic.discoverable,
-                        dateOfBirth = nextDob,
+                        dateOfBirth = merge.dateOfBirth,
                         profileCompleted = true,
                         existingPublic = latestPublic
                     )
@@ -1709,7 +1751,19 @@ class KindredRepository(
                         baseProfileFields = geoProfilePayload,
                         createMissingCells = true
                     )
+                    mergeForVerification = merge
                 }.await()
+
+                // A commit alone is not proof: re-read the saved document and only report success
+                // once Firestore actually holds the new bio/gender/picture. A save that did not
+                // stick must surface as an error so the editor can retry.
+                mergeForVerification?.let { merge ->
+                    verifyProfileContentPersisted(
+                        uid = uid,
+                        merge = merge,
+                        keepPhotoMustRemain = !existingPublic.photoDataUrl.isNullOrBlank()
+                    )
+                }
                 Result.success(Unit)
             }
             if (outcome.isSuccess && savedPhotoUrls.isNotEmpty()) {

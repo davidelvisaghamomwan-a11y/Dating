@@ -196,6 +196,9 @@ fun SingleCommentItem(
                             .weight(1f, fill = false)
                             .clickable { onOpenProfile(comment.userId) }
                     )
+                    if (resolvedProfile?.isVerified == true) {
+                        VerifiedBadgeIcon(size = 12.dp)
+                    }
                     Text(
                         text = timeStr,
                         style = MaterialTheme.typography.labelSmall,

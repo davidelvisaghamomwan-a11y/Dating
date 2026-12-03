@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.auth.PendingRegistrationData
 import com.example.data.CloudMediaStorageService
 import com.example.data.KindredRepository
+import com.example.data.ProfileBootstrapGuard
 import com.example.data.SocialAndMediaRepository
 import com.example.model.AdminActivityLogRecord
 import com.example.model.ActiveMemberPresenceItem
@@ -1666,6 +1667,20 @@ class KindredViewModel(
                     ?: existingProfile?.gender?.takeIf { it.isNotBlank() }
                     ?: "Woman"
 
+                // A null snapshot can be a transient stream restart, not an empty account. Confirm
+                // against the server before writing anything, so an established profile is never
+                // rewritten from registration defaults (which would clear bio, gender and photo).
+                if (!ProfileBootstrapGuard.shouldWrite(
+                        existingProfile = existingProfile,
+                        profileExistsOnServer = if (existingProfile == null) {
+                            repository.publicProfileExistsOnServer()
+                        } else {
+                            true
+                        }
+                    )
+                ) {
+                    return@launch
+                }
                 val result = repository.saveProfileAndPreferences(
                     email = userEmail,
                     displayName = resolvedName.take(40),

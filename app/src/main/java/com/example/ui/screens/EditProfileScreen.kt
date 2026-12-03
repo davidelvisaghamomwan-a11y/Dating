@@ -353,6 +353,11 @@ fun EditProfileScreen(
 
     fun saveAllProfileChanges() {
         profileSaveError = null
+        // Saving while the profile is still unresolved would write empty defaults over real data.
+        if (myProfile == null) {
+            profileSaveError = "Your profile is still loading. Please try again in a moment."
+            return
+        }
         val cleanName = editableName.trim().ifBlank {
             initialName.ifBlank { "Kindred Member" }
         }

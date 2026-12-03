@@ -275,4 +275,53 @@ class EditProfileAndUsernameTest {
 
         composeTestRule.onNodeWithTag("edit_bio_input").assertTextEquals("Unsaved draft bio")
     }
+
+    @Test
+    fun editProfileScreen_surfacesFailedSaveAndAllowsRetry() {
+        val showEdit = mutableStateOf(true)
+        var attempts = 0
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    if (showEdit.value) {
+                        EditProfileScreen(
+                            myProfile = PublicProfile(
+                                userId = "u_1",
+                                displayName = "Alex Mercer",
+                                bio = "Old bio",
+                                gender = "Man"
+                            ),
+                            defaultDisplayName = "Alex Mercer",
+                            isBusy = false,
+                            onBack = { showEdit.value = false },
+                            onSaveChanges = { _, _, _, _, _ -> },
+                            onSaveProfileChanges = { _, _, _, _, _, _, _, _, onDone ->
+                                attempts++
+                                onDone(false, "Your profile changes could not be saved. Please try again.")
+                            },
+                            onStatusMessage = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("edit_bio_input").performTextReplacement("New bio")
+        composeTestRule.onNodeWithTag("edit_save_profile_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // A failed write must not close the editor or claim success, and the save stays retryable.
+        assertTrue(showEdit.value)
+        composeTestRule.onNodeWithTag("edit_profile_error_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "Your profile changes could not be saved. Please try again."
+        ).assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("edit_save_profile_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(2, attempts)
+        assertTrue(showEdit.value)
+    }
 }
