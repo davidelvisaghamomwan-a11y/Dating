@@ -83,6 +83,27 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Helpers ---
+    // Global Test Community markers: boolean flag plus an optional community id.
+    function isValidTestCommunityMarkers(data) {
+      return (!('isTestAccount' in data) || data.isTestAccount is bool) &&
+             (!('testCommunityId' in data) || data.testCommunityId == null || (data.testCommunityId is string && data.testCommunityId.size() <= 64));
+    }
+
+    function isTestAccountFlag(data) {
+      return ('isTestAccount' in data) && data.isTestAccount == true;
+    }
+
+    function testCommunityIdOrEmpty(data) {
+      return ('testCommunityId' in data) && data.testCommunityId != null ? data.testCommunityId : '';
+    }
+
+    // A client may only ever create or keep the markers off. Only the console (which bypasses rules)
+    // can mint a test account.
+    function testCommunityMarkersUnchanged() {
+      return isTestAccountFlag(incoming()) == isTestAccountFlag(existing()) &&
+             testCommunityIdOrEmpty(incoming()) == testCommunityIdOrEmpty(existing());
+    }
+
     function isValidPrivateUser(data) {
       return data.userId is string && isValidId(data.userId) &&
              (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
@@ -92,7 +113,8 @@ service cloud.firestore {
              data.maxDistanceKm is int && data.maxDistanceKm >= 5 && data.maxDistanceKm <= 500 &&
              (!('hideOnlineStatus' in data) || data.hideOnlineStatus is bool) &&
              (!('exactLatitude' in data) || (data.exactLatitude is number && data.exactLatitude >= -90.0 && data.exactLatitude <= 90.0)) &&
-             (!('exactLongitude' in data) || (data.exactLongitude is number && data.exactLongitude >= -180.0 && data.exactLongitude <= 180.0));
+             (!('exactLongitude' in data) || (data.exactLongitude is number && data.exactLongitude >= -180.0 && data.exactLongitude <= 180.0)) &&
+             isValidTestCommunityMarkers(data);
     }
 
     function isValidSharedProfileFields(data) {
@@ -192,7 +214,8 @@ service cloud.firestore {
              (!('pronouns' in data) || (data.pronouns is string && data.pronouns.size() <= 30)) &&
              (!('profileLink' in data) || (data.profileLink is string && data.profileLink.size() <= 200)) &&
              (!('pageInfo' in data) || (data.pageInfo is string && data.pageInfo.size() <= 100)) &&
-             (!('category' in data) || (data.category is string && data.category.size() <= 60));
+             (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
+             isValidTestCommunityMarkers(data);
     }
 
     // Validates only the fields a profile update actually writes. A stale value sitting in a field
@@ -212,7 +235,8 @@ service cloud.firestore {
              (!('verifiedTier' in inc) || inc.verifiedTier in ['', 'BLUE_STARTER', 'BLUE_MONTHLY', 'BLUE_QUARTERLY', 'BLUE_ANNUAL', 'MODERATOR_VERIFIED']) &&
              (!('discoverable' in inc) || inc.discoverable is bool) &&
              (!('profileCompleted' in inc) || inc.profileCompleted is bool) &&
-             (!('hideOnlineStatus' in inc) || inc.hideOnlineStatus is bool);
+             (!('hideOnlineStatus' in inc) || inc.hideOnlineStatus is bool) &&
+             isValidTestCommunityMarkers(inc);
     }
 
     function isValidGeoCellProfile(data, cellId) {
@@ -421,8 +445,10 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'interestedIn', 'minAgePref', 'maxAgePref', 'maxDistanceKm', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'interestedIn', 'minAgePref', 'maxAgePref', 'maxDistanceKm', 'hideOnlineStatus', 'exactLatitude', 'exactLongitude', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'interestedIn', 'minAgePref', 'maxAgePref', 'maxDistanceKm', 'hideOnlineStatus', 'exactLatitude', 'exactLongitude', 'isTestAccount', 'testCommunityId', 'createdAt', 'updatedAt']) &&
                        isValidPrivateUser(incoming()) &&
+                       !isTestAccountFlag(incoming()) &&
+                       testCommunityIdOrEmpty(incoming()) == '' &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
 
@@ -432,7 +458,8 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'interestedIn', 'minAgePref', 'maxAgePref', 'maxDistanceKm', 'hideOnlineStatus', 'exactLatitude', 'exactLongitude', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'interestedIn', 'minAgePref', 'maxAgePref', 'maxDistanceKm', 'hideOnlineStatus', 'exactLatitude', 'exactLongitude', 'isTestAccount', 'testCommunityId', 'updatedAt']) &&
+                       testCommunityMarkersUnchanged();
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -580,7 +607,9 @@ service cloud.firestore {
              (!('createdAt' in resource.data) || !('createdAt' in request.resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
              request.resource.data.get('suspended', false) == resource.data.get('suspended', false) &&
              isValidTimestamp(request.resource.data.updatedAt) &&
-             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
+             isTestAccountFlag(request.resource.data) == isTestAccountFlag(resource.data) &&
+             testCommunityIdOrEmpty(request.resource.data) == testCommunityIdOrEmpty(resource.data) &&
+             changed.hasOnly(['displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'isTestAccount', 'testCommunityId', 'createdAt', 'updatedAt']) &&
              (
                !changed.hasAny(['isVerified', 'verifiedTier']) ||
                (
@@ -602,6 +631,14 @@ service cloud.firestore {
                  request.resource.data.get('verifiedTier', '') == ''
                )
              ) &&
+             // A test account may never carry a verification badge, whoever is writing.
+             (
+               !isTestAccountFlag(request.resource.data) ||
+               (
+                 !request.resource.data.get('isVerified', false) &&
+                 request.resource.data.get('verifiedTier', '') == ''
+               )
+             ) &&
              isValidPublicProfileUsernameUpdate(request.resource.data, resource.data, request.auth.uid, changed) &&
              isValidPublicProfileUpdateContent(request.resource.data, changed);
     }
@@ -615,9 +652,11 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'age', 'gender', 'bio', 'cityLabel', 'coarseLatitude', 'coarseLongitude', 'interests', 'avatarSeed', 'discoverable', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'age', 'dateOfBirth', 'gender', 'bio', 'cityLabel', 'country', 'coarseLatitude', 'coarseLongitude', 'geohash', 'geohash3', 'geohash4', 'interests', 'photoDataUrl', 'photoStoragePath', 'profilePhotos', 'photoStoragePaths', 'avatarSeed', 'discoverable', 'profileCompleted', 'suspended', 'hideOnlineStatus', 'photosVisibility', 'videosVisibility', 'infoVisibility', 'username', 'usernameChangeMonth', 'usernameChangesInMonth', 'pronouns', 'profileLink', 'pageInfo', 'category', 'isVerified', 'verifiedTier', 'isTestAccount', 'testCommunityId', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming()) &&
                        !incoming().get('isVerified', false) &&
+                       !isTestAccountFlag(incoming()) &&
+                       testCommunityIdOrEmpty(incoming()) == '' &&
                        (
                          incoming().get('username', '') == '' ||
                          (
