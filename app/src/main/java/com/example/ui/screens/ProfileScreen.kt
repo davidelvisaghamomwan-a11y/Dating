@@ -87,6 +87,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import com.example.ui.components.PhotoViewerDialog
+import com.example.ui.components.PhotoViewerItem
+import com.example.ui.components.rememberTileBoundsRegistry
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -285,6 +291,19 @@ fun ProfileScreen(
     }
 
     val postsCount = allGridEntries.size
+
+    // Photo viewer: image posts in the current grid, in grid order. Videos keep the existing dialog.
+    val tileBounds = rememberTileBoundsRegistry()
+    var openedPhotoIndex by remember { mutableStateOf<Int?>(null) }
+    val photoViewerItems = remember(activeEntries) {
+        activeEntries.mapNotNull { entry ->
+            if (entry is ProfileGridEntry.PostEntry && entry.post.mediaType != "VIDEO") {
+                entry.post.allPhotoUrls().firstOrNull()?.let { PhotoViewerItem(entry.key, it) }
+            } else {
+                null
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -850,18 +869,34 @@ fun ProfileScreen(
                                         .aspectRatio(if (selectedTab == 1) 9f / 16f else 1f)
                                 )
                             } else {
-                                ProfileGridTile(
-                                    entry = entry,
-                                    aspectRatio = if (selectedTab == 1) 9f / 16f else 1f,
-                                    onClick = {
-                                        when (entry) {
-                                            is ProfileGridEntry.PostEntry -> selectedFeedPost = entry.post
-                                            is ProfileGridEntry.ShowcaseVideoEntry -> selectedShowcaseVideo = entry.video
-                                            is ProfileGridEntry.SavedReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                key(entry.key) {
+                                    DisposableEffect(Unit) {
+                                        onDispose { tileBounds.remove(entry.key) }
+                                    }
+                                    ProfileGridTile(
+                                        entry = entry,
+                                        aspectRatio = if (selectedTab == 1) 9f / 16f else 1f,
+                                        onClick = {
+                                            when (entry) {
+                                                is ProfileGridEntry.PostEntry -> {
+                                                    val photoIndex = photoViewerItems.indexOfFirst { it.key == entry.key }
+                                                    if (photoIndex >= 0) {
+                                                        openedPhotoIndex = photoIndex
+                                                    } else {
+                                                        selectedFeedPost = entry.post
+                                                    }
+                                                }
+                                                is ProfileGridEntry.ShowcaseVideoEntry -> selectedShowcaseVideo = entry.video
+                                                is ProfileGridEntry.SavedReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .onGloballyPositioned { coords ->
+                                                tileBounds.update(entry.key, coords.boundsInRoot())
+                                            }
+                                    )
+                                }
                             }
                         }
                     }
@@ -927,6 +962,16 @@ fun ProfileScreen(
                 )
             }
         }
+    }
+
+    // Fullscreen photo viewer: opens from the tapped tile and closes back to it (or fades if scrolled away)
+    openedPhotoIndex?.let { startIndex ->
+        PhotoViewerDialog(
+            items = photoViewerItems,
+            initialIndex = startIndex,
+            tileBounds = tileBounds,
+            onDismiss = { openedPhotoIndex = null }
+        )
     }
 
     // Full Post Detail Dialog when tapping a tile in Posts / Reels / Saved grid
