@@ -216,11 +216,15 @@ fun EditProfileScreen(
     // because the profile was momentarily unresolved or empty.
     var userRemovedPhoto by remember(profileStateKey) { mutableStateOf(false) }
     var isUploadingDirectPhoto by remember { mutableStateOf(false) }
+    // True once the picked picture was uploaded and saved by the Cloudflare/Cloudinary pipeline.
+    // Until then the local preview stays in profilePhotos so a retry can still use it.
+    var directUploadSucceeded by remember(profileStateKey) { mutableStateOf(false) }
 
     LaunchedEffect(initialPhotos, isUploadingDirectPhoto) {
         if (!isUploadingDirectPhoto && initialPhotos.isNotEmpty()) {
             profilePhotos = initialPhotos
             userRemovedPhoto = false
+            directUploadSucceeded = false
         }
     }
     var isSavingProfile by remember { mutableStateOf(false) }
@@ -311,14 +315,19 @@ fun EditProfileScreen(
                     val updatedPhotosList = listOf(compressed)
                     profilePhotos = updatedPhotosList
                     userRemovedPhoto = false
+                    directUploadSucceeded = false
 
                     val uploadFn = onUploadProfilePicture
                     if (uploadFn != null) {
                         uploadFn(compressed) { success, err ->
                             isUploadingDirectPhoto = false
                             if (success) {
+                                // The permanent Cloudinary URL is already saved on Firestore; a
+                                // later profile save must not re-upload or persist the local copy.
+                                directUploadSucceeded = true
                                 onStatusMessage("Profile picture updated")
                             } else {
+                                // Keep the local preview so 'Save' can retry instead of losing it.
                                 directUploadError = err ?: "Failed to upload photo"
                                 onStatusMessage(err ?: "Failed to upload photo")
                             }
@@ -394,6 +403,9 @@ fun EditProfileScreen(
             val saveProfile = onSaveProfileChanges
             val saveDetailedResult = onSaveDetailedChangesWithResult
             val saveDetailed = onSaveDetailedChanges
+            // After a successful direct upload the permanent URL already lives on Firestore; an
+            // empty list means "keep the saved picture", never "erase it".
+            val photosToSave = if (directUploadSucceeded) emptyList() else profilePhotos
 
             when {
                 saveProfile != null -> {
@@ -405,8 +417,8 @@ fun EditProfileScreen(
                         cleanBio,
                         cleanLink,
                         cleanGen,
-                        profilePhotos,
-                        userRemovedPhoto && profilePhotos.isEmpty()
+                        photosToSave,
+                        userRemovedPhoto && photosToSave.isEmpty()
                     ) { success, errMsg ->
                         isSavingProfile = false
                         if (!success) {
@@ -423,7 +435,7 @@ fun EditProfileScreen(
                         myProfile?.age?.toInt(),
                         cleanBio,
                         myProfile?.interests ?: emptyList(),
-                        profilePhotos,
+                        photosToSave,
                         myProfile?.cityLabel.orEmpty(),
                         myProfile?.country.orEmpty()
                     ) { success, errMsg ->
@@ -441,7 +453,7 @@ fun EditProfileScreen(
                         myProfile?.age?.toInt(),
                         cleanBio,
                         myProfile?.interests ?: emptyList(),
-                        profilePhotos,
+                        photosToSave,
                         myProfile?.cityLabel.orEmpty(),
                         myProfile?.country.orEmpty()
                     )
@@ -450,7 +462,7 @@ fun EditProfileScreen(
                     onSaveChanges(
                         cleanBio,
                         myProfile?.interests ?: emptyList(),
-                        profilePhotos,
+                        photosToSave,
                         myProfile?.cityLabel.orEmpty(),
                         myProfile?.country.orEmpty()
                     )
@@ -1038,6 +1050,7 @@ fun EditProfileScreen(
                     onClick = {
                         profilePhotos = emptyList()
                         userRemovedPhoto = true
+                        directUploadSucceeded = false
                         showDeleteConfirmDialog = false
                         onStatusMessage("Picture removed")
                     },

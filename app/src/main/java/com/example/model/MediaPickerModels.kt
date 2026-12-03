@@ -16,7 +16,13 @@ data class KindredMediaItem(
     val width: Int = 0,
     val height: Int = 0,
     val displayName: String? = null,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    /** MediaStore DATE_ADDED (fallback DATE_TAKEN) in seconds; used for newest-first ordering. */
+    val dateAddedSeconds: Long = 0L,
+    /** MediaStore bucket (album) id, used to build and filter device albums. */
+    val bucketId: Long? = null,
+    val bucketName: String? = null,
+    val relativePath: String? = null
 ) {
     val isVideo: Boolean get() = type == KindredMediaType.VIDEO
 
@@ -47,13 +53,16 @@ data class MediaAlbum(
     companion object {
         const val RECENTS = "recents"
         const val CAMERA = "camera"
+        const val PHOTOS = "photos"
         const val VIDEOS = "videos"
         const val SCREENSHOTS = "screenshots"
         const val DOWNLOADS = "downloads"
         private const val BUCKET_PREFIX = "bucket:"
 
+        /** "All" view: every photo and video on the device. */
         val recents = MediaAlbum(RECENTS, "Recents")
         val camera = MediaAlbum(CAMERA, "Camera")
+        val photos = MediaAlbum(PHOTOS, "Photos")
         val videos = MediaAlbum(VIDEOS, "Videos")
         val screenshots = MediaAlbum(SCREENSHOTS, "Screenshots")
         val downloads = MediaAlbum(DOWNLOADS, "Downloads")

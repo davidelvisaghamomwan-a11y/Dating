@@ -23,7 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +112,8 @@ fun ProfileAvatarImage(
                 com.example.data.KindredMediaConfig.optimizedImageModel(photoDataUrl, maxWidth = 360)
                     ?: photoDataUrl
             }
+            // Initials stay painted underneath: a failed/expired load must show them rather than a
+            // blank circle, and a valid remote URL is never replaced by an empty placeholder.
             Text(
                 text = initials,
                 fontFamily = PlayfairDisplayFamily,
@@ -116,12 +121,16 @@ fun ProfileAvatarImage(
                 fontSize = initialsFontSizeSp.sp,
                 color = Color.White
             )
-            AsyncImage(
-                model = optimizedAvatarModel,
-                contentDescription = stringResource(R.string.cd_profile_photo),
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
+            var remoteFailed by remember(photoDataUrl) { mutableStateOf(false) }
+            if (!remoteFailed) {
+                AsyncImage(
+                    model = optimizedAvatarModel,
+                    contentDescription = stringResource(R.string.cd_profile_photo),
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    onError = { remoteFailed = true }
+                )
+            }
         } else {
             Text(
                 text = initials,

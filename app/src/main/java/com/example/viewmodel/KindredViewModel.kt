@@ -50,6 +50,7 @@ import com.example.util.GeoHashUtils
 import com.example.util.LocationAndGeoHelper
 import com.example.util.PreparedVideoUpload
 import com.example.util.PresenceUtils
+import com.example.util.ProfilePhotoPersistence
 import com.example.util.ResolvedDeviceLocation
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
@@ -77,6 +78,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -161,7 +164,8 @@ class KindredViewModel(
     val currentUserId: String,
     val userEmail: String?,
     val defaultDisplayName: String?,
-    private val socialRepo: SocialAndMediaRepository = repository.socialRepository
+    private val socialRepo: SocialAndMediaRepository = repository.socialRepository,
+    private val profilePhotoCache: ProfilePhotoPersistence.Cache? = null
 ) : ViewModel() {
 
     private fun <T> Flow<T>.asFirestoreUiState(label: String): StateFlow<UiState<T>> =
@@ -192,7 +196,14 @@ class KindredViewModel(
     // last known profile instead of emitting null, and record that a real snapshot was observed so
     // bootstrap logic cannot mistake "not loaded yet" for "no profile".
     private val myProfileFlow = repository.observeMyPublicProfile(currentUserId)
-        .onEach { profileSnapshotLoaded.value = true }
+        .onEach { profile ->
+            profileSnapshotLoaded.value = true
+            // Remember the confirmed permanent URL so a restart or a slow first snapshot can show
+            // the picture instead of a blank avatar until Firestore re-delivers it.
+            ProfilePhotoPersistence.resolvePersistedUrl(profile)?.let { url ->
+                profilePhotoCache?.remember(currentUserId, url)
+            }
+        }
         .catch { error -> Log.w(TAG, "Profile stream interrupted; keeping last known profile", error) }
         .onStart { emit(null) }
     private val allProfilesFlow = repository.observeDiscoverableProfiles(currentUserId)
@@ -232,7 +243,17 @@ class KindredViewModel(
         effectiveLocationFlow,
         _optimisticProfilePhotoOverride
     ) { locationTriple, photoOverride ->
-        val baseProfile = locationTriple.second
+        val cachedPhoto = profilePhotoCache?.lastKnown(currentUserId)
+        val baseProfile = locationTriple.second?.let { profile ->
+            // A valid saved URL always wins; a missing/temporary one falls back to the last
+            // confirmed URL instead of blanking the avatar.
+            val resolved = ProfilePhotoPersistence.resolvePersistedUrl(profile, cachedPhoto)
+            if (resolved != null && resolved != profile.photoDataUrl) {
+                profile.copy(photoDataUrl = resolved, profilePhotos = listOf(resolved))
+            } else {
+                profile
+            }
+        }
         val effectiveProfile = if (photoOverride != null) {
             val mergedPhotos = (photoOverride.allPhotos ?: listOf(photoOverride.photoUrl))
                 .map { it.trim() }
@@ -2358,11 +2379,24 @@ class KindredViewModel(
                                 photoUrl = meta.downloadUrl
                             )
                         }
+                        ProfilePhotoPersistence.permanentOrNull(meta.downloadUrl)?.let { url ->
+                            profilePhotoCache?.remember(uid, url)
+                        }
                         _uploadProgress.value = 1f
                         _actionStatusMessage.value = "Profile picture updated!"
                         onComplete(true, null)
+                        // Keep the optimistic picture until the persisted URL is observed. A fixed
+                        // timer would let a slow snapshot revert the avatar to the old picture.
                         viewModelScope.launch {
-                            delay(1_800L)
+                            val persistedUrl = ProfilePhotoPersistence.permanentOrNull(meta.downloadUrl)
+                            withTimeoutOrNull(20_000L) {
+                                myProfileFlow
+                                    .filterNotNull()
+                                    .first { profile ->
+                                        profile.userId == uid &&
+                                            ProfilePhotoPersistence.resolvePersistedUrl(profile) == persistedUrl
+                                    }
+                            }
                             if (_optimisticProfilePhotoOverride.value?.token == photoToken) {
                                 _optimisticProfilePhotoOverride.value = null
                             }

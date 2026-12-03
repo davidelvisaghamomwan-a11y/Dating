@@ -26,6 +26,7 @@ import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
 import com.example.util.ProfilePhotoAudit
 import com.example.util.ProfilePhotoAuditReport
+import com.example.util.ProfilePhotoPersistence
 import com.example.util.UsernameUtils
 import com.example.util.UsernameValidationResult
 import com.example.util.VideoClipHelper
@@ -33,6 +34,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -160,6 +162,21 @@ class KindredRepository(
             newStoragePaths = newStoragePaths,
             newUrls = newUrls
         ) ?: return
+
+        // Last gate: re-read the saved profile and refuse to delete anything it still references.
+        // This is what stops a slow cleanup from removing the picture that is now active.
+        val latest = runCatching {
+            db.collection("publicProfiles").document(uid)
+                .get(Source.SERVER).await()
+                .toObjectSafe<PublicProfile>()
+        }.getOrNull()
+        if (latest != null && !ProfilePhotoPersistence.isSafeToDeletePath(uid, previousActivePath, latest)) {
+            Log.i(
+                CloudMediaStorageService.TAG,
+                "Skipping profile photo cleanup for $previousActivePath: still referenced by the active profile."
+            )
+            return
+        }
 
         withTimeoutOrNull(PROFILE_PHOTO_CLEANUP_TIMEOUT_MS) {
             try {
@@ -334,14 +351,10 @@ class KindredRepository(
 
             val batch = db.batch()
             if (publicSnap.exists() && existingPublic != null) {
-                val updates = mutableMapOf<String, Any>(
-                    "photoDataUrl" to downloadUrl,
-                    "profilePhotos" to updatedPhotos,
-                    "photoStoragePaths" to updatedPaths,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (storagePath.isNotBlank()) {
-                    updates["photoStoragePath"] = storagePath
+                // Single source of truth for the persisted picture fields: permanent URL only.
+                val updates = mutableMapOf<String, Any>().apply {
+                    putAll(ProfilePhotoPersistence.firestorePhotoFields(downloadUrl, storagePath))
+                    put("updatedAt", FieldValue.serverTimestamp())
                 }
                 batch.update(publicRef, updates)
 
@@ -408,18 +421,15 @@ class KindredRepository(
                     "geohash3" to geohash3,
                     "geohash4" to geohash4,
                     "interests" to emptyList<String>(),
-                    "photoDataUrl" to downloadUrl,
-                    "profilePhotos" to updatedPhotos,
-                    "photoStoragePaths" to updatedPaths,
                     "avatarSeed" to uid.take(40),
                     "discoverable" to true,
                     "profileCompleted" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (storagePath.isNotBlank()) {
-                    createPayload["photoStoragePath"] = storagePath
-                }
+                createPayload.putAll(
+                    ProfilePhotoPersistence.firestorePhotoFields(downloadUrl, storagePath)
+                )
                 batch.set(publicRef, createPayload)
 
                 val geoProfilePayload = buildGeoCellPayload(
@@ -455,6 +465,11 @@ class KindredRepository(
             }
 
             batch.commit().await()
+            verifyPersistedProfilePhoto(
+                documentRef = publicRef,
+                downloadUrl = downloadUrl,
+                storagePath = storagePath
+            )
             deleteSupersededProfilePhotos(
                 uid = uid,
                 previous = existingPublic,
@@ -470,6 +485,49 @@ class KindredRepository(
             )
             Log.e(CloudMediaStorageService.TAG, "uploadSingleProfilePicture failed: $msg", e)
             Result.failure(if (e is WorkerMediaException) e else IllegalStateException(msg, e))
+        }
+    }
+
+    /**
+     * Confirms the permanent Cloudinary URL actually landed on the profile document.
+     *
+     * Success is only reported after this check: a commit that did not leave the new picture in
+     * Firestore must surface as a failure instead of an avatar that reverts moments later.
+     */
+    private suspend fun verifyPersistedProfilePhoto(
+        documentRef: DocumentReference,
+        downloadUrl: String,
+        storagePath: String
+    ) {
+        suspend fun readPersisted(): PublicProfile? {
+            return runCatching {
+                documentRef.get(Source.SERVER).await().toObjectSafe<PublicProfile>()
+            }.getOrNull() ?: runCatching {
+                documentRef.get(Source.DEFAULT).await().toObjectSafe<PublicProfile>()
+            }.getOrNull()
+        }
+
+        val firstRead = readPersisted() ?: return
+        if (firstRead.photoDataUrl?.trim() == downloadUrl) return
+
+        // One corrective write, exactly like the batch, before failing.
+        val repaired = runCatching {
+            documentRef.update(
+                ProfilePhotoPersistence.firestorePhotoFields(downloadUrl, storagePath) +
+                    mapOf("updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+        }
+        if (repaired.isFailure) {
+            Log.e(
+                CloudMediaStorageService.TAG,
+                "Profile photo repair write failed for ${documentRef.path}",
+                repaired.exceptionOrNull()
+            )
+        }
+        if (readPersisted()?.photoDataUrl?.trim() != downloadUrl) {
+            throw IllegalStateException(
+                "Profile picture uploaded but could not be saved to your profile. Please try again."
+            )
         }
     }
 
@@ -533,83 +591,94 @@ class KindredRepository(
                 }
             }
 
-            val cleanPhotos = listOfNotNull(report.activePhotoUrl)
-            val cleanPaths = listOfNotNull(
-                report.activeStoragePath?.takeIf { KindredMediaConfig.isValidStoragePath(it) }
-            )
+            var appliedActivePath: String? = null
 
-            val batch = db.batch()
-            val updates = mutableMapOf<String, Any>(
-                "profilePhotos" to cleanPhotos,
-                "photoStoragePaths" to cleanPaths,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (report.activePhotoUrl != null) {
-                updates["photoDataUrl"] = report.activePhotoUrl
-            } else if (existingPublic.photoDataUrl != null) {
-                updates["photoDataUrl"] = FieldValue.delete()
-            }
-            val activePath = cleanPaths.firstOrNull()
-            if (activePath != null) {
-                updates["photoStoragePath"] = activePath
-            } else if (existingPublic.photoStoragePath != null) {
-                updates["photoStoragePath"] = FieldValue.delete()
-            }
-            batch.update(publicRef, updates)
+            // Re-audit the freshest document inside a transaction. Writing a cleanup decision
+            // computed from an older snapshot could erase a picture uploaded in the meantime.
+            val appliedReport: ProfilePhotoAuditReport? = db.runTransaction { tx ->
+                val latestPublic = tx.get(publicRef).toObjectSafe<PublicProfile>()
+                    ?: return@runTransaction null
+                val fresh = latestPublic.auditProfilePhotos()
+                if (!fresh.needsFirestoreCleanup) return@runTransaction null
 
-            val geohash = existingPublic.geohash.ifBlank {
-                GeoHashUtils.encode(
-                    existingPublic.coarseLatitude,
-                    existingPublic.coarseLongitude,
-                    precision = 7
+                val keepPhotos = listOfNotNull(fresh.activePhotoUrl)
+                val keepPaths = listOfNotNull(
+                    fresh.activeStoragePath?.takeIf { KindredMediaConfig.isValidStoragePath(it) }
                 )
-            }
-            val geoPayload = buildGeoCellPayload(
-                uid = uid,
-                displayName = existingPublic.displayName,
-                age = existingPublic.age,
-                gender = existingPublic.gender,
-                bio = existingPublic.bio,
-                cityLabel = existingPublic.cityLabel,
-                country = existingPublic.country,
-                coarseLat = existingPublic.coarseLatitude,
-                coarseLng = existingPublic.coarseLongitude,
-                interests = existingPublic.interests,
-                photoDataUrl = report.activePhotoUrl,
-                photoStoragePath = activePath,
-                profilePhotos = cleanPhotos,
-                photoStoragePaths = cleanPaths,
-                discoverable = existingPublic.discoverable,
-                dateOfBirth = existingPublic.dateOfBirth,
-                profileCompleted = existingPublic.profileCompleted,
-                existingPublic = existingPublic
-            )
-            geoService.stageGeoCellIndexMutations(
-                batch = batch,
-                userId = uid,
-                geohash = geohash,
-                discoverable = existingPublic.discoverable,
-                previousGeoHash3 = existingPublic.geohash3,
-                previousGeoHash4 = existingPublic.geohash4,
-                baseProfileFields = geoPayload,
-                createMissingCells = false
-            )
+                val updates = mutableMapOf<String, Any>(
+                    "profilePhotos" to keepPhotos,
+                    "photoStoragePaths" to keepPaths,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (fresh.activePhotoUrl != null) {
+                    updates["photoDataUrl"] = fresh.activePhotoUrl
+                } else if (latestPublic.photoDataUrl != null) {
+                    updates["photoDataUrl"] = FieldValue.delete()
+                }
+                val activePath = keepPaths.firstOrNull()
+                if (activePath != null) {
+                    updates["photoStoragePath"] = activePath
+                } else if (latestPublic.photoStoragePath != null) {
+                    updates["photoStoragePath"] = FieldValue.delete()
+                }
 
-            batch.commit().await()
+                val geohash = latestPublic.geohash.ifBlank {
+                    GeoHashUtils.encode(
+                        latestPublic.coarseLatitude,
+                        latestPublic.coarseLongitude,
+                        precision = 7
+                    )
+                }
+                val geoPayload = buildGeoCellPayload(
+                    uid = uid,
+                    displayName = latestPublic.displayName,
+                    age = latestPublic.age,
+                    gender = latestPublic.gender,
+                    bio = latestPublic.bio,
+                    cityLabel = latestPublic.cityLabel,
+                    country = latestPublic.country,
+                    coarseLat = latestPublic.coarseLatitude,
+                    coarseLng = latestPublic.coarseLongitude,
+                    interests = latestPublic.interests,
+                    photoDataUrl = fresh.activePhotoUrl,
+                    photoStoragePath = activePath,
+                    profilePhotos = keepPhotos,
+                    photoStoragePaths = keepPaths,
+                    discoverable = latestPublic.discoverable,
+                    dateOfBirth = latestPublic.dateOfBirth,
+                    profileCompleted = latestPublic.profileCompleted,
+                    existingPublic = latestPublic
+                )
+                geoService.stageGeoCellIndexMutations(
+                    transaction = tx,
+                    userId = uid,
+                    geohash = geohash,
+                    discoverable = latestPublic.discoverable,
+                    previousGeoHash3 = latestPublic.geohash3,
+                    previousGeoHash4 = latestPublic.geohash4,
+                    baseProfileFields = geoPayload,
+                    createMissingCells = false
+                )
+                tx.update(publicRef, updates)
+                appliedActivePath = activePath
+                fresh
+            }.await()
+
+            val finalReport = appliedReport ?: report
             Log.i(
                 CloudMediaStorageService.TAG,
-                "Cleaned legacy profile photos for $uid: removedRefs=${report.safeToRemoveFromFirestoreArrays.size}, backup=$backupPath"
+                "Cleaned legacy profile photos for $uid: removedRefs=${if (appliedReport != null) finalReport.safeToRemoveFromFirestoreArrays.size else 0}, backup=$backupPath"
             )
             Result.success(
                 ProfilePhotoCleanupReport(
                     uid = uid,
-                    cleaned = true,
-                    activePhotoUrl = report.activePhotoUrl,
-                    activeStoragePath = activePath,
-                    removedRefsCount = report.safeToRemoveFromFirestoreArrays.size,
-                    removedOrphanedPathsCount = report.orphanedStoragePaths.size,
+                    cleaned = appliedReport != null,
+                    activePhotoUrl = finalReport.activePhotoUrl,
+                    activeStoragePath = appliedActivePath ?: finalReport.activeStoragePath,
+                    removedRefsCount = if (appliedReport != null) finalReport.safeToRemoveFromFirestoreArrays.size else 0,
+                    removedOrphanedPathsCount = if (appliedReport != null) finalReport.orphanedStoragePaths.size else 0,
                     backupFilePath = backupPath,
-                    audit = report
+                    audit = finalReport
                 )
             )
         } catch (e: CancellationException) {

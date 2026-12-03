@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -16,8 +18,11 @@ import com.example.model.KindredMediaItem
 import com.example.model.KindredMediaType
 import com.example.model.MediaAlbum
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Read-only access to device photos and videos for [com.example.ui.components.KindredMediaPicker].
@@ -29,34 +34,67 @@ interface DeviceMediaSource {
     suspend fun loadAlbums(): List<MediaAlbum>
     suspend fun loadMedia(albumId: String, limit: Int, offset: Int): List<KindredMediaItem>
     suspend fun readMedia(uri: Uri): KindredMediaItem?
+
+    /** Drops cached metadata so the next load re-queries MediaStore (permission/config changes). */
+    suspend fun refresh() {}
+
+    /** Keeps read access to a URI returned by the system photo picker, when the provider allows it. */
+    fun persistSelectionAccess(uri: Uri) {}
 }
+
+/** Thrown when every MediaStore query for the requested album failed. */
+class MediaQueryException(
+    message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
 
 /** Runtime media permissions required to browse the gallery on this OS version. */
 interface MediaAccessChecker {
     fun requiredPermissions(): Array<String>
     fun hasFullAccess(): Boolean
     fun hasPartialAccess(): Boolean
-    fun canReadMedia(): Boolean = hasFullAccess() || hasPartialAccess()
+    fun hasImageAccess(): Boolean = hasFullAccess() || hasPartialAccess()
+    fun hasVideoAccess(): Boolean = hasFullAccess() || hasPartialAccess()
+    fun canReadMedia(): Boolean = hasFullAccess() || hasPartialAccess() || hasImageAccess() || hasVideoAccess()
 }
+
+/** What the user actually granted: everything, only the picked subset, or nothing. */
+enum class MediaAccessState { FULL, PARTIAL, DENIED }
 
 class AndroidMediaAccessChecker(private val context: Context) : MediaAccessChecker {
 
     override fun requiredPermissions(): Array<String> = companionPermissions()
 
-    override fun hasFullAccess(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return granted(Manifest.permission.READ_MEDIA_IMAGES) &&
-                granted(Manifest.permission.READ_MEDIA_VIDEO)
-        }
-        return granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+    override fun hasFullAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            granted(Manifest.permission.READ_MEDIA_IMAGES) && granted(Manifest.permission.READ_MEDIA_VIDEO)
+        else -> granted(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-    override fun hasPartialAccess(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        }
-        return false
+    override fun hasPartialAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) && !hasFullAccess()
+        else -> false
     }
+
+    override fun hasImageAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            granted(Manifest.permission.READ_MEDIA_IMAGES) || hasPartialAccess()
+        else -> granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    override fun hasVideoAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            granted(Manifest.permission.READ_MEDIA_VIDEO) || hasPartialAccess()
+        else -> granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun accessState(): MediaAccessState = resolveAccessState(
+        hasImages = hasImageAccess(),
+        hasVideos = hasVideoAccess(),
+        hasUserSelected = hasPartialAccess(),
+        hasFull = hasFullAccess()
+    )
 
     private fun granted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -75,128 +113,389 @@ class AndroidMediaAccessChecker(private val context: Context) : MediaAccessCheck
             )
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
+
+        /**
+         * Pure access resolution so the Android 13 / 14 permission matrix is unit-testable.
+         * Android 14 "Select photos and videos" leaves READ_MEDIA_IMAGES denied and grants
+         * READ_MEDIA_VISUAL_USER_SELECTED: that is partial access, never "granted".
+         */
+        fun resolveAccessState(
+            hasImages: Boolean,
+            hasVideos: Boolean,
+            hasUserSelected: Boolean,
+            hasFull: Boolean
+        ): MediaAccessState = when {
+            hasFull || (hasImages && hasVideos) -> MediaAccessState.FULL
+            hasUserSelected || hasImages || hasVideos -> MediaAccessState.PARTIAL
+            else -> MediaAccessState.DENIED
+        }
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* MediaStore query planning                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+
+enum class MediaQueryKind { IMAGE, VIDEO }
+
 /**
- * MediaStore-backed source. Queries metadata only (no bitmaps) and reads album-scoped pages so a
- * large gallery never loads full libraries into memory.
+ * One MediaStore query: a single media type on a single external volume. Images and videos are
+ * queried separately because Android 13+ grants their permissions separately and Samsung's
+ * provider rejects/limits combined `MediaStore.Files` projections.
  */
-class MediaStoreDeviceMediaSource(private val context: Context) : DeviceMediaSource {
+data class MediaQuerySpec(
+    val kind: MediaQueryKind,
+    val volume: String,
+    val collectionUri: Uri,
+    val projection: Array<String>,
+    val selection: String,
+    val selectionArgs: Array<String>?,
+    val sortOrder: String
+)
 
-    private val resolver: ContentResolver get() = context.contentResolver
+/**
+ * Builds the MediaStore queries the picker runs. Kept free of Android runtime state (only the
+ * volume list and SDK level are passed in) so the exact SQL can be asserted by unit tests.
+ */
+object MediaStoreQueryPlanner {
 
-    override suspend fun loadAlbums(): List<MediaAlbum> = withContext(Dispatchers.IO) {
-        val projection = buildList {
-            add(MediaStore.Images.ImageColumns.BUCKET_ID)
-            add(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
-            add(MediaStore.Files.FileColumns.MEDIA_TYPE)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(MediaStore.Files.FileColumns.RELATIVE_PATH)
+    const val COLUMN_ID = "_id"
+    const val COLUMN_DATE_ADDED = "date_added"
+    const val COLUMN_DATE_TAKEN = "date_taken"
+    const val COLUMN_DISPLAY_NAME = "display_name"
+    const val COLUMN_SIZE = "_size"
+    const val COLUMN_WIDTH = "width"
+    const val COLUMN_HEIGHT = "height"
+    const val COLUMN_MIME_TYPE = "mime_type"
+    const val COLUMN_BUCKET_ID = "bucket_id"
+    const val COLUMN_BUCKET_NAME = "bucket_display_name"
+    const val COLUMN_RELATIVE_PATH = "relative_path"
+    const val COLUMN_IS_PENDING = "is_pending"
+    const val COLUMN_IS_TRASHED = "is_trashed"
+    const val COLUMN_DURATION = "duration"
+
+    const val SORT_NEWEST_FIRST = "$COLUMN_DATE_ADDED DESC, $COLUMN_ID DESC"
+
+    /** External volumes that can hold media. Includes SD cards, not just the primary volume. */
+    fun volumes(context: Context, sdkInt: Int = Build.VERSION.SDK_INT): List<String> = when {
+        sdkInt >= Build.VERSION_CODES.Q -> {
+            val names = runCatching { MediaStore.getExternalVolumeNames(context) }
+                .getOrDefault(emptySet())
+                .filter { it.isNotBlank() }
+                .sorted()
+            names.ifEmpty { listOf(MediaStore.VOLUME_EXTERNAL_PRIMARY) }
+        }
+        else -> listOf("external")
+    }
+
+    fun mediaKindsFor(albumId: String?): List<MediaQueryKind> = when (albumId) {
+        MediaAlbum.VIDEOS -> listOf(MediaQueryKind.VIDEO)
+        MediaAlbum.PHOTOS -> listOf(MediaQueryKind.IMAGE)
+        else -> listOf(MediaQueryKind.IMAGE, MediaQueryKind.VIDEO)
+    }
+
+    fun collectionUri(kind: MediaQueryKind, volume: String, sdkInt: Int = Build.VERSION.SDK_INT): Uri =
+        if (sdkInt >= Build.VERSION_CODES.Q) {
+            when (kind) {
+                MediaQueryKind.IMAGE -> MediaStore.Images.Media.getContentUri(volume)
+                MediaQueryKind.VIDEO -> MediaStore.Video.Media.getContentUri(volume)
             }
-        }.toTypedArray()
-
-        val counts = linkedMapOf<Long, Pair<String, Int>>()
-        var cameraCount = 0
-        var videoCount = 0
-        var screenshotCount = 0
-        var downloadsCount = 0
-        var total = 0
-        var scanned = 0
-
-        runCatching {
-            resolver.query(
-                collectionUri(),
-                projection,
-                typeClause(),
-                null,
-                "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
-            )?.use { cursor ->
-                val bucketIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.ImageColumns.BUCKET_ID)
-                val bucketNameIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
-                val mediaTypeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-                val relativeIndex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
-                } else -1
-
-                while (cursor.moveToNext() && scanned < MAX_ALBUM_SCAN_ROWS) {
-                    scanned++
-                    val bucketId = cursor.getLong(bucketIdIndex)
-                    val bucketName = cursor.getString(bucketNameIndex).orEmpty()
-                    val mediaType = cursor.getInt(mediaTypeIndex)
-                    val relative = if (relativeIndex >= 0) cursor.getString(relativeIndex).orEmpty() else ""
-                    total++
-                    if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) videoCount++
-                    if (isCameraPath(relative, bucketName)) cameraCount++
-                    if (isScreenshotPath(relative, bucketName)) screenshotCount++
-                    if (isDownloadsPath(relative, bucketName)) downloadsCount++
-                    val existing = counts[bucketId]
-                    counts[bucketId] = if (existing == null) {
-                        bucketName to 1
-                    } else {
-                        existing.first to existing.second + 1
-                    }
-                }
+        } else {
+            when (kind) {
+                MediaQueryKind.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                MediaQueryKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
         }
 
-        val albums = mutableListOf<MediaAlbum>()
-        if (total > 0) albums += MediaAlbum.recents.copy(count = total)
-        if (cameraCount > 0) albums += MediaAlbum.camera.copy(count = cameraCount)
-        if (videoCount > 0) albums += MediaAlbum.videos.copy(count = videoCount)
-        if (screenshotCount > 0) albums += MediaAlbum.screenshots.copy(count = screenshotCount)
-        if (downloadsCount > 0) albums += MediaAlbum.downloads.copy(count = downloadsCount)
-        counts.entries
-            .sortedByDescending { it.value.second }
-            .forEach { (bucketId, value) ->
-                albums += MediaAlbum.forBucket(bucketId, value.first, value.second)
+    fun projection(kind: MediaQueryKind, sdkInt: Int): Array<String> = buildList {
+        add(COLUMN_ID)
+        add(COLUMN_DATE_ADDED)
+        add(COLUMN_DISPLAY_NAME)
+        add(COLUMN_SIZE)
+        add(COLUMN_WIDTH)
+        add(COLUMN_HEIGHT)
+        add(COLUMN_MIME_TYPE)
+        add(COLUMN_BUCKET_ID)
+        add(COLUMN_BUCKET_NAME)
+        if (sdkInt >= Build.VERSION_CODES.Q) {
+            add(COLUMN_RELATIVE_PATH)
+            add(COLUMN_DATE_TAKEN)
+        }
+        if (kind == MediaQueryKind.VIDEO) {
+            add(COLUMN_DURATION)
+        }
+    }.toTypedArray()
+
+    /**
+     * Pending (still-being-written) and trashed rows are never shown: they would render as broken
+     * thumbnails and cannot be uploaded.
+     */
+    fun selection(kind: MediaQueryKind, sdkInt: Int): String {
+        val clauses = mutableListOf<String>()
+        if (sdkInt >= Build.VERSION_CODES.Q) clauses += "$COLUMN_IS_PENDING = 0"
+        if (sdkInt >= Build.VERSION_CODES.R) clauses += "$COLUMN_IS_TRASHED = 0"
+        // Images and videos live in separate tables, but some providers still surface both through
+        // a cross-type projection; the type guard keeps each query honest.
+        if (kind == MediaQueryKind.VIDEO) {
+            clauses += "$COLUMN_MIME_TYPE LIKE 'video/%'"
+        } else {
+            clauses += "$COLUMN_MIME_TYPE LIKE 'image/%'"
+        }
+        return clauses.joinToString(" AND ")
+    }
+
+    fun specs(
+        albumsToLoad: Collection<String>,
+        sdkInt: Int,
+        volumes: List<String>
+    ): List<MediaQuerySpec> {
+        val kinds = albumsToLoad.flatMap { mediaKindsFor(it) }.distinct()
+        val safeVolumes = volumes.ifEmpty { listOf(if (sdkInt >= Build.VERSION_CODES.Q) MediaStore.VOLUME_EXTERNAL_PRIMARY else "external") }
+        return safeVolumes.flatMap { volume ->
+            kinds.map { kind ->
+                MediaQuerySpec(
+                    kind = kind,
+                    volume = volume,
+                    collectionUri = collectionUri(kind, volume, sdkInt),
+                    projection = projection(kind, sdkInt),
+                    selection = selection(kind, sdkInt),
+                    selectionArgs = null,
+                    sortOrder = SORT_NEWEST_FIRST
+                )
             }
-        albums.distinctBy { it.id }
+        }
+    }
+}
+
+/** Parses MediaStore cursors defensively: OEM providers omit or rename columns. */
+object MediaCursorReader {
+
+    fun read(
+        cursor: Cursor,
+        kind: MediaQueryKind,
+        collectionUri: Uri
+    ): List<KindredMediaItem> {
+        val idIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_ID)
+        if (idIndex < 0) return emptyList()
+        val dateAddedIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_DATE_ADDED)
+        val dateTakenIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_DATE_TAKEN)
+        val nameIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_DISPLAY_NAME)
+        val sizeIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_SIZE)
+        val widthIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_WIDTH)
+        val heightIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_HEIGHT)
+        val mimeIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_MIME_TYPE)
+        val bucketIdIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_BUCKET_ID)
+        val bucketNameIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_BUCKET_NAME)
+        val relativeIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_RELATIVE_PATH)
+        val durationIndex = cursor.getColumnIndex(MediaStoreQueryPlanner.COLUMN_DURATION)
+
+        val items = mutableListOf<KindredMediaItem>()
+        while (cursor.moveToNext()) {
+            val id = cursor.getLong(idIndex)
+            if (id <= 0L) continue
+            val mime = mimeIndex.takeIf { it >= 0 }?.let { runCatching { cursor.getString(it) }.getOrNull() }
+            val isVideo = kind == MediaQueryKind.VIDEO || mime?.startsWith("video/") == true
+            val dateAddedSeconds = dateAddedIndex.takeIf { it >= 0 }
+                ?.let { runCatching { cursor.getLong(it) }.getOrNull() } ?: 0L
+            val dateTakenSeconds = dateTakenIndex.takeIf { it >= 0 }
+                ?.let { runCatching { cursor.getLong(it) }.getOrNull() } ?: 0L
+            val duration = if (isVideo && durationIndex >= 0) {
+                runCatching { cursor.getLong(durationIndex) }.getOrNull()?.takeIf { it > 0L }
+            } else {
+                null
+            }
+            items += KindredMediaItem(
+                id = id,
+                uri = ContentUris.withAppendedId(collectionUri, id),
+                type = if (isVideo) KindredMediaType.VIDEO else KindredMediaType.IMAGE,
+                durationMs = duration,
+                width = widthIndex.takeIf { it >= 0 }?.let { runCatching { cursor.getInt(it) }.getOrDefault(0) } ?: 0,
+                height = heightIndex.takeIf { it >= 0 }?.let { runCatching { cursor.getInt(it) }.getOrDefault(0) } ?: 0,
+                displayName = nameIndex.takeIf { it >= 0 }
+                    ?.let { runCatching { cursor.getString(it) }.getOrNull() }
+                    ?.takeIf { it.isNotBlank() },
+                sizeBytes = sizeIndex.takeIf { it >= 0 }
+                    ?.let { runCatching { cursor.getLong(it) }.getOrNull() }
+                    ?.takeIf { it > 0L },
+                dateAddedSeconds = dateAddedSeconds.takeIf { it > 0L } ?: dateTakenSeconds,
+                bucketId = bucketIdIndex.takeIf { it >= 0 }
+                    ?.let { runCatching { cursor.getLong(it) }.getOrNull() }
+                    ?.takeIf { it != 0L },
+                bucketName = bucketNameIndex.takeIf { it >= 0 }
+                    ?.let { runCatching { cursor.getString(it) }.getOrNull() }
+                    ?.takeIf { it.isNotBlank() },
+                relativePath = relativeIndex.takeIf { it >= 0 }
+                    ?.let { runCatching { cursor.getString(it) }.getOrNull() }
+                    ?.takeIf { it.isNotBlank() }
+            )
+        }
+        return items
+    }
+
+    /** Newest first, deduplicated across volumes. */
+    fun mergeNewestFirst(batches: List<List<KindredMediaItem>>): List<KindredMediaItem> =
+        batches.flatten()
+            .distinctBy { it.uri }
+            .sortedWith(
+                compareByDescending<KindredMediaItem> { it.dateAddedSeconds }
+                    .thenByDescending { it.id }
+            )
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Albums derived from real rows                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+
+/**
+ * Builds the album menu from the media that actually exists, so an album can never be shown while
+ * being empty. `Recents` is the "All" view (photos and videos), `Photos` and `Videos` filter by
+ * type, and every MediaStore bucket becomes an album.
+ */
+object DeviceMediaAlbums {
+
+    private const val CAMERA = "Camera"
+    private const val SCREENSHOTS = "Screenshots"
+    private const val DOWNLOADS = "Download"
+    private val REDUNDANT_BUCKET_NAMES = setOf("Videos", "Video", "Photos", "Images", "Recents")
+
+    fun build(items: List<KindredMediaItem>): List<MediaAlbum> {
+        if (items.isEmpty()) return emptyList()
+        val photos = items.count { !it.isVideo }
+        val videos = items.count { it.isVideo }
+
+        val albums = mutableListOf<MediaAlbum>()
+        albums += MediaAlbum.recents.copy(count = items.size)
+        val cameraCount = items.count { isCamera(it) }
+        if (cameraCount > 0) albums += MediaAlbum.camera.copy(count = cameraCount)
+        if (photos > 0) albums += MediaAlbum.photos.copy(count = photos)
+        if (videos > 0) albums += MediaAlbum.videos.copy(count = videos)
+        val screenshots = items.count { isScreenshot(it) }
+        if (screenshots > 0) albums += MediaAlbum.screenshots.copy(count = screenshots)
+        val downloads = items.count { isDownload(it) }
+        if (downloads > 0) albums += MediaAlbum.downloads.copy(count = downloads)
+
+        items.groupBy { it.bucketId }
+            .entries
+            .filter { (bucketId, rows) -> bucketId != null && rows.isNotEmpty() }
+            .filterNot { (_, rows) -> rows.all { isCamera(it) || isScreenshot(it) || isDownload(it) } }
+            // Buckets literally named "Videos"/"Photos" would duplicate the type filters above.
+            .filterNot { (_, rows) -> bucketNameOf(rows) in REDUNDANT_BUCKET_NAMES }
+            .sortedByDescending { it.value.size }
+            .forEach { (bucketId, rows) ->
+                albums += MediaAlbum.forBucket(
+                    bucketId = bucketId!!,
+                    name = bucketNameOf(rows),
+                    count = rows.size
+                )
+            }
+        return albums.distinctBy { it.id }
+    }
+
+    fun filter(items: List<KindredMediaItem>, albumId: String?): List<KindredMediaItem> {
+        if (albumId == null) return items
+        MediaAlbum.bucketIdOf(albumId)?.let { bucketId ->
+            return items.filter { it.bucketId == bucketId }
+        }
+        return when (albumId) {
+            MediaAlbum.VIDEOS -> items.filter { it.isVideo }
+            MediaAlbum.PHOTOS -> items.filter { !it.isVideo }
+            MediaAlbum.CAMERA -> items.filter { isCamera(it) }
+            MediaAlbum.SCREENSHOTS -> items.filter { isScreenshot(it) }
+            MediaAlbum.DOWNLOADS -> items.filter { isDownload(it) }
+            MediaAlbum.RECENTS -> items
+            else -> items
+        }
+    }
+
+    private fun bucketNameOf(rows: List<KindredMediaItem>): String {
+        rows.firstNotNullOfOrNull { it.bucketName?.takeIf { name -> name.isNotBlank() } }?.let { return it }
+        val relative = rows.firstNotNullOfOrNull { it.relativePath?.takeIf { path -> path.isNotBlank() } }
+        return relative?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Album"
+    }
+
+    private fun isCamera(item: KindredMediaItem): Boolean {
+        val relative = item.relativePath.orEmpty()
+        if (relative.startsWith("DCIM/Camera", ignoreCase = true)) return true
+        return item.bucketName?.equals(CAMERA, ignoreCase = true) == true
+    }
+
+    private fun isScreenshot(item: KindredMediaItem): Boolean {
+        val relative = item.relativePath.orEmpty()
+        if (relative.contains("Screenshot", ignoreCase = true)) return true
+        return item.bucketName?.contains("Screenshot", ignoreCase = true) == true
+    }
+
+    private fun isDownload(item: KindredMediaItem): Boolean {
+        val relative = item.relativePath.orEmpty()
+        if (relative.startsWith(DOWNLOADS, ignoreCase = true)) return true
+        return item.bucketName?.contains(DOWNLOADS, ignoreCase = true) == true
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* MediaStore-backed implementation                                                              */
+/* --------------------------------------------------------------------------------------------- */
+
+/**
+ * MediaStore-backed source. Queries image and video tables separately on every external volume,
+ * caches the merged result briefly, and pages albums from that cache so album counts, the grid and
+ * `Next` always agree.
+ */
+class MediaStoreDeviceMediaSource(
+    private val context: Context,
+    private val sdkInt: Int = Build.VERSION.SDK_INT
+) : DeviceMediaSource {
+
+    private val resolver: ContentResolver get() = context.contentResolver
+    private val cacheMutex = Mutex()
+
+    @Volatile
+    private var cachedItems: List<KindredMediaItem>? = null
+
+    @Volatile
+    private var cachedAtMs: Long = 0L
+
+    @Volatile
+    private var lastQueryFailed: Boolean = false
+
+    private var cachedVolumes: List<String> = emptyList()
+
+    override suspend fun loadAlbums(): List<MediaAlbum> {
+        val items = loadAllItems()
+        return DeviceMediaAlbums.build(items)
     }
 
     override suspend fun loadMedia(
         albumId: String,
         limit: Int,
         offset: Int
-    ): List<KindredMediaItem> = withContext(Dispatchers.IO) {
+    ): List<KindredMediaItem> {
         val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
         val safeOffset = offset.coerceAtLeast(0)
-        val projection = mediaProjection()
-        val args = albumSelectionArgs(albumId)
-        val selection = albumSelection(albumId)
-        val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC LIMIT $safeLimit OFFSET $safeOffset"
-        val items = mutableListOf<KindredMediaItem>()
+        val items = DeviceMediaAlbums.filter(loadAllItems(), albumId)
+        if (items.isEmpty()) return emptyList()
+        return items.drop(safeOffset).take(safeLimit)
+    }
 
-        runCatching {
-            resolver.query(collectionUri(), projection, selection, args, sortOrder)?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-                val typeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-                val durationIndex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.Files.FileColumns.DURATION)
-                } else -1
-                val widthIndex = cursor.getColumnIndex(MediaStore.Files.FileColumns.WIDTH)
-                val heightIndex = cursor.getColumnIndex(MediaStore.Files.FileColumns.HEIGHT)
-                val nameIndex = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                val sizeIndex = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+    /** True when the last load failed entirely (used by the UI to offer a retry). */
+    fun lastQueryFailed(): Boolean = lastQueryFailed
 
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idIndex)
-                    val isVideo = cursor.getInt(typeIndex) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                    val duration = if (isVideo && durationIndex >= 0) cursor.getLong(durationIndex) else null
-                    items += KindredMediaItem(
-                        id = id,
-                        uri = ContentUris.withAppendedId(collectionUri(), id),
-                        type = if (isVideo) KindredMediaType.VIDEO else KindredMediaType.IMAGE,
-                        durationMs = duration?.takeIf { it > 0L },
-                        width = if (widthIndex >= 0) cursor.getInt(widthIndex) else 0,
-                        height = if (heightIndex >= 0) cursor.getInt(heightIndex) else 0,
-                        displayName = if (nameIndex >= 0) cursor.getString(nameIndex) else null,
-                        sizeBytes = if (sizeIndex >= 0) cursor.getLong(sizeIndex).takeIf { it > 0L } else null
-                    )
-                }
-            }
+    override suspend fun refresh() {
+        cacheMutex.withLock {
+            cachedItems = null
+            cachedAtMs = 0L
+            // A volume can be mounted/unmounted while the grant changes; re-resolve it too.
+            cachedVolumes = emptyList()
         }
-        items
+    }
+
+    override fun persistSelectionAccess(uri: Uri) {
+        runCatching {
+            resolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
     }
 
     override suspend fun readMedia(uri: Uri): KindredMediaItem? = withContext(Dispatchers.IO) {
@@ -240,9 +539,8 @@ class MediaStoreDeviceMediaSource(private val context: Context) : DeviceMediaSou
             }
         }
 
-        val id = runCatching { ContentUris.parseId(uri) }.getOrDefault(-System.currentTimeMillis())
         KindredMediaItem(
-            id = id,
+            id = stableIdFor(uri),
             uri = uri,
             type = if (isVideo) KindredMediaType.VIDEO else KindredMediaType.IMAGE,
             durationMs = durationMs?.takeIf { it > 0L },
@@ -253,72 +551,67 @@ class MediaStoreDeviceMediaSource(private val context: Context) : DeviceMediaSou
         )
     }
 
-    private fun collectionUri(): Uri = MediaStore.Files.getContentUri("external")
+    private suspend fun loadAllItems(): List<KindredMediaItem> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        cachedItems?.takeIf { now - cachedAtMs <= CACHE_TTL_MS }?.let { return@withContext it }
 
-    private fun typeClause(): String =
-        "(${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (" +
-            "${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, " +
-            "${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}))"
+        cacheMutex.withLock {
+            cachedItems?.takeIf { System.currentTimeMillis() - cachedAtMs <= CACHE_TTL_MS }
+                ?.let { return@withLock it }
 
-    private fun albumSelection(albumId: String): String {
-        val type = typeClause()
-        val bucketId = MediaAlbum.bucketIdOf(albumId)
-        if (bucketId != null) {
-            return "$type AND ${MediaStore.Images.ImageColumns.BUCKET_ID} = ?"
-        }
-        val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        return when (albumId) {
-            MediaAlbum.VIDEOS ->
-                "$type AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}"
-            MediaAlbum.CAMERA -> if (hasRelativePath) {
-                "$type AND (${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE 'DCIM/Camera/%' " +
-                    "OR LOWER(${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME}) = 'camera')"
+            val volumes = if (cachedVolumes.isEmpty()) {
+                MediaStoreQueryPlanner.volumes(context, sdkInt).also { cachedVolumes = it }
             } else {
-                "$type AND LOWER(${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME}) = 'camera'"
+                cachedVolumes
             }
-            MediaAlbum.SCREENSHOTS -> if (hasRelativePath) {
-                "$type AND (${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE 'DCIM/Screenshots/%' " +
-                    "OR LOWER(${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME}) LIKE '%screenshot%')"
-            } else {
-                "$type AND LOWER(${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME}) LIKE '%screenshot%'"
+            val specs = MediaStoreQueryPlanner.specs(
+                albumsToLoad = listOf(MediaAlbum.RECENTS),
+                sdkInt = sdkInt,
+                volumes = volumes
+            )
+            val batches = mutableListOf<List<KindredMediaItem>>()
+            val errors = mutableListOf<Throwable>()
+            specs.forEach { spec ->
+                val rows = runCatching {
+                    resolver.query(
+                        spec.collectionUri,
+                        spec.projection,
+                        spec.selection,
+                        spec.selectionArgs,
+                        spec.sortOrder
+                    )?.use { cursor -> MediaCursorReader.read(cursor, spec.kind, spec.collectionUri) }
+                        ?: throw IllegalStateException("MediaStore returned no cursor for ${spec.kind} on ${spec.volume}")
+                }.getOrElse { err ->
+                    errors += err
+                    emptyList()
+                }
+                if (rows.isNotEmpty()) batches += rows
             }
-            MediaAlbum.DOWNLOADS -> if (hasRelativePath) {
-                "$type AND ${MediaStore.Files.FileColumns.RELATIVE_PATH} LIKE 'Download/%'"
-            } else {
-                "$type AND LOWER(${MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME}) LIKE '%download%'"
+
+            val merged = MediaCursorReader.mergeNewestFirst(batches)
+            // Only report a hard failure when nothing at all could be read; a single broken volume
+            // must never blank a gallery that another volume answered for.
+            lastQueryFailed = merged.isEmpty() && errors.isNotEmpty()
+            if (merged.isEmpty() && errors.isNotEmpty()) {
+                throw MediaQueryException(
+                    "Could not read your photo library (${errors.first().message ?: "MediaStore error"}).",
+                    errors.first()
+                )
             }
-            else -> type
+            cachedItems = merged
+            cachedAtMs = System.currentTimeMillis()
+            merged
         }
     }
 
-    private fun albumSelectionArgs(albumId: String): Array<String>? =
-        MediaAlbum.bucketIdOf(albumId)?.let { arrayOf(it.toString()) }
-
-    private fun mediaProjection(): Array<String> = buildList {
-        add(MediaStore.Files.FileColumns._ID)
-        add(MediaStore.Files.FileColumns.MEDIA_TYPE)
-        add(MediaStore.Files.FileColumns.DISPLAY_NAME)
-        add(MediaStore.Files.FileColumns.SIZE)
-        add(MediaStore.Files.FileColumns.WIDTH)
-        add(MediaStore.Files.FileColumns.HEIGHT)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            add(MediaStore.Files.FileColumns.DURATION)
-        }
-    }.toTypedArray()
-
-    private fun isCameraPath(relativePath: String, bucketName: String): Boolean =
-        relativePath.startsWith("DCIM/Camera", ignoreCase = true) || bucketName.equals("Camera", ignoreCase = true)
-
-    private fun isScreenshotPath(relativePath: String, bucketName: String): Boolean =
-        relativePath.contains("Screenshots", ignoreCase = true) ||
-            bucketName.contains("Screenshot", ignoreCase = true)
-
-    private fun isDownloadsPath(relativePath: String, bucketName: String): Boolean =
-        relativePath.startsWith("Download", ignoreCase = true) ||
-            bucketName.contains("Download", ignoreCase = true)
+    private fun stableIdFor(uri: Uri): Long {
+        val parsed = runCatching { ContentUris.parseId(uri) }.getOrNull()
+        if (parsed != null && parsed > 0L) return parsed
+        return abs(uri.toString().hashCode()).toLong().coerceAtLeast(1L)
+    }
 
     companion object {
         const val MAX_PAGE_SIZE = 120
-        private const val MAX_ALBUM_SCAN_ROWS = 6_000
+        private const val CACHE_TTL_MS = 20_000L
     }
 }

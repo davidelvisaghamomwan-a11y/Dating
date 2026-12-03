@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -87,6 +88,7 @@ import coil.request.ImageRequest
 import com.example.data.AndroidMediaAccessChecker
 import com.example.data.DeviceMediaSource
 import com.example.data.MediaAccessChecker
+import com.example.data.MediaQueryException
 import com.example.data.MediaStoreDeviceMediaSource
 import com.example.model.KindredMediaItem
 import com.example.model.MediaAlbum
@@ -96,6 +98,7 @@ import com.example.model.MediaSelectionRejection
 import com.example.model.MediaSelectionState
 import com.example.model.PostMediaRules
 import com.example.util.VideoClipHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -117,7 +120,9 @@ private sealed interface PickerState {
     data class Ready(
         val albums: List<MediaAlbum>,
         val items: List<KindredMediaItem>,
-        val endReached: Boolean
+        val endReached: Boolean,
+        /** A query failed but gave us nothing: offer a retry instead of a dead empty grid. */
+        val queryFailed: Boolean = false
     ) : PickerState
     data class Failure(val message: String) : PickerState
 }
@@ -152,6 +157,7 @@ fun KindredMediaPicker(
     var hasAccess by remember { mutableStateOf(checker.canReadMedia()) }
     var partialAccess by remember { mutableStateOf(checker.hasPartialAccess() && !checker.hasFullAccess()) }
     var permissionDenied by remember { mutableStateOf(false) }
+    var permissionRequests by remember { mutableStateOf(0) }
     var state by remember { mutableStateOf<PickerState>(PickerState.Loading) }
     var selectedAlbumId by remember { mutableStateOf(initialAlbumId ?: MediaAlbum.RECENTS) }
     var selection by remember(maxSelection, mode) {
@@ -170,11 +176,30 @@ fun KindredMediaPicker(
 
     val gridState: LazyGridState = rememberLazyGridState()
 
+    fun syncAccessState(): Boolean {
+        val previous = hasAccess
+        hasAccess = checker.canReadMedia()
+        partialAccess = checker.hasPartialAccess() && !checker.hasFullAccess()
+        return hasAccess != previous || (hasAccess && partialAccess)
+    }
+
+    fun reloadMedia(refreshCache: Boolean = true) {
+        // Re-read the real grant first: the user may have changed it in system settings.
+        syncAccessState()
+        scope.launch {
+            if (refreshCache) source.refresh()
+            reloadKey++
+        }
+    }
+
     DisposableEffect(lifecycleOwner, checker) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasAccess = checker.canReadMedia()
-                partialAccess = checker.hasPartialAccess() && !checker.hasFullAccess()
+                // Returning from system settings (or the picker) may have changed the grant.
+                if (syncAccessState()) {
+                    permissionDenied = false
+                    reloadMedia()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -184,10 +209,11 @@ fun KindredMediaPicker(
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        hasAccess = checker.canReadMedia()
-        partialAccess = checker.hasPartialAccess() && !checker.hasFullAccess()
+        permissionRequests++
+        // A request is not a grant: always re-read the real grant state afterwards.
+        syncAccessState()
         permissionDenied = !hasAccess
-        reloadKey++
+        reloadMedia()
     }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
@@ -195,8 +221,23 @@ fun KindredMediaPicker(
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val mapped = uris.mapNotNull { uri -> runCatching { source.readMedia(uri) }.getOrNull() }
-            if (mapped.isNotEmpty()) onMediaSelected(mapped.take(maxSelection))
+            val mapped = mutableListOf<KindredMediaItem>()
+            var failed = 0
+            uris.forEach { uri ->
+                // Photo Picker grants are per-session on many OEM builds; extend where allowed so
+                // preparation and upload keep access to the exact URI the user picked.
+                runCatching { source.persistSelectionAccess(uri) }
+                val item = runCatching { source.readMedia(uri) }.getOrNull()
+                if (item != null) mapped += item else failed++
+            }
+            if (mapped.isNotEmpty()) {
+                limitNotice = if (failed > 0) {
+                    "$failed selected item${if (failed == 1) "" else "s"} could not be read. The rest were kept."
+                } else null
+                onMediaSelected(mapped.take(maxSelection))
+            } else {
+                limitNotice = "Could not read the selected media. Choose it again or allow photo access."
+            }
         }
     }
 
@@ -264,12 +305,18 @@ fun KindredMediaPicker(
             val albums = source.loadAlbums()
             val page = source.loadMedia(selectedAlbumId, PAGE_SIZE, 0)
             PickerState.Ready(
-                albums = albums.ifEmpty {
-                    listOf(MediaAlbum.recents, MediaAlbum.camera, MediaAlbum.videos, MediaAlbum.screenshots, MediaAlbum.downloads)
-                },
+                // Albums come only from real rows; a static album list would recreate the
+                // "Videos album shown but empty" report when a query returns nothing.
+                albums = albums.ifEmpty { listOf(MediaAlbum.recents) },
                 items = page,
-                endReached = page.size < PAGE_SIZE
+                endReached = page.size < PAGE_SIZE,
+                queryFailed = page.isEmpty() &&
+                    (source as? MediaStoreDeviceMediaSource)?.lastQueryFailed() == true
             )
+        } catch (e: MediaQueryException) {
+            PickerState.Failure(e.message ?: "Could not read photos and videos on this device.")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             PickerState.Failure(e.localizedMessage ?: "Could not load your media.")
         }
@@ -360,6 +407,7 @@ fun KindredMediaPicker(
                 canProceed = selection.canProceed,
                 onDismiss = onDismiss,
                 onOpenSettings = onOpenSettings,
+                onRefresh = { reloadMedia() },
                 onNext = {
                     if (mode == MediaPickerMode.STORY) {
                         deliver(selection.selected.take(1))
@@ -383,7 +431,10 @@ fun KindredMediaPicker(
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f).testTag("media_picker_partial_access")
                     )
-                    TextButton(onClick = { permissionsLauncher.launch(checker.requiredPermissions()) }) {
+                    TextButton(
+                        onClick = { permissionsLauncher.launch(checker.requiredPermissions()) },
+                        modifier = Modifier.testTag("media_picker_partial_allow_full")
+                    ) {
                         Text("Allow full access", color = PickerPrimaryText, fontSize = 12.sp)
                     }
                 }
@@ -414,13 +465,18 @@ fun KindredMediaPicker(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (val current = state) {
                     PickerState.Loading -> PickerCenteredMessage {
-                        CircularProgressIndicator(color = PickerPrimaryText, strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            color = PickerPrimaryText,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.testTag("media_picker_loading")
+                        )
                     }
 
                     PickerState.NeedsPermission -> PickerPermissionState(
-                        permanentlyDenied = permissionDenied,
+                        permanentlyDenied = permissionDenied && permissionRequests >= 2,
                         partialAccess = partialAccess,
                         onRequestAccess = { permissionsLauncher.launch(checker.requiredPermissions()) },
+                        onRetryAccess = { reloadMedia() },
                         onOpenAppSettings = {
                             runCatching {
                                 context.startActivity(
@@ -445,7 +501,10 @@ fun KindredMediaPicker(
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(12.dp))
-                        OutlinedButton(onClick = { reloadKey++ }) { Text("Try again") }
+                        OutlinedButton(
+                            onClick = { reloadMedia() },
+                            modifier = Modifier.testTag("media_picker_failure_retry")
+                        ) { Text("Try again") }
                     }
 
                     is PickerState.Ready -> {
@@ -521,7 +580,8 @@ fun KindredMediaPicker(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(220.dp),
+                                                .height(260.dp)
+                                                .testTag("media_picker_empty_state"),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
@@ -535,10 +595,52 @@ fun KindredMediaPicker(
                                             Text("No photos or videos", color = PickerPrimaryText, fontWeight = FontWeight.SemiBold)
                                             Spacer(Modifier.height(4.dp))
                                             Text(
-                                                text = "Try another album",
+                                                text = if (current.queryFailed) {
+                                                    "Your library could not be read. Tap refresh to try again."
+                                                } else if (partialAccess) {
+                                                    "Kindred can only see the photos you shared. Allow full access or pick with Android."
+                                                } else {
+                                                    "Try another album"
+                                                },
                                                 color = PickerSecondaryText,
-                                                fontSize = 13.sp
+                                                fontSize = 13.sp,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 24.dp)
                                             )
+                                            Spacer(Modifier.height(8.dp))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { reloadMedia() },
+                                                    modifier = Modifier.testTag("media_picker_retry")
+                                                ) {
+                                                    Text("Refresh", color = PickerPrimaryText)
+                                                }
+                                                if (partialAccess) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            permissionsLauncher.launch(checker.requiredPermissions())
+                                                        },
+                                                        modifier = Modifier.testTag("media_picker_empty_allow_full")
+                                                    ) {
+                                                        Text("Allow full access", color = PickerPrimaryText)
+                                                    }
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        systemPickerLauncher.launch(
+                                                            PickVisualMediaRequest(
+                                                                ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                                            )
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("media_picker_empty_system_picker")
+                                                ) {
+                                                    Text("Android picker", color = PickerPrimaryText)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -593,6 +695,7 @@ private fun PickerHeader(
     canProceed: Boolean,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRefresh: () -> Unit,
     onNext: () -> Unit
 ) {
     Row(
@@ -624,6 +727,18 @@ private fun PickerHeader(
                 .padding(start = 6.dp)
                 .testTag("media_picker_title")
         )
+
+        IconButton(
+            onClick = onRefresh,
+            modifier = Modifier.testTag("media_picker_refresh")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = "Refresh media",
+                tint = PickerPrimaryText,
+                modifier = Modifier.size(22.dp)
+            )
+        }
 
         if (mode == MediaPickerMode.STORY) {
             IconButton(
@@ -786,64 +901,38 @@ private fun MediaThumbnailTile(
             .clickable(onClick = onClick)
             .testTag("media_picker_item_${item.id}")
     ) {
-        if (item.isVideo) {
-            val bitmap by androidx.compose.runtime.produceState<Bitmap?>(
-                initialValue = null,
-                key1 = item.uri,
-                key2 = THUMBNAIL_PX
-            ) {
-                value = loadVideoThumbnail(context, item.uri, THUMBNAIL_PX)
-            }
-            if (bitmap != null) {
-                androidx.compose.foundation.Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = item.displayName ?: "Video",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("media_picker_thumbnail_container_${item.id}")
+        ) {
+            if (item.isVideo) {
+                VideoThumbnail(context = context, item = item)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Videocam,
                         contentDescription = null,
-                        tint = PickerSecondaryText,
-                        modifier = Modifier.size(22.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = item.formattedDuration ?: "0:00",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        modifier = Modifier.testTag("media_picker_duration_${item.id}")
                     )
                 }
+            } else {
+                MediaImageThumbnail(context = context, item = item, modifier = Modifier.fillMaxSize())
             }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Videocam,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(10.dp)
-                )
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = item.formattedDuration ?: "0:00",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    modifier = Modifier.testTag("media_picker_duration_${item.id}")
-                )
-            }
-        } else {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(item.uri)
-                    .size(THUMBNAIL_PX)
-                    .crossfade(120)
-                    .build(),
-                contentDescription = item.displayName ?: "Photo",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
         }
 
         if (selectionMode) {
@@ -888,6 +977,7 @@ private fun PickerPermissionState(
     permanentlyDenied: Boolean,
     partialAccess: Boolean,
     onRequestAccess: () -> Unit,
+    onRetryAccess: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onUseSystemPicker: () -> Unit
 ) {
@@ -934,12 +1024,131 @@ private fun PickerPermissionState(
         }
         Spacer(Modifier.height(4.dp))
         TextButton(
+            onClick = onRetryAccess,
+            modifier = Modifier.testTag("media_picker_permission_retry")
+        ) {
+            Text("I already allowed access", color = PickerSecondaryText, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(4.dp))
+        TextButton(
             onClick = onUseSystemPicker,
             modifier = Modifier.testTag("media_picker_system_picker")
         ) {
             Text("Use Android photo picker", color = PickerSecondaryText, fontSize = 13.sp)
         }
     }
+}
+
+/** Real video frame thumbnail, decoded through MediaStore with a MediaMetadataRetriever fallback. */
+@Composable
+private fun VideoThumbnail(context: Context, item: KindredMediaItem) {
+    val bitmap by androidx.compose.runtime.produceState<Bitmap?>(
+        initialValue = null,
+        key1 = item.uri,
+        key2 = THUMBNAIL_PX
+    ) {
+        value = loadVideoThumbnail(context, item.uri, THUMBNAIL_PX)
+    }
+    val frame = bitmap
+    if (frame != null) {
+        androidx.compose.foundation.Image(
+            bitmap = frame.asImageBitmap(),
+            contentDescription = item.displayName ?: "Video",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("media_picker_thumbnail_${item.id}")
+        )
+    } else {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.Videocam,
+                contentDescription = null,
+                tint = PickerSecondaryText,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Real photo thumbnail with two independent decoders: Coil first, then MediaStore's own thumbnail
+ * API. A failed decode shows an icon instead of a silently blank tile.
+ */
+@Composable
+private fun MediaImageThumbnail(
+    context: Context,
+    item: KindredMediaItem,
+    modifier: Modifier = Modifier
+) {
+    var loadFailed by remember(item.uri) { mutableStateOf(false) }
+
+    if (!loadFailed) {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(item.uri)
+                .size(THUMBNAIL_PX)
+                .crossfade(120)
+                .build(),
+            contentDescription = item.displayName ?: "Photo",
+            contentScale = ContentScale.Crop,
+            modifier = modifier.testTag("media_picker_thumbnail_${item.id}"),
+            onError = { loadFailed = true }
+        )
+        return
+    }
+
+    val bitmap by androidx.compose.runtime.produceState<Bitmap?>(
+        initialValue = null,
+        key1 = item.uri,
+        key2 = THUMBNAIL_PX
+    ) {
+        value = loadImageThumbnail(context, item.uri, THUMBNAIL_PX)
+    }
+    if (bitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = item.displayName ?: "Photo",
+            contentScale = ContentScale.Crop,
+            modifier = modifier.testTag("media_picker_thumbnail_${item.id}")
+        )
+    } else {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.PhotoLibrary,
+                contentDescription = null,
+                tint = PickerSecondaryText,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+private suspend fun loadImageThumbnail(
+    context: Context,
+    uri: Uri,
+    sizePx: Int
+): Bitmap? = withContext(Dispatchers.IO) {
+    val key = "image:$uri@$sizePx"
+    videoThumbnailCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+
+    val bitmap = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
+        } else {
+            null
+        }
+    }.getOrNull() ?: runCatching {
+        val options = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = 4
+        }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            android.graphics.BitmapFactory.decodeStream(stream, null, options)
+        }
+    }.getOrNull()
+
+    if (bitmap != null) videoThumbnailCache.put(key, bitmap)
+    bitmap
 }
 
 private val videoThumbnailCache = object : LruCache<String, Bitmap>(24) {

@@ -373,7 +373,8 @@ private fun MainKindredApp(
                     geoService = geoService,
                     currentUserId = user.uid,
                     userEmail = user.email,
-                    defaultDisplayName = user.displayName
+                    defaultDisplayName = user.displayName,
+                    profilePhotoCache = com.example.util.ProfilePhotoPersistence.Cache(app)
                 ).apply {
                     hydrateActivityPrefs(app)
                 }
