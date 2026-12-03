@@ -16,6 +16,41 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Runs before anything else. The debug keystore is never used to sign a release APK.
+      # On main, missing or unusable release signing fails the run immediately.
+      # On other branches, only the debug APK is built and no release APK is produced.
+      - name: Verify release signing secrets
+        id: release_signing
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+        run: |
+          available=true
+          problem=""
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            problem="secret RELEASE_KEYSTORE_BASE64 is missing"
+          elif [ -z "$RELEASE_STORE_PASSWORD" ]; then
+            problem="secret RELEASE_STORE_PASSWORD is missing"
+          else
+            check_keystore="$RUNNER_TEMP/release-check.jks"
+            if ! { printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$check_keystore"; } 2>/dev/null; then
+              problem="RELEASE_KEYSTORE_BASE64 is not valid base64"
+            elif ! keytool -list -keystore "$check_keystore" -storepass "$RELEASE_STORE_PASSWORD" >/dev/null 2>&1; then
+              problem="RELEASE_KEYSTORE_BASE64 is not a readable keystore, or RELEASE_STORE_PASSWORD is wrong"
+            fi
+            rm -f "$check_keystore"
+          fi
+
+          if [ -n "$problem" ]; then
+            available=false
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              echo "::error::Release signing is not configured: $problem. The public release APK cannot be built on main."
+              exit 1
+            fi
+            echo "::warning::Release signing is not configured on this branch ($problem). Only the debug APK is built; no release APK is produced."
+          fi
+          echo "available=$available" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -44,6 +79,7 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_SIGNING_AVAILABLE: ${{ steps.release_signing.outputs.available }}
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -54,19 +90,17 @@ jobs:
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ]; then
+          # The release keystore is written only when release signing was verified. There is no
+          # fallback to the debug keystore for release signing.
+          if [ "$RELEASE_SIGNING_AVAILABLE" = "true" ]; then
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
           else
             rm -f my-upload-key.jks
-            keytool -importkeystore \
-              -srckeystore debug.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
-              -destkeystore my-upload-key.jks -deststorepass android -destalias upload -destkeypass android -noprompt
-            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "Release signing unavailable: no release keystore written."
           fi
-          echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
 
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > /tmp/candidate-google-services.json
@@ -100,8 +134,20 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Build Release & Debug APKs
+        if: steps.release_signing.outputs.available == 'true'
         run: >
           gradle :app:assembleRelease :app:assembleDebug
+          --no-daemon --no-configuration-cache
+          -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          -Dorg.gradle.workers.max=2
+          --console=plain --stacktrace
+          -PKINDRED_GITHUB_REPO="${{ github.repository }}"
+          -PKINDRED_BUILD_NUMBER="${{ github.run_number }}"
+
+      - name: Build Debug APK only (release signing unavailable)
+        if: steps.release_signing.outputs.available != 'true'
+        run: >
+          gradle :app:assembleDebug
           --no-daemon --no-configuration-cache
           -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
           -Dorg.gradle.workers.max=2
@@ -116,20 +162,7 @@ jobs:
           path: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
-      - name: Publish Direct APK Release
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="build-${{ github.run_number }}"
-          cp app/build/outputs/apk/release/app-release.apk kindred-release.apk
-          cp app/build/outputs/apk/debug/app-debug.apk kindred-debug.apk
-          gh release create "$TAG" kindred-release.apk kindred-debug.apk \
-            --latest \
-            --title "Kindred APK #${{ github.run_number }}" \
-            --notes "Consistently signed release APK (kindred-release.apk) and debug APK for Kindred Build #${{ github.run_number }}."
+          if-no-files-found: ${{ steps.release_signing.outputs.available == 'true' && 'error' || 'warn' }}
 
       - name: Run unit tests
         run: >
@@ -148,3 +181,20 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
+
+      # Publishing is the last step, and it runs only when every earlier step in this job has
+      # succeeded (success() fails the step if any build, test, or artifact step failed) AND the
+      # run is on main. Verification branches still build and test, but never create a public
+      # Release. No continue-on-error here: a failed release must fail the run.
+      - name: Publish Direct APK Release
+        if: success() && github.ref == 'refs/heads/main' && steps.release_signing.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          cp app/build/outputs/apk/release/app-release.apk kindred-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk kindred-debug.apk
+          gh release create "$TAG" kindred-release.apk kindred-debug.apk \
+            --latest \
+            --title "Kindred APK #${{ github.run_number }}" \
+            --notes "Consistently signed release APK (kindred-release.apk) and debug APK for Kindred Build #${{ github.run_number }}."

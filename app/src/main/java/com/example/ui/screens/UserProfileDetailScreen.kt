@@ -124,6 +124,21 @@ private val StoryRingColors = listOf(
     Color(0xFFFBAA47)
 )
 
+/**
+ * Every renderable profile photo for the gallery, primary photo first, de-duplicated and capped at
+ * [KindredConstants.MAX_PROFILE_PHOTOS]. Unlike [PublicProfile.activeProfilePhotos], this does not
+ * reduce the list to the single avatar, so additional uploads are shown.
+ *
+ * Only formats the current media architecture delivers are kept: data images, Cloudinary delivery
+ * URLs and Cloudflare Worker `/media/public/` URLs. Legacy Firebase Storage URLs and `gs://`
+ * references are excluded, and so are malformed or private references, so they cannot appear as
+ * broken pages. This filter does not change the main avatar.
+ */
+internal fun profileGalleryPhotos(profile: PublicProfile): List<String> =
+    profile.allProfilePhotos()
+        .filter { com.example.util.ProfilePhotoAudit.isRenderablePublicProfilePhoto(it) }
+        .filterNot { com.example.util.ProfilePhotoAudit.isLegacyFirebaseStorageUrl(it) }
+
 private sealed interface UserProfileGridItem {
     val id: String
     val thumbnailUrl: String?
@@ -208,8 +223,9 @@ fun UserProfileDetailScreen(
         }
     }
 
+    // Gallery shows every uploaded profile photo, not just the single active avatar.
     val photos = remember(profile.userId, profile.photoDataUrl, profile.profilePhotos, canSeePhotos) {
-        if (canSeePhotos) profile.activeProfilePhotos() else emptyList()
+        if (canSeePhotos) profileGalleryPhotos(profile) else emptyList()
     }
     val visibleVideos = remember(videos, canSeeVideos) {
         if (canSeeVideos) videos else emptyList()
