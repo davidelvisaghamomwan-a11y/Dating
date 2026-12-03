@@ -226,6 +226,12 @@ fun AdminDashboardScreen(
                     text = { Text("Blue Tick (${verifications.size})", maxLines = 1) },
                     modifier = Modifier.testTag("admin_tab_verifications")
                 )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    text = { Text("Test Community", maxLines = 1) },
+                    modifier = Modifier.testTag("admin_test_community_tab")
+                )
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -520,7 +526,7 @@ fun AdminDashboardScreen(
                             }
                         }
 
-                        else -> {
+                        3 -> {
                             if (verifications.isEmpty()) {
                                 item(key = "admin_verifications_empty") {
                                     Box(
@@ -663,6 +669,15 @@ fun AdminDashboardScreen(
                                 }
                             }
                         }
+
+                        else -> {
+                            item(key = "admin_test_community") {
+                                val state = remember(allProfiles) {
+                                    buildTestCommunityDashboardState(allProfiles)
+                                }
+                                TestCommunityPanel(state = state)
+                            }
+                        }
                     }
                 }
             }
@@ -688,3 +703,127 @@ fun AdminDashboardScreen(
     }
 }
 
+/**
+ * Global Test Community — Phase 2 shell.
+ *
+ * Test accounts are flagged on the existing profile documents (`isTestAccount` / `testCommunityId`),
+ * so the counters here come from the profiles the dashboard already holds and every test account is
+ * kept out of the real-member figure. The controls stay disabled until the backend phases exist.
+ */
+internal data class TestCommunityDashboardState(
+    val testAccountCount: Int = 0,
+    val realMemberCount: Int = 0,
+    val testCommunityId: String? = null
+)
+
+internal fun buildTestCommunityDashboardState(profiles: List<PublicProfile>): TestCommunityDashboardState {
+    val testAccounts = profiles.filter { it.isTestAccount }
+    return TestCommunityDashboardState(
+        testAccountCount = testAccounts.size,
+        realMemberCount = profiles.size - testAccounts.size,
+        testCommunityId = testAccounts.mapNotNull { it.testCommunityId }.firstOrNull { it.isNotBlank() }
+    )
+}
+
+@Composable
+private fun TestCommunityPanel(state: TestCommunityDashboardState) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_test_community_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Global Test Community",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Test accounts are flagged on their own profile and are left out of the real member count. Nothing on this screen creates, verifies or deletes anything yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                Column {
+                    Text(
+                        text = state.testAccountCount.toString(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Test accounts",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column {
+                    Text(
+                        text = state.realMemberCount.toString(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Real members",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            state.testCommunityId?.let { communityId ->
+                Text(
+                    text = "Community id: $communityId",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            UnavailableTestCommunityAction(
+                title = "Generate 50 test accounts",
+                reason = "Not available yet — creating accounts needs server-side functions that are not deployed.",
+                tag = "admin_test_community_generate"
+            )
+            UnavailableTestCommunityAction(
+                title = "Start activity engine",
+                reason = "Not available yet — the scheduled activity engine needs a deployed backend.",
+                tag = "admin_test_community_activity"
+            )
+            UnavailableTestCommunityAction(
+                title = "Delete test community",
+                reason = "Not available yet — removing test accounts in bulk needs server-side functions that are not deployed.",
+                tag = "admin_test_community_delete"
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnavailableTestCommunityAction(title: String, reason: String, tag: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(
+            onClick = { },
+            enabled = false,
+            modifier = Modifier.testTag(tag)
+        ) {
+            Text(title)
+        }
+        Text(
+            text = reason,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}

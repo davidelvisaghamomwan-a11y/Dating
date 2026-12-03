@@ -21,7 +21,10 @@ data class PrivateUser(
     val exactLatitude: Double? = null,
     val exactLongitude: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    // Global Test Community markers. Absent means a real user: false / null.
+    val isTestAccount: Boolean = false,
+    val testCommunityId: String? = null
 )
 
 @Keep
@@ -64,7 +67,10 @@ data class PublicProfile(
     val isVerified: Boolean = false,
     val verifiedTier: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    // Global Test Community markers. Absent means a real user: false / null.
+    val isTestAccount: Boolean = false,
+    val testCommunityId: String? = null
 ) {
 
     fun allProfilePhotos(): List<String> =
