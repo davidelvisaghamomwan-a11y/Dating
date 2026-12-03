@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
@@ -971,7 +972,28 @@ fun ProfileScreen(
             items = photoViewerItems,
             initialIndex = startIndex,
             tileBounds = tileBounds,
-            onDismiss = { openedPhotoIndex = null }
+            onDismiss = { openedPhotoIndex = null },
+            onPageChanged = { openedPhotoIndex = it },
+            actions = { currentIndex ->
+                // Delete, like and comment live in the post dialog; open it for the photo on screen.
+                IconButton(
+                    onClick = {
+                        val currentKey = photoViewerItems.getOrNull(currentIndex)?.key
+                        val post = activeEntries
+                            .filterIsInstance<ProfileGridEntry.PostEntry>()
+                            .firstOrNull { it.key == currentKey }
+                            ?.post
+                        openedPhotoIndex = null
+                        if (post != null) selectedFeedPost = post
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Post options",
+                        tint = Color.White
+                    )
+                }
+            }
         )
     }
 

@@ -8,9 +8,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -132,7 +136,9 @@ fun PhotoViewerDialog(
     initialIndex: Int,
     tileBounds: TileBoundsRegistry,
     onDismiss: () -> Unit,
-    onPageChanged: (Int) -> Unit = {}
+    onPageChanged: (Int) -> Unit = {},
+    /** Optional controls drawn over the top-right corner; receives the photo currently shown. */
+    actions: @Composable (currentIndex: Int) -> Unit = {}
 ) {
     if (items.isEmpty()) return
     // Back press and scrim taps arrive here; the close animation runs inside the content.
@@ -147,7 +153,8 @@ fun PhotoViewerDialog(
             tileBounds = tileBounds,
             closeSignal = closeSignal,
             onFinished = onDismiss,
-            onPageChanged = onPageChanged
+            onPageChanged = onPageChanged,
+            actions = actions
         )
     }
 }
@@ -159,7 +166,8 @@ private fun PhotoViewerContent(
     tileBounds: TileBoundsRegistry,
     closeSignal: Int,
     onFinished: () -> Unit,
-    onPageChanged: (Int) -> Unit
+    onPageChanged: (Int) -> Unit,
+    actions: @Composable (currentIndex: Int) -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -356,6 +364,16 @@ private fun PhotoViewerContent(
                             }
                     )
                 }
+            }
+
+            // Top-right controls (e.g. Post options). Drawn above the pages, inside the system bars.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+                contentAlignment = Alignment.TopEnd
+            ) {
+                actions(index)
             }
         }
     }
