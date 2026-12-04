@@ -1408,7 +1408,6 @@ service cloud.firestore {
                        incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 40 &&
                        incoming().caption is string && incoming().caption.size() <= 300 &&
                        (!('authorPhoto' in incoming()) || (incoming().authorPhoto is string && incoming().authorPhoto.size() <= 180000)) &&
-                       (!('authorCountry' in incoming()) || (incoming().authorCountry is string && incoming().authorCountry.size() <= 80)) &&
                        (!('mediaDataUrl' in incoming()) || (incoming().mediaDataUrl is string && incoming().mediaDataUrl.size() <= 920000)) &&
                        (!('mediaStoragePath' in incoming()) || isValidStoragePath(incoming().mediaStoragePath)) &&
                        (!('thumbnailDataUrl' in incoming()) || (incoming().thumbnailDataUrl is string && incoming().thumbnailDataUrl.size() <= 180000)) &&
@@ -1421,7 +1420,7 @@ service cloud.firestore {
                        (!('savedByUids' in incoming()) || (incoming().savedByUids is list && incoming().savedByUids.size() <= 1000)) &&
                        (!('commentCount' in incoming()) || (incoming().commentCount is int && incoming().commentCount >= 0)) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'caption', 'mediaDurationSec', 'chunkCount', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'caption', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'caption', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
