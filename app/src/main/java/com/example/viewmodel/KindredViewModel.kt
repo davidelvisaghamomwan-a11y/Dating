@@ -629,11 +629,16 @@ class KindredViewModel(
             initialValue = null
         )
 
+    private data class IncomingCallContext(
+        val session: CallSession,
+        val match: MatchRecord,
+        val partnerId: String
+    )
+
     val globalIncomingCallAlert: StateFlow<IncomingCallAlert?> = combine(
         allMatchCallSessionsFlow,
-        matchesFlow,
-        allProfilesFlow
-    ) { sessions, matches, profiles ->
+        matchesFlow
+    ) { sessions, matches ->
         val ringing = sessions.firstOrNull { it.status == "RINGING" && it.calleeUid == currentUserId }
             ?: return@combine null
         val match = matches.firstOrNull { it.id == ringing.matchId }
@@ -645,15 +650,33 @@ class KindredViewModel(
         val partnerId = ringing.callerUid.takeIf { it.isNotBlank() }
             ?: match.participantUids.firstOrNull { it != currentUserId }
             ?: ""
-        val partnerProfile = profiles.firstOrNull { it.userId == partnerId }
-        val thread = MatchThreadItem(
-            match = match,
-            partnerId = partnerId,
-            partnerProfile = partnerProfile,
-            distanceKm = null
-        )
-        IncomingCallAlert(session = ringing, thread = thread)
-    }
+        if (partnerId.isBlank()) null else IncomingCallContext(ringing, match, partnerId)
+    }.distinctUntilChanged()
+        .flatMapLatest { callContext ->
+            if (callContext == null) {
+                flowOf(null)
+            } else {
+                repository.observeMyPublicProfile(callContext.partnerId)
+                    .map { profile ->
+                        val thread = MatchThreadItem(
+                            match = callContext.match,
+                            partnerId = callContext.partnerId,
+                            partnerProfile = profile,
+                            distanceKm = null
+                        )
+                        IncomingCallAlert(session = callContext.session, thread = thread)
+                    }
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        emit(
+                            IncomingCallAlert(
+                                session = callContext.session,
+                                thread = MatchThreadItem(callContext.match, callContext.partnerId, null, null)
+                            )
+                        )
+                    }
+            }
+        }
         .catch { error ->
             if (error is CancellationException) throw error
             emit(null)
@@ -1630,9 +1653,12 @@ class KindredViewModel(
 
             combine(
                 matchesFlow,
-                allProfilesFlow,
+                dashboardState,
                 blockingStateFlow
-            ) { matches, profiles, blocking ->
+            ) { matches, dashboard, blocking ->
+                val snapshot = (dashboard as? UiState.Success)?.data
+                val profiles = snapshot?.searchableProfiles.orEmpty().map { it.profile } +
+                    listOfNotNull(snapshot?.myProfile)
                 Triple(matches, profiles.associateBy { it.userId }, blocking.allBlockedIds)
             }
                 .catch { error ->
@@ -1692,8 +1718,11 @@ class KindredViewModel(
             val notifiedIncomingCallIds = mutableSetOf<String>()
             combine(
                 allMatchCallSessionsFlow,
-                allProfilesFlow
-            ) { sessions, profiles ->
+                dashboardState
+            ) { sessions, dashboard ->
+                val snapshot = (dashboard as? UiState.Success)?.data
+                val profiles = snapshot?.searchableProfiles.orEmpty().map { it.profile } +
+                    listOfNotNull(snapshot?.myProfile)
                 sessions to profiles.associateBy { it.userId }
             }
                 .catch { error ->
