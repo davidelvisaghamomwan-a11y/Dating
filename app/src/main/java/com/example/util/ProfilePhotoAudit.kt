@@ -173,6 +173,10 @@ object ProfilePhotoAudit {
     fun activeStoragePath(profile: PublicProfile?): String? =
         profile?.let { audit(it).activeStoragePath?.trim()?.takeIf { path -> path.isNotBlank() } }
 
+    /** Never normalize stored photo references unless a valid active image can be identified. */
+    fun canSafelyNormalizePhotoReferences(report: ProfilePhotoAuditReport): Boolean =
+        report.activePhotoUrl != null
+
     fun audit(profile: PublicProfile): ProfilePhotoAuditReport {
         val activeUrl = resolveActiveProfilePhoto(profile)
 
