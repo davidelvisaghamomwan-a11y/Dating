@@ -1509,7 +1509,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        isValidFeedPost(incoming()) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'caption', 'mediaType', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'caption', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'mediaUrls', 'mediaStoragePaths', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'caption', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'mediaUrls', 'mediaStoragePaths', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'isTestAccount', 'testCommunityId', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
