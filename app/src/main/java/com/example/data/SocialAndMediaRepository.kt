@@ -1212,6 +1212,7 @@ class SocialAndMediaRepository(
             }
             storiesCursor = snap.documents.lastOrNull()
             _hasMoreStories.value = snap.documents.size.toLong() >= STORY_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("stories_refresh", snap)
             val now = System.currentTimeMillis()
             val deleted = deletedStoryIdsFlow.value
             val allStories = snap.documents.mapNotNull { it.toStoryItemSafe() }
@@ -1786,6 +1787,7 @@ class SocialAndMediaRepository(
             }
             videoFeedCursor = snap.documents.lastOrNull()
             _hasMoreVideoFeed.value = snap.documents.size.toLong() >= VIDEO_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("videoPosts_refresh", snap)
             val deleted = deletedVideoPostIdsFlow.value
             val list = snap.documents.mapNotNull { it.toVideoPostSafe() }
                 .filter { it.id !in deleted }
@@ -2058,6 +2060,7 @@ class SocialAndMediaRepository(
                 query.get(Source.DEFAULT).await()
             }
             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("feedPosts_refresh", snap)
             val deleted = deletedFeedPostIdsFlow.value
             val list = snap.documents.mapNotNull { it.toFeedPostSafe() }
                 .filter {
