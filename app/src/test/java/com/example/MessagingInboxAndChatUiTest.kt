@@ -34,7 +34,7 @@ class MessagingInboxAndChatUiTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun messagingInbox_displaysUnreadCountsOnlineIndicatorsAndFilterTabs() {
+    fun messagingInbox_showsUsernamesActiveNowAndSearchableThreads() {
         val partner1 = PublicProfile(
             userId = "partner_1",
             displayName = "Sienna Miller",
@@ -80,7 +80,7 @@ class MessagingInboxAndChatUiTest {
                 Box(modifier = Modifier.size(412.dp, 915.dp)) {
                     MatchesAndChatScreen(
                         currentUserId = "me_1",
-                        myProfile = PublicProfile(userId = "me_1", displayName = "Me"),
+                        myProfile = PublicProfile(userId = "me_1", displayName = "Me", username = "kindreduser"),
                         matches = threads,
                         selectedMatchId = selectedMatchId,
                         messagesState = UiState.Success(emptyList()),
@@ -96,13 +96,14 @@ class MessagingInboxAndChatUiTest {
 
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("inbox_account_username").assertIsDisplayed()
         composeTestRule.onNodeWithTag("inbox_active_now").assertIsDisplayed()
         composeTestRule.onNodeWithTag("inbox_username_partner_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_2").assertIsDisplayed()
 
         // Test inbox filter input search query
-        composeTestRule.onNodeWithTag("inbox_filter_input").performTextInput("Sienna")
+        composeTestRule.onNodeWithTag("inbox_filter_input").performTextInput("siennamiller")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("match_card_match_1").assertIsDisplayed()
 
