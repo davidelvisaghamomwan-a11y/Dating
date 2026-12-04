@@ -240,6 +240,8 @@ fun HomeFeedScreen(
     onCreateStory: (() -> Unit)? = null,
     onLoadMoreStories: () -> Unit = {},
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
+    pendingFollowRequestIds: Set<String> = emptySet(),
+    blockedUserIds: Set<String> = emptySet(),
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
     currentUserId: String = myProfile?.userId ?: "",
@@ -387,9 +389,29 @@ fun HomeFeedScreen(
         (if (others.isNotEmpty()) others else validReels).take(15)
     }
 
-    val peopleToKnow = remember(suggestedProfiles, candidates) {
+    val suggestionPrefs = remember(context, currentUserId) {
+        context.getSharedPreferences("kindred_suggestion_preferences", Context.MODE_PRIVATE)
+    }
+    var dismissedSuggestionIds by remember(currentUserId) {
+        mutableStateOf(
+            suggestionPrefs.getStringSet("dismissed_$currentUserId", emptySet())
+                .orEmpty().toSet()
+        )
+    }
+    val peopleToKnow = remember(
+        suggestedProfiles, candidates, currentUserId, isFollowingUid,
+        pendingFollowRequestIds, blockedUserIds, dismissedSuggestionIds
+    ) {
         (if (suggestedProfiles.isNotEmpty()) suggestedProfiles else candidates)
-            .filter { it.profile.userId.isNotBlank() }
+            .filter { candidate ->
+                val uid = candidate.profile.userId.trim()
+                uid.isNotBlank() &&
+                    uid != currentUserId &&
+                    !isFollowingUid(uid) &&
+                    uid !in pendingFollowRequestIds &&
+                    uid !in blockedUserIds &&
+                    uid !in dismissedSuggestionIds
+            }
             .distinctBy { it.profile.userId }
             .take(20)
     }
@@ -847,6 +869,12 @@ fun HomeFeedScreen(
                                     peopleToKnow = peopleToKnow,
                                     activeOnlineCount = activeOnlineCount,
                                     isFollowingUid = isFollowingUid,
+                                    onDismissSuggestion = { uid ->
+                                        dismissedSuggestionIds = dismissedSuggestionIds + uid
+                                        suggestionPrefs.edit()
+                                            .putStringSet("dismissed_$currentUserId", dismissedSuggestionIds)
+                                            .apply()
+                                    },
                                     onOpenActiveUsers = onOpenActiveUsers,
                                     onOpenUserProfile = onOpenUserProfile,
                                     onToggleFollow = onToggleFollow
@@ -1158,6 +1186,7 @@ private fun SuggestedPeopleStrip(
     peopleToKnow: List<DiscoveryCandidate>,
     activeOnlineCount: Int,
     isFollowingUid: (String) -> Boolean,
+    onDismissSuggestion: (String) -> Unit,
     onOpenActiveUsers: () -> Unit,
     onOpenUserProfile: (PublicProfile) -> Unit,
     onToggleFollow: (PublicProfile) -> Unit
@@ -1240,6 +1269,33 @@ private fun SuggestedPeopleStrip(
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onToggleFollow(person) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("feed_add_friend_${person.userId}")
+                            ) {
+                                Text("Follow", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                            IconButton(
+                                onClick = { onDismissSuggestion(person.userId) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss suggestion",
+                                    tint = HomeCardSecondaryInk,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        /*
                         val followBtnLabel = if (isFollowingPerson) "Following" else "Follow"
                         FilledTonalButton(
                             onClick = { onToggleFollow(person) },
@@ -1250,6 +1306,7 @@ private fun SuggestedPeopleStrip(
                         ) {
                             Text(followBtnLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
+                        */
                     }
                 }
             }
