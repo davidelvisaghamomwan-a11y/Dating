@@ -2560,18 +2560,17 @@ class SocialAndMediaRepository(
             val now = System.currentTimeMillis()
             val archivedAt = Timestamp.now()
             val purgeAt = Timestamp((now + 30L * 24L * 60L * 60L * 1000L) / 1000L, 0)
-            ref.update(mapOf(
-                "status" to "ARCHIVED",
-                "archivedAt" to archivedAt,
-                "purgeAt" to purgeAt,
-                "authorCountry" to FieldValue.delete(),
-                "authorCity" to FieldValue.delete(),
-                "location" to FieldValue.delete(),
-                "latitude" to FieldValue.delete(),
-                "longitude" to FieldValue.delete(),
-                "geohash" to FieldValue.delete(),
-                "geoHash" to FieldValue.delete()
-            )).await()
+            val archivedData = (snap.data() ?: emptyMap()).toMutableMap()
+            listOf("authorCountry", "authorCity", "location", "locationLabel", "locationName", "locationTag", "locationTags", "latitude", "longitude", "lat", "lng", "gps", "gpsCoordinates", "coordinates", "geohash", "geoHash", "geohash3", "geohash4").forEach { archivedData.remove(it) }
+            archivedData["postId"] = cleanPostId
+            archivedData["status"] = "ARCHIVED"
+            archivedData["archivedAt"] = archivedAt
+            archivedData["purgeAt"] = purgeAt
+            val archiveRef = db.collection("users").document(uid).collection("archivedPosts").document(cleanPostId)
+            val batch = db.batch()
+            batch.set(archiveRef, archivedData)
+            batch.delete(ref)
+            batch.commit().await()
             deletedFeedPostIdsFlow.update { it + cleanPostId }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2584,15 +2583,14 @@ class SocialAndMediaRepository(
 
     fun observeArchivedFeedPosts(userId: String): Flow<List<FeedPost>> {
         if (userId.isBlank()) return flowOf(emptyList())
-        return db.collection("feedPosts").whereEqualTo("userId", userId)
-            .whereEqualTo("status", "ARCHIVED")
+        return db.collection("users").document(userId).collection("archivedPosts")
             .snapshots()
             .map { snap ->
                 FirestoreReadMonitor.recordSnapshot("feedPosts_archive", snap)
                 snap.documents.mapNotNull { it.toFeedPostSafe() }
                     .sortedByDescending { it.archivedAt ?: Timestamp(0, 0) }
             }
-            .catch { handleStreamError(it, OperationType.LIST, "feedPosts_archive", userId) }
+            .catch { handleStreamError(it, OperationType.LIST, "users/$userId/archivedPosts", userId) }
     }
 
     suspend fun restoreArchivedFeedPost(postId: String): Result<Unit> {
@@ -2600,16 +2598,24 @@ class SocialAndMediaRepository(
         if (id.isBlank()) return Result.failure(IllegalArgumentException("Post ID is missing."))
         return try {
             val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(id)
-            val snap = ref.get().await()
-            if (!snap.exists() || snap.getString("userId") != uid || snap.getString("status") != "ARCHIVED") {
+            val archiveRef = db.collection("users").document(uid).collection("archivedPosts").document(id)
+            val archiveSnap = archiveRef.get().await()
+            if (!archiveSnap.exists() || archiveSnap.getString("userId") != uid) {
                 return Result.failure(SecurityException("This archived post cannot be restored."))
             }
-            val purgeAt = snap.getTimestamp("purgeAt")?.toDate()?.time ?: 0L
+            val purgeAt = archiveSnap.getTimestamp("purgeAt")?.toDate()?.time ?: 0L
             if (purgeAt <= System.currentTimeMillis()) {
                 return Result.failure(IllegalStateException("This post's 30-day archive period has expired."))
             }
-            ref.update(mapOf("status" to "ACTIVE", "archivedAt" to FieldValue.delete(), "purgeAt" to FieldValue.delete())).await()
+            val restoredData = (archiveSnap.data() ?: emptyMap()).toMutableMap()
+            restoredData.remove("status")
+            restoredData.remove("archivedAt")
+            restoredData.remove("purgeAt")
+            val postRef = db.collection("feedPosts").document(id)
+            val batch = db.batch()
+            batch.set(postRef, restoredData)
+            batch.delete(archiveRef)
+            batch.commit().await()
             deletedFeedPostIdsFlow.update { it - id }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2625,15 +2631,16 @@ class SocialAndMediaRepository(
         if (id.isBlank()) return Result.failure(IllegalArgumentException("Post ID is missing."))
         return try {
             val uid = requireUserId()
-            val ref = db.collection("feedPosts").document(id)
-            val snap = ref.get().await()
-            if (!snap.exists() || snap.getString("userId") != uid || snap.getString("status") != "ARCHIVED") {
+            val archiveRef = db.collection("users").document(uid).collection("archivedPosts").document(id)
+            val snap = archiveRef.get().await()
+            if (!snap.exists() || snap.getString("userId") != uid) {
                 return Result.failure(SecurityException("Only your archived posts can be permanently deleted."))
             }
             val paths = snap.extractOwnedStoragePaths()
-            deleteSubcollectionDocsBestEffort(ref.collection("comments"))
+            val postRef = db.collection("feedPosts").document(id)
+            deleteSubcollectionDocsBestEffort(postRef.collection("comments"))
             deleteSubcollectionDocsBestEffort(feedPostChunksRef(id))
-            ref.delete().await()
+            archiveRef.delete().await()
             deleteStoragePathsBestEffort(paths)
             Result.success(Unit)
         } catch (e: CancellationException) {
