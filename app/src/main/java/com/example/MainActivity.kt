@@ -2298,7 +2298,10 @@ private fun MainKindredApp(
                                     initialVideo = pendingPostVideo,
                                     uploadProgress = uploadProgress,
                                     onCreateStoryClick = {
-                                        showGlobalCreateStoryStudio = true
+                                        showGlobalCreatePostSheet = false
+                                        pendingPostPhotos = emptyList()
+                                        pendingPostVideo = null
+                                        activeMediaPickerMode = MediaPickerMode.STORY
                                     },
                                     onDismiss = {
                                         showGlobalCreatePostSheet = false
@@ -2314,6 +2317,17 @@ private fun MainKindredApp(
                                 )
                             }
                             if (showGlobalCreateStoryStudio) {
+                                val storyAudienceCandidates = remember(
+                                    followingIdsState,
+                                    followerIdsState,
+                                    data.matches,
+                                    profilesByUid
+                                ) {
+                                    (followingIdsState + followerIdsState + data.matches.map { it.partnerId })
+                                        .filter { it.isNotBlank() && it != viewModel.currentUserId }
+                                        .distinct()
+                                        .mapNotNull { profilesByUid[it] }
+                                }
                                 CreateStoryStudioDialog(
                                     myProfile = data.myProfile,
                                     currentUserId = viewModel.currentUserId,
@@ -2334,9 +2348,15 @@ private fun MainKindredApp(
                                         viewModel.postStatusMessage(msg)
                                     },
                                     initialMedia = pendingStoryMedia,
+                                    friendsAndFollowers = storyAudienceCandidates,
                                     onDismiss = {
                                         showGlobalCreateStoryStudio = false
                                         pendingStoryMedia = emptyList()
+                                    },
+                                    onCancelToMediaPicker = {
+                                        showGlobalCreateStoryStudio = false
+                                        pendingStoryMedia = emptyList()
+                                        activeMediaPickerMode = MediaPickerMode.STORY
                                     }
                                 )
                             }

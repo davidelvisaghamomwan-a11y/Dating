@@ -93,4 +93,14 @@
     <string name="verification_retake_selfie">Retake Selfie</string>
     <string name="verification_subscribe_cta">Subscribe &amp; Activate Blue Tick</string>
     <string name="verification_restore_cta">Restore Subscription</string>
+    <string name="story_back_to_picker_cd">Back to media picker</string>
+    <string name="story_more_options_cd">More story options</string>
+    <string name="story_add_text_cd">Add text layer</string>
+    <string name="story_add_stickers_cd">Stickers and emojis</string>
+    <string name="story_effects_cd">Filters and sparkle effects</string>
+    <string name="story_backdrop_cd">Background style</string>
+    <string name="story_card_mode_cd">Toggle card or full-bleed mode</string>
+    <string name="story_publish_your_story">Your Story</string>
+    <string name="story_publish_close_friends">Close Friends</string>
+    <string name="story_preparing_export">Optimizing 1080×1920 story…</string>
 </resources>

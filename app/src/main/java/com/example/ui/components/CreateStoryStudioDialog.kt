@@ -103,8 +103,15 @@ import com.example.util.VideoClipHelper
 import kotlinx.coroutines.launch
 import java.io.File
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.ui.res.stringResource
+import com.example.R
+
 private const val MAX_STORY_VIDEO_SECONDS = 30
 private val StoryInstagramBlue = Color(0xFF0095F6)
+private val StoryCloseFriendsAccent = Color(0xFF1ED760)
 
 private enum class StoryCaptureMode {
     PHOTO,
@@ -131,7 +138,9 @@ fun CreateStoryStudioDialog(
     onPostVideoStoryWithResult: ((prepared: PreparedVideoUpload, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onStatusMessage: (String) -> Unit,
     onDismiss: () -> Unit,
-    initialMedia: List<com.example.model.KindredMediaItem> = emptyList()
+    initialMedia: List<com.example.model.KindredMediaItem> = emptyList(),
+    friendsAndFollowers: List<PublicProfile> = emptyList(),
+    onCancelToMediaPicker: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -159,10 +168,13 @@ fun CreateStoryStudioDialog(
     var isPublishing by remember { mutableStateOf(false) }
     var capturedPhotoDataUrl by remember { mutableStateOf<String?>(null) }
     var storyEditorSourceDataUrl by remember { mutableStateOf<String?>(null) }
+    var openBackdropOnlyEditor by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableLongStateOf(0L) }
     var capturedVideo by remember { mutableStateOf<PreparedVideoUpload?>(null) }
     var captionDraft by remember { mutableStateOf("") }
     var previewError by remember { mutableStateOf<String?>(null) }
+    var showReviewAudienceSheet by remember { mutableStateOf(false) }
+    var reviewAudienceUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var pendingSystemPhotoFile by remember { mutableStateOf<File?>(null) }
     var pendingSystemVideoFile by remember { mutableStateOf<File?>(null) }
@@ -400,8 +412,143 @@ fun CreateStoryStudioDialog(
             }
     }
 
+    val handleCancelToPicker: () -> Unit = {
+        VideoClipHelper.cleanupPreparedUpload(capturedVideo)
+        capturedPhotoDataUrl = null
+        storyEditorSourceDataUrl = null
+        openBackdropOnlyEditor = false
+        capturedVideo = null
+        captionDraft = ""
+        if (onCancelToMediaPicker != null) {
+            onCancelToMediaPicker()
+        } else {
+            onDismiss()
+        }
+    }
+
+    fun publishPhotoPayload(
+        photo: String,
+        cap: String,
+        audience: StoryPublishAudience,
+        selectedUids: Set<String>
+    ) {
+        if (isPublishing) return
+        isPublishing = true
+        previewError = null
+        if (audience == StoryPublishAudience.CLOSE_FRIENDS) {
+            val countLabel = if (selectedUids.isEmpty()) "Close Friends" else "${selectedUids.size} close friends"
+            onStatusMessage("Sharing story with $countLabel…")
+        }
+        scope.launch {
+            try {
+                kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
+                    var done = false
+                    val photoWithRes = onPostPhotoStoryWithResult
+                    if (photoWithRes != null) {
+                        photoWithRes(photo, cap) { success, errMsg ->
+                            done = true
+                            isPublishing = false
+                            if (success) onDismiss()
+                            else previewError = errMsg ?: "Failed to upload photo story"
+                        }
+                    } else {
+                        onPostPhotoStory(photo, cap) { success ->
+                            done = true
+                            isPublishing = false
+                            if (success) onDismiss()
+                            else previewError = "Failed to upload photo story"
+                        }
+                    }
+                    while (!done) { kotlinx.coroutines.delay(100L) }
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                android.util.Log.e("CreateStoryStudio", "Story upload timed out", e)
+                previewError = "Upload timed out. Check network connection."
+                isPublishing = false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                isPublishing = false
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CreateStoryStudio", "Story upload error", e)
+                previewError = e.localizedMessage ?: "Upload failed"
+                isPublishing = false
+            } finally {
+                isPublishing = false
+            }
+        }
+    }
+
+    fun publishVideoPayload(
+        vid: PreparedVideoUpload,
+        spec: StoryVideoExportSpec?,
+        cap: String,
+        audience: StoryPublishAudience,
+        selectedUids: Set<String>
+    ) {
+        if (isPublishing) return
+        isPublishing = true
+        previewError = null
+        if (audience == StoryPublishAudience.CLOSE_FRIENDS) {
+            val countLabel = if (selectedUids.isEmpty()) "Close Friends" else "${selectedUids.size} close friends"
+            onStatusMessage("Compressing & sharing with $countLabel…")
+        }
+        scope.launch {
+            try {
+                val compressedVid = VideoClipHelper.compressStoryVideoMp4(
+                    context = context,
+                    source = vid,
+                    overlayBitmap = spec?.overlayBitmap
+                )
+                capturedVideo = compressedVid
+                kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
+                    var done = false
+                    val vidWithRes = onPostVideoStoryWithResult
+                    if (vidWithRes != null) {
+                        vidWithRes(compressedVid, cap) { success, errMsg ->
+                            done = true
+                            isPublishing = false
+                            if (success) {
+                                onDismiss()
+                            } else {
+                                if (!compressedVid.localCachedFile.exists()) capturedVideo = null
+                                previewError = errMsg ?: "Failed to upload video story"
+                            }
+                        }
+                    } else {
+                        onPostVideoStory(compressedVid, cap) { success ->
+                            done = true
+                            isPublishing = false
+                            if (success) {
+                                onDismiss()
+                            } else {
+                                if (!compressedVid.localCachedFile.exists()) capturedVideo = null
+                                previewError = "Failed to upload video story"
+                            }
+                        }
+                    }
+                    while (!done) { kotlinx.coroutines.delay(100L) }
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                android.util.Log.e("CreateStoryStudio", "Video story upload timed out", e)
+                if (!vid.localCachedFile.exists()) capturedVideo = null
+                previewError = "Upload timed out. Check network connection."
+                isPublishing = false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                isPublishing = false
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CreateStoryStudio", "Video story upload error", e)
+                if (!vid.localCachedFile.exists()) capturedVideo = null
+                previewError = e.localizedMessage ?: "Upload failed"
+                isPublishing = false
+            } finally {
+                isPublishing = false
+            }
+        }
+    }
+
     Dialog(
-        onDismissRequest = { if (!isPublishing) onDismiss() },
+        onDismissRequest = { if (!isPublishing) handleCancelToPicker() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             // The dialog window must not consume the system bar insets itself, otherwise the
@@ -409,6 +556,9 @@ fun CreateStoryStudioDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        BackHandler(enabled = !isPublishing) {
+            handleCancelToPicker()
+        }
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = Color.Black
@@ -418,17 +568,31 @@ fun CreateStoryStudioDialog(
                 val vidUpload = capturedVideo
                 val editorSource = storyEditorSourceDataUrl
 
-                if (editorSource != null) {
+                if (editorSource != null || (vidUpload != null && photoData == null) || openBackdropOnlyEditor) {
                     StoryPhotoEditor(
                         sourceDataUrl = editorSource,
-                        onCancel = {
-                            storyEditorSourceDataUrl = null
-                            capturedPhotoDataUrl = null
+                        videoFile = vidUpload?.localCachedFile,
+                        myProfile = myProfile,
+                        friendsAndFollowers = friendsAndFollowers,
+                        onPickGalleryMedia = {
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
                         },
+                        onCancel = { handleCancelToPicker() },
                         onDone = { edited ->
+                            openBackdropOnlyEditor = false
                             storyEditorSourceDataUrl = null
                             capturedPhotoDataUrl = edited
-                        }
+                        },
+                        onPublishPhotoDirect = { edited, cap, audience, uids ->
+                            publishPhotoPayload(edited, cap, audience, uids)
+                        },
+                        onPublishVideoDirect = { spec, cap, audience, uids ->
+                            val activeVid = vidUpload ?: return@StoryPhotoEditor
+                            publishVideoPayload(activeVid, spec, cap, audience, uids)
+                        },
+                        isPublishingExternally = isPublishing
                     )
                 } else if (photoData == null && vidUpload == null) {
                     if (hasCameraPermission) {
@@ -489,8 +653,31 @@ fun CreateStoryStudioDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(28.dp))
+                        IconButton(
+                            onClick = handleCancelToPicker,
+                            modifier = Modifier.testTag("story_studio_back_to_picker")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = stringResource(R.string.story_back_to_picker_cd),
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White.copy(alpha = 0.2f),
+                            modifier = Modifier
+                                .clickable { openBackdropOnlyEditor = true }
+                                .testTag("story_open_canvas_studio")
+                        ) {
+                            Text(
+                                text = "Aa Canvas",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                         if (captureMode == StoryCaptureMode.PHOTO && hasCameraPermission) {
                             IconButton(onClick = { flashEnabled = !flashEnabled }) {
@@ -699,128 +886,34 @@ fun CreateStoryStudioDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
-                                onClick = {
-                                    VideoClipHelper.cleanupPreparedUpload(capturedVideo)
-                                    capturedPhotoDataUrl = null
-                                    capturedVideo = null
-                                    captionDraft = ""
-                                }
+                                onClick = handleCancelToPicker,
+                                modifier = Modifier.testTag("story_review_back_to_picker")
                             ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Discard", tint = Color.White, modifier = Modifier.size(28.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = stringResource(R.string.story_back_to_picker_cd),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
                             }
 
                             Text(
-                                text = "Add to story",
+                                text = "Ready to Share",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
 
-                            Button(
-                                onClick = {
-                                    if (isPublishing) return@Button
-                                    isPublishing = true
-                                    previewError = null
-                                    val cap = captionDraft.trim()
-                                    val photo = capturedPhotoDataUrl
-                                    val vid = capturedVideo
-                                     scope.launch {
-                                         try {
-                                             kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
-                                                 if (photo != null) {
-                                                     var done = false
-                                                     val photoWithRes = onPostPhotoStoryWithResult
-                                                     if (photoWithRes != null) {
-                                                         photoWithRes(photo, cap) { success, errMsg ->
-                                                             done = true
-                                                             isPublishing = false
-                                                             if (success) onDismiss()
-                                                             else previewError = errMsg ?: "Failed to upload photo story"
-                                                         }
-                                                     } else {
-                                                         onPostPhotoStory(photo, cap) { success ->
-                                                             done = true
-                                                             isPublishing = false
-                                                             if (success) onDismiss()
-                                                             else previewError = "Failed to upload photo story"
-                                                         }
-                                                     }
-                                                     while (!done) { kotlinx.coroutines.delay(100L) }
-                                                 } else if (vid != null) {
-                                                     var done = false
-                                                     val vidWithRes = onPostVideoStoryWithResult
-                                                     if (vidWithRes != null) {
-                                                         vidWithRes(vid, cap) { success, errMsg ->
-                                                             done = true
-                                                             isPublishing = false
-                                                             if (success) {
-                                                                 onDismiss()
-                                                             } else {
-                                                                 if (!vid.localCachedFile.exists()) {
-                                                                     capturedVideo = null
-                                                                 }
-                                                                 previewError = errMsg ?: "Failed to upload video story"
-                                                             }
-                                                         }
-                                                     } else {
-                                                         onPostVideoStory(vid, cap) { success ->
-                                                             done = true
-                                                             isPublishing = false
-                                                             if (success) {
-                                                                 onDismiss()
-                                                             } else {
-                                                                 if (!vid.localCachedFile.exists()) {
-                                                                     capturedVideo = null
-                                                                 }
-                                                                 previewError = "Failed to upload video story"
-                                                             }
-                                                         }
-                                                     }
-                                                     while (!done) { kotlinx.coroutines.delay(100L) }
-                                                 } else {
-                                                     isPublishing = false
-                                                 }
-                                             }
-                                        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                                            android.util.Log.e("CreateStoryStudio", "Story upload timed out", e)
-                                            if (vid != null && !vid.localCachedFile.exists()) capturedVideo = null
-                                            previewError = "Upload timed out. Check network connection."
-                                            isPublishing = false
-                                        } catch (e: kotlinx.coroutines.CancellationException) {
-                                            isPublishing = false
-                                            throw e
-                                        } catch (e: Exception) {
-                                            android.util.Log.e("CreateStoryStudio", "Story upload error", e)
-                                            if (vid != null && !vid.localCachedFile.exists()) capturedVideo = null
-                                            previewError = e.localizedMessage ?: "Upload failed"
-                                            isPublishing = false
-                                        } finally {
-                                            isPublishing = false
-                                        }
-                                    }
-                                },
-                                enabled = !isPublishing,
-                                colors = ButtonDefaults.buttonColors(containerColor = StoryInstagramBlue, contentColor = Color.White),
-                                modifier = Modifier
-                                    .height(38.dp)
-                                    .testTag("story_share_button")
-                            ) {
-                                if (isPublishing) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                                } else {
-                                    Text("Share to Story", fontWeight = FontWeight.SemiBold)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(15.dp))
-                                }
-                            }
+                            Spacer(modifier = Modifier.width(40.dp))
                         }
 
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
                                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                                .padding(16.dp)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             OutlinedTextField(
                                 value = captionDraft,
@@ -838,6 +931,85 @@ fun CreateStoryStudioDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("story_caption_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val cap = captionDraft.trim()
+                                        if (photoData != null) {
+                                            publishPhotoPayload(photoData, cap, StoryPublishAudience.YOUR_STORY, emptySet())
+                                        } else if (vidUpload != null) {
+                                            publishVideoPayload(vidUpload, null, cap, StoryPublishAudience.YOUR_STORY, emptySet())
+                                        }
+                                    },
+                                    enabled = !isPublishing,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color.Black
+                                    ),
+                                    shape = RoundedCornerShape(26.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("story_share_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.story_publish_your_story),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { showReviewAudienceSheet = true },
+                                    enabled = !isPublishing,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF1E1E26),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(26.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("story_close_friends_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Star,
+                                        contentDescription = null,
+                                        tint = StoryCloseFriendsAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.story_publish_close_friends),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (showReviewAudienceSheet) {
+                            StoryAudiencePickerSheet(
+                                candidates = friendsAndFollowers,
+                                selectedUids = reviewAudienceUids,
+                                onToggleUid = { uid ->
+                                    reviewAudienceUids = if (uid in reviewAudienceUids) reviewAudienceUids - uid else reviewAudienceUids + uid
+                                },
+                                onPublishCloseFriends = {
+                                    showReviewAudienceSheet = false
+                                    val cap = captionDraft.trim()
+                                    if (photoData != null) {
+                                        publishPhotoPayload(photoData, cap, StoryPublishAudience.CLOSE_FRIENDS, reviewAudienceUids)
+                                    } else if (vidUpload != null) {
+                                        publishVideoPayload(vidUpload, null, cap, StoryPublishAudience.CLOSE_FRIENDS, reviewAudienceUids)
+                                    }
+                                },
+                                onDismiss = { showReviewAudienceSheet = false }
                             )
                         }
                     }

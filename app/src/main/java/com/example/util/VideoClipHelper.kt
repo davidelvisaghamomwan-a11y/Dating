@@ -4,13 +4,33 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.coroutines.resume
 
 data class PreparedVideoUpload(
     val inlineDataUrl: String?,
@@ -149,6 +169,111 @@ object VideoClipHelper {
 
     fun cleanupPreparedUpload(prepared: PreparedVideoUpload?) {
         com.example.data.CloudMediaStorageService.cleanupTempFileBestEffort(prepared?.localCachedFile)
+    }
+
+    /**
+     * Transcodes and compresses a Story video to 1080x1920 H.264/AAC MP4 using Jetpack Media3
+     * Transformer (with optional static overlay bitmap for baked stickers/text/card chrome).
+     * Falls back safely to the original prepared clip if hardware encoding is unavailable (e.g. JVM tests).
+     */
+    @OptIn(UnstableApi::class)
+    suspend fun compressStoryVideoMp4(
+        context: Context,
+        source: PreparedVideoUpload,
+        overlayBitmap: Bitmap? = null,
+        targetWidth: Int = 1080,
+        targetHeight: Int = 1920,
+        targetBitrateBps: Int = 2_400_000,
+        timeoutMs: Long = 35_000L
+    ): PreparedVideoUpload {
+        if (!source.localCachedFile.exists() || source.localCachedFile.length() <= 0L) {
+            return source
+        }
+        val dir = File(context.cacheDir, "chat_videos").apply { mkdirs() }
+        val outputFile = File(dir, "story_export_${System.currentTimeMillis()}.mp4")
+        val exportedFile = withTimeoutOrNull(timeoutMs) {
+            withContext(Dispatchers.Main) {
+                suspendCancellableCoroutine<File?> { cont ->
+                    runCatching {
+                        val videoEffects = buildList {
+                            add(
+                                Presentation.createForWidthAndHeight(
+                                    targetWidth,
+                                    targetHeight,
+                                    Presentation.LAYOUT_SCALE_TO_FIT
+                                )
+                            )
+                            if (overlayBitmap != null && !overlayBitmap.isRecycled) {
+                                val overlay = BitmapOverlay.createStaticBitmapOverlay(overlayBitmap)
+                                add(OverlayEffect(listOf(overlay)))
+                            }
+                        }
+                        val editedMediaItem = EditedMediaItem.Builder(
+                            MediaItem.fromUri(Uri.fromFile(source.localCachedFile))
+                        )
+                            .setEffects(Effects(emptyList(), videoEffects))
+                            .build()
+
+                        val encoderFactory = DefaultEncoderFactory.Builder(context.applicationContext)
+                            .setRequestedVideoEncoderSettings(
+                                VideoEncoderSettings.Builder()
+                                    .setBitrate(targetBitrateBps)
+                                    .build()
+                            )
+                            .build()
+
+                        val mainHandler = Handler(Looper.getMainLooper())
+                        val listener = object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                if (cont.isActive) cont.resume(outputFile.takeIf { it.exists() && it.length() > 0L })
+                            }
+
+                            override fun onError(
+                                composition: Composition,
+                                exportResult: ExportResult,
+                                exportException: ExportException
+                            ) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        }
+
+                        val transformer = Transformer.Builder(context.applicationContext)
+                            .setVideoMimeType(MimeTypes.VIDEO_H264)
+                            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                            .setEncoderFactory(encoderFactory)
+                            .setLooper(mainHandler.looper)
+                            .addListener(listener)
+                            .build()
+
+                        cont.invokeOnCancellation {
+                            runCatching { mainHandler.post { transformer.cancel() } }
+                            com.example.data.CloudMediaStorageService.cleanupTempFileBestEffort(outputFile)
+                        }
+                        transformer.start(editedMediaItem, outputFile.absolutePath)
+                    }.onFailure {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        }
+
+        if (exportedFile != null && exportedFile.exists() && exportedFile.length() > 0L) {
+            val useExported = overlayBitmap != null ||
+                exportedFile.length() <= source.sizeBytes ||
+                source.sizeBytes > 6L * 1024L * 1024L
+            if (useExported) {
+                com.example.data.CloudMediaStorageService.cleanupTempFileBestEffort(source.localCachedFile)
+                return source.copy(
+                    sizeBytes = exportedFile.length(),
+                    localCachedFile = exportedFile,
+                    mimeType = "video/mp4",
+                    videoWidth = targetWidth,
+                    videoHeight = targetHeight
+                )
+            }
+        }
+        com.example.data.CloudMediaStorageService.cleanupTempFileBestEffort(outputFile)
+        return source
     }
 
     fun streamFileIntoBase64Chunks(file: File, chunkSize: Int = CHUNK_RAW_BYTES): List<String> {

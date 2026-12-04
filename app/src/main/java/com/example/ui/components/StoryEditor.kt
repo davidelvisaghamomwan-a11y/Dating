@@ -1,16 +1,18 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.Typeface
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.VideoView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,46 +21,53 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RotateRight
-import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -69,6 +78,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -79,268 +91,87 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
+import com.example.model.PublicProfile
 import com.example.ui.theme.GrandHotelFamily
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.util.MediaImageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 
 internal val StoryEditorBlue = Color(0xFF0095F6)
-
-/** Non-destructive colour presets applied at render time, never to the stored original. */
-internal enum class StoryFilterPreset(
-    val label: String,
-    val tag: String,
-    val saturation: Float,
-    val brightness: Float,
-    val contrast: Float,
-    val redShift: Float,
-    val greenShift: Float,
-    val blueShift: Float
-) {
-    NATURAL("Natural", "story_filter_natural", 1f, 0f, 1f, 0f, 0f, 0f),
-    WARM("Warm", "story_filter_warm", 1.06f, 6f, 1.03f, 14f, 6f, -8f),
-    COOL("Cool", "story_filter_cool", 1.02f, 4f, 1.03f, -8f, 2f, 14f),
-    VINTAGE("Vintage", "story_filter_vintage", 0.72f, 10f, 0.9f, 12f, 4f, -6f),
-    BLACK_AND_WHITE("Black & White", "story_filter_bw", 0f, 4f, 1.05f, 0f, 0f, 0f),
-    BRIGHT("Bright", "story_filter_bright", 1.12f, 20f, 1.04f, 4f, 4f, 4f),
-    CINEMATIC("Cinematic", "story_filter_cinematic", 0.85f, -6f, 1.18f, -4f, 0f, 10f),
-    SOFT("Soft", "story_filter_soft", 0.95f, 14f, 0.92f, 6f, 4f, 4f)
-}
-
-internal enum class StoryElementKind { TEXT, EMOJI, STICKER }
-
-internal enum class StoryTextFont(val label: String, val tag: String) {
-    STANDARD("Modern", "story_text_font_standard"),
-    SERIF("Serif", "story_text_font_serif"),
-    SCRIPT("Script", "story_text_font_script")
-}
-
-internal data class StoryEditorElement(
-    val id: Long,
-    val kind: StoryElementKind,
-    val text: String,
-    val xFraction: Float = 0.5f,
-    val yFraction: Float = 0.45f,
-    val scale: Float = 1f,
-    val rotation: Float = 0f,
-    val color: Color = Color.White,
-    val font: StoryTextFont = StoryTextFont.STANDARD,
-    val hasBackground: Boolean = false
-)
+private val StoryCloseFriendsGreen = Color(0xFF1ED760)
+private val FloatingControlBg = Color(0x8A111118)
 
 private data class StoryEditorSnapshot(
     val elements: List<StoryEditorElement>,
     val filter: StoryFilterPreset,
     val brightness: Float,
     val contrast: Float,
-    val saturation: Float
+    val saturation: Float,
+    val backdrop: StoryBackdropPreset,
+    val displayMode: StoryMediaDisplayMode,
+    val cardTransform: StoryCardTransform,
+    val sparkleEffect: StorySparkleEffect
 )
 
-/** Quick emoji palette for the viewer/story editor. */
-internal val StoryEditorEmojis = listOf("❤️", "😂", "😮", "😢", "👏", "🔥", "✨", "🥰", "😎", "🎉")
-internal val StoryEditorStickers = listOf("📍", "🌈", "⭐", "🎬", "🍕", "☀️", "🌙", "💫", "🌸", "🕶️")
-private val StoryTextColors = listOf(
-    Color.White,
-    Color.Black,
-    Color(0xFFFFD166),
-    Color(0xFFEF476F),
-    Color(0xFF06D6A0),
-    Color(0xFF118AB2)
+internal enum class StoryEditorTool {
+    BACKDROP,
+    FILTERS,
+    ADJUST,
+    TEXT,
+    EMOJI,
+    STICKERS
+}
+
+data class StoryVideoExportSpec(
+    val overlayBitmap: Bitmap?,
+    val backdrop: StoryBackdropPreset,
+    val displayMode: StoryMediaDisplayMode,
+    val cardTransform: StoryCardTransform,
+    val sparkleEffect: StorySparkleEffect
 )
 
 /**
- * Builds the colour matrix used for both the live preview and the baked export, so what the
- * user previews is exactly what gets published.
- */
-internal fun buildStoryColorMatrix(
-    filter: StoryFilterPreset,
-    brightness: Float,
-    contrast: Float,
-    saturation: Float
-): android.graphics.ColorMatrix {
-    val matrix = android.graphics.ColorMatrix()
-
-    val saturationMatrix = android.graphics.ColorMatrix()
-    saturationMatrix.setSaturation((filter.saturation * saturation).coerceIn(0f, 2f))
-    matrix.postConcat(saturationMatrix)
-
-    val contrastValue = (filter.contrast * contrast).coerceIn(0.4f, 2.2f)
-    val translate = (1f - contrastValue) * 128f
-    matrix.postConcat(
-        android.graphics.ColorMatrix(
-            floatArrayOf(
-                contrastValue, 0f, 0f, 0f, translate,
-                0f, contrastValue, 0f, 0f, translate,
-                0f, 0f, contrastValue, 0f, translate,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-    )
-
-    val brightnessValue = (filter.brightness + brightness * 100f).coerceIn(-100f, 140f)
-    matrix.postConcat(
-        android.graphics.ColorMatrix(
-            floatArrayOf(
-                1f, 0f, 0f, 0f, brightnessValue,
-                0f, 1f, 0f, 0f, brightnessValue,
-                0f, 0f, 1f, 0f, brightnessValue,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-    )
-
-    matrix.postConcat(
-        android.graphics.ColorMatrix(
-            floatArrayOf(
-                1f, 0f, 0f, 0f, filter.redShift,
-                0f, 1f, 0f, 0f, filter.greenShift,
-                0f, 0f, 1f, 0f, filter.blueShift,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-    )
-    return matrix
-}
-
-private fun storyTypeface(font: StoryTextFont): Typeface = when (font) {
-    StoryTextFont.STANDARD -> Typeface.DEFAULT_BOLD
-    StoryTextFont.SERIF -> Typeface.create("serif", Typeface.BOLD)
-    StoryTextFont.SCRIPT -> Typeface.create("cursive", Typeface.BOLD)
-}
-
-/**
- * Bakes the selected preset, manual adjustments and overlay elements into a new 9:16 bitmap.
- * The original bitmap is never mutated, so filters remain reversible until publishing.
- */
-internal fun renderStoryBitmap(
-    base: Bitmap,
-    filter: StoryFilterPreset,
-    brightness: Float,
-    contrast: Float,
-    saturation: Float,
-    elements: List<StoryEditorElement>,
-    targetWidth: Int = 1080,
-    targetHeight: Int = 1920
-): Bitmap {
-    val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(output)
-
-    val targetAspect = targetWidth.toFloat() / targetHeight.toFloat()
-    val baseAspect = base.width.toFloat() / base.height.toFloat()
-    val sourceWidth: Int
-    val sourceHeight: Int
-    if (baseAspect > targetAspect) {
-        sourceHeight = base.height
-        sourceWidth = (base.height * targetAspect).roundToInt().coerceAtMost(base.width)
-    } else {
-        sourceWidth = base.width
-        sourceHeight = (base.width / targetAspect).roundToInt().coerceAtMost(base.height)
-    }
-    val sourceLeft = ((base.width - sourceWidth) / 2).coerceAtLeast(0)
-    val sourceTop = ((base.height - sourceHeight) / 2).coerceAtLeast(0)
-
-    val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        isFilterBitmap = true
-        colorFilter = android.graphics.ColorMatrixColorFilter(
-            buildStoryColorMatrix(filter, brightness, contrast, saturation)
-        )
-    }
-    canvas.drawBitmap(
-        base,
-        Rect(sourceLeft, sourceTop, sourceLeft + sourceWidth, sourceTop + sourceHeight),
-        Rect(0, 0, targetWidth, targetHeight),
-        imagePaint
-    )
-
-    elements.forEach { element ->
-        val x = element.xFraction * targetWidth
-        val y = element.yFraction * targetHeight
-        canvas.save()
-        canvas.translate(x, y)
-        canvas.rotate(element.rotation)
-
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            color = android.graphics.Color.argb(
-                (element.color.alpha * 255).roundToInt(),
-                (element.color.red * 255).roundToInt(),
-                (element.color.green * 255).roundToInt(),
-                (element.color.blue * 255).roundToInt()
-            )
-            when (element.kind) {
-                StoryElementKind.TEXT -> {
-                    typeface = storyTypeface(element.font)
-                    textSize = targetWidth * 0.065f * element.scale
-                }
-                StoryElementKind.EMOJI -> textSize = targetWidth * 0.13f * element.scale
-                StoryElementKind.STICKER -> textSize = targetWidth * 0.18f * element.scale
-            }
-        }
-
-        if (element.kind == StoryElementKind.TEXT && element.hasBackground) {
-            val textWidth = paint.measureText(element.text)
-            val pad = paint.textSize * 0.35f
-            val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.argb(120, 0, 0, 0)
-            }
-            val rect = RectF(
-                -textWidth / 2f - pad,
-                -paint.textSize * 0.95f,
-                textWidth / 2f + pad,
-                paint.textSize * 0.35f
-            )
-            canvas.drawRoundRect(rect, paint.textSize * 0.35f, paint.textSize * 0.35f, backgroundPaint)
-        }
-
-        val baselineOffset = when (element.kind) {
-            StoryElementKind.TEXT -> paint.textSize * 0.35f
-            else -> paint.textSize * 0.35f
-        }
-        canvas.drawText(element.text, 0f, baselineOffset, paint)
-        canvas.restore()
-    }
-
-    return output
-}
-
-/**
- * Full-screen story editor: filters, brightness/contrast/saturation, draggable/rotatable text,
- * emoji and stickers, undo, retake and a non-destructive export back into the publish flow.
+ * Full-screen 9:16 social Story creation and editing view:
+ * - Customizable multi-stop gradient, solid color, and uploaded photo/video backgrounds
+ * - Centered rounded media/icon card mode with soft glow/shadow and pinch/drag/scale gestures
+ * - Top floating controls (<, Aa, Stickers/Emoji, Filters/Sparkles, ...)
+ * - Bottom publishing action buttons (Your Story & Close Friends / select audience)
+ * - Client-side 1080x1920 JPEG/WebP export (and overlay + spec for 1080x1920 MP4 export)
  */
 @Composable
 fun StoryPhotoEditor(
-    sourceDataUrl: String,
+    sourceDataUrl: String?,
     onCancel: () -> Unit,
     onDone: (editedDataUrl: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    videoFile: File? = null,
+    myProfile: PublicProfile? = null,
+    friendsAndFollowers: List<PublicProfile> = emptyList(),
+    onPickGalleryMedia: (() -> Unit)? = null,
+    onPublishPhotoDirect: ((editedDataUrl: String, caption: String, audience: StoryPublishAudience, selectedUids: Set<String>) -> Unit)? = null,
+    onPublishVideoDirect: ((spec: StoryVideoExportSpec, caption: String, audience: StoryPublishAudience, selectedUids: Set<String>) -> Unit)? = null,
+    isPublishingExternally: Boolean = false
 ) {
-    val baseBitmap = remember(sourceDataUrl) { MediaImageHelper.decodeBitmapFromDataUrl(sourceDataUrl) }
+    val baseBitmap = remember(sourceDataUrl) {
+        sourceDataUrl?.let { MediaImageHelper.decodeBitmapFromDataUrl(it) }
+    }
+    val hasMedia = baseBitmap != null || videoFile != null
     val scope = rememberCoroutineScope()
 
-    var filter by remember { mutableStateOf(StoryFilterPreset.NATURAL) }
-    var brightness by remember { mutableFloatStateOf(0f) }
-    var contrast by remember { mutableFloatStateOf(1f) }
-    var saturation by remember { mutableFloatStateOf(1f) }
-    var elements by remember { mutableStateOf(emptyList<StoryEditorElement>()) }
-    var selectedElementId by remember { mutableStateOf<Long?>(null) }
-    var history by remember { mutableStateOf(emptyList<StoryEditorSnapshot>()) }
-    var activeTool by remember { mutableStateOf(StoryEditorTool.FILTERS) }
-    var textDraft by remember { mutableStateOf("") }
-    var textFont by remember { mutableStateOf(StoryTextFont.STANDARD) }
-    var textColor by remember { mutableStateOf(StoryTextColors.first()) }
-    var textHasBackground by remember { mutableStateOf(false) }
-    var isExporting by remember { mutableStateOf(false) }
-
-    if (baseBitmap == null) {
+    if (sourceDataUrl != null && baseBitmap == null && videoFile == null) {
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -354,39 +185,190 @@ fun StoryPhotoEditor(
             Button(
                 onClick = onCancel,
                 colors = ButtonDefaults.buttonColors(containerColor = StoryEditorBlue)
-            ) { Text("Retake") }
+            ) { Text("Back to Picker") }
         }
         return
     }
 
+    var backdrop by remember { mutableStateOf(StoryBackdropPreset.MAGENTA_VIOLET) }
+    var displayMode by remember(hasMedia) {
+        mutableStateOf(
+            if (hasMedia) StoryMediaDisplayMode.CENTERED_CARD else StoryMediaDisplayMode.CENTERED_CARD
+        )
+    }
+    var cardTransform by remember { mutableStateOf(StoryCardTransform()) }
+    var filter by remember { mutableStateOf(StoryFilterPreset.NATURAL) }
+    var sparkleEffect by remember { mutableStateOf(StorySparkleEffect.NONE) }
+    var brightness by remember { mutableFloatStateOf(0f) }
+    var contrast by remember { mutableFloatStateOf(1f) }
+    var saturation by remember { mutableFloatStateOf(1f) }
+    var exportFormat by remember { mutableStateOf(StoryExportFormat.WEBP) }
+    var elements by remember { mutableStateOf(emptyList<StoryEditorElement>()) }
+    var selectedElementId by remember { mutableStateOf<Long?>(null) }
+    var editingTextElementId by remember { mutableStateOf<Long?>(null) }
+    var history by remember { mutableStateOf(emptyList<StoryEditorSnapshot>()) }
+    var activeTool by remember { mutableStateOf(StoryEditorTool.FILTERS) }
+    var textDraft by remember { mutableStateOf("") }
+    var textFont by remember { mutableStateOf(StoryTextFont.STANDARD) }
+    var textColor by remember { mutableStateOf(StoryTextColors.first()) }
+    var textHasBackground by remember { mutableStateOf(false) }
+    var captionDraft by remember { mutableStateOf("") }
+    var showCaptionDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showAudienceSheet by remember { mutableStateOf(false) }
+    var selectedAudienceUids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isExporting by remember { mutableStateOf(false) }
+
     fun pushHistory() {
-        history = history + StoryEditorSnapshot(elements, filter, brightness, contrast, saturation)
+        history = (history + StoryEditorSnapshot(
+            elements = elements,
+            filter = filter,
+            brightness = brightness,
+            contrast = contrast,
+            saturation = saturation,
+            backdrop = backdrop,
+            displayMode = displayMode,
+            cardTransform = cardTransform,
+            sparkleEffect = sparkleEffect
+        )).takeLast(25)
     }
 
-    fun addElement(kind: StoryElementKind, text: String, font: StoryTextFont = StoryTextFont.STANDARD, color: Color = Color.White, hasBackground: Boolean = false) {
+    fun addOrUpdateTextElement() {
+        val clean = textDraft.trim()
+        if (clean.isBlank()) return
+        pushHistory()
+        val editId = editingTextElementId
+        if (editId != null && elements.any { it.id == editId }) {
+            elements = elements.map {
+                if (it.id == editId) {
+                    it.copy(text = clean, font = textFont, color = textColor, hasBackground = textHasBackground)
+                } else it
+            }
+            selectedElementId = editId
+        } else {
+            val nextId = (elements.maxOfOrNull { it.id } ?: 0L) + 1L
+            elements = elements + StoryEditorElement(
+                id = nextId,
+                kind = StoryElementKind.TEXT,
+                text = clean,
+                xFraction = 0.5f,
+                yFraction = 0.54f,
+                font = textFont,
+                color = textColor,
+                hasBackground = textHasBackground
+            )
+            selectedElementId = nextId
+        }
+        editingTextElementId = null
+        textDraft = ""
+        activeTool = StoryEditorTool.FILTERS
+    }
+
+    fun addElement(kind: StoryElementKind, text: String) {
         pushHistory()
         val nextId = (elements.maxOfOrNull { it.id } ?: 0L) + 1L
+        val yPos = when (kind) {
+            StoryElementKind.TEXT -> 0.54f
+            StoryElementKind.EMOJI -> (0.34f + ((nextId - 1) % 3) * 0.06f).coerceIn(0.25f, 0.44f)
+            StoryElementKind.STICKER -> (0.26f + ((nextId - 1) % 3) * 0.06f).coerceIn(0.22f, 0.42f)
+        }
         elements = elements + StoryEditorElement(
             id = nextId,
             kind = kind,
             text = text,
-            font = font,
-            color = color,
-            hasBackground = hasBackground,
+            yFraction = yPos,
             scale = if (kind == StoryElementKind.STICKER) 1.15f else 1f
         )
         selectedElementId = nextId
     }
 
     fun undo() {
-        val previous = history.lastOrNull() ?: return
-        elements = previous.elements
-        filter = previous.filter
-        brightness = previous.brightness
-        contrast = previous.contrast
-        saturation = previous.saturation
+        val prev = history.lastOrNull() ?: return
+        elements = prev.elements
+        filter = prev.filter
+        brightness = prev.brightness
+        contrast = prev.contrast
+        saturation = prev.saturation
+        backdrop = prev.backdrop
+        displayMode = prev.displayMode
+        cardTransform = prev.cardTransform
+        sparkleEffect = prev.sparkleEffect
         history = history.dropLast(1)
         if (elements.none { it.id == selectedElementId }) selectedElementId = null
+    }
+
+    fun resetAll() {
+        pushHistory()
+        backdrop = StoryBackdropPreset.MAGENTA_VIOLET
+        displayMode = StoryMediaDisplayMode.CENTERED_CARD
+        cardTransform = StoryCardTransform()
+        filter = StoryFilterPreset.NATURAL
+        sparkleEffect = StorySparkleEffect.NONE
+        brightness = 0f
+        contrast = 1f
+        saturation = 1f
+        elements = emptyList()
+        selectedElementId = null
+    }
+
+    suspend fun exportPhoto1080x1920(): String = withContext(Dispatchers.Default) {
+        val rendered = renderStoryBitmap(
+            base = baseBitmap,
+            filter = filter,
+            brightness = brightness,
+            contrast = contrast,
+            saturation = saturation,
+            elements = elements,
+            backdrop = backdrop,
+            displayMode = displayMode,
+            cardTransform = cardTransform,
+            sparkleEffect = sparkleEffect,
+            targetWidth = 1080,
+            targetHeight = 1920
+        )
+        MediaImageHelper.compressStoryBitmapToDataUrl(
+            bitmap = rendered,
+            useWebP = exportFormat == StoryExportFormat.WEBP,
+            maxRawBytes = 220_000
+        )
+    }
+
+    fun triggerPublish(audience: StoryPublishAudience) {
+        if (isExporting || isPublishingExternally) return
+        val vid = videoFile
+        if (vid != null && onPublishVideoDirect != null) {
+            scope.launch {
+                isExporting = true
+                val overlay = withContext(Dispatchers.Default) {
+                    renderVideoOverlayBitmap(elements, sparkleEffect, backdrop)
+                }
+                isExporting = false
+                onPublishVideoDirect(
+                    StoryVideoExportSpec(
+                        overlayBitmap = overlay,
+                        backdrop = backdrop,
+                        displayMode = displayMode,
+                        cardTransform = cardTransform,
+                        sparkleEffect = sparkleEffect
+                    ),
+                    captionDraft.trim(),
+                    audience,
+                    selectedAudienceUids
+                )
+            }
+            return
+        }
+
+        scope.launch {
+            isExporting = true
+            val edited = exportPhoto1080x1920()
+            isExporting = false
+            if (onPublishPhotoDirect != null) {
+                onPublishPhotoDirect(edited, captionDraft.trim(), audience, selectedAudienceUids)
+            } else {
+                onDone(edited)
+            }
+        }
     }
 
     val colorMatrix = remember(filter, brightness, contrast, saturation) {
@@ -395,99 +377,341 @@ fun StoryPhotoEditor(
     val previewColorFilter = remember(colorMatrix) {
         ColorFilter.colorMatrix(ColorMatrix(colorMatrix.array.copyOf()))
     }
-    val previewBitmap = remember(baseBitmap) { baseBitmap.asImageBitmap() }
+    val previewBitmap = remember(baseBitmap) { baseBitmap?.asImageBitmap() }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
             .testTag("story_photo_editor")
     ) {
-        val density = LocalDensity.current
-        val containerWidthPx = with(density) { maxWidth.toPx() }
-        val containerHeightPx = with(density) { maxHeight.toPx() }
+        // 9:16 Full-Bleed Story Canvas centered nicely across phones/tablets
+        BoxWithConstraints(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxHeight()
+                .aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
+                .clipToBounds()
+                .background(backdrop.toComposeBrush())
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { selectedElementId = null })
+                }
+                .testTag("story_9_16_canvas")
+        ) {
+            val density = LocalDensity.current
+            val stageWidth = maxWidth
+            val stageHeight = maxHeight
+            val containerWidthPx = with(density) { stageWidth.toPx() }
+            val containerHeightPx = with(density) { stageHeight.toPx() }
 
-        Image(
-            bitmap = previewBitmap,
-            contentDescription = "Story preview",
-            // Keep the entire selected photo visible instead of zoom-cropping it behind the tools.
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.High,
-            colorFilter = previewColorFilter,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        elements.forEach { element ->
-            StoryEditorElementView(
-                element = element,
-                isSelected = element.id == selectedElementId,
-                containerWidthPx = containerWidthPx,
-                containerHeightPx = containerHeightPx,
-                onSelect = { selectedElementId = element.id },
-                onMove = { dxFraction, dyFraction ->
-                    elements = elements.map {
-                        if (it.id == element.id) {
-                            it.copy(
-                                xFraction = (it.xFraction + dxFraction).coerceIn(0.05f, 0.95f),
-                                yFraction = (it.yFraction + dyFraction).coerceIn(0.05f, 0.95f)
+            if (displayMode == StoryMediaDisplayMode.FULL_BLEED) {
+                if (previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = "Full-bleed story photo",
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
+                        colorFilter = previewColorFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (videoFile != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                setVideoURI(Uri.fromFile(videoFile))
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                // Centered Media / Icon Card mode with glow halo, rounded corners, and multi-touch gestures
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset {
+                            IntOffset(
+                                (cardTransform.offsetXFraction * containerWidthPx).roundToInt(),
+                                (cardTransform.offsetYFraction * containerHeightPx).roundToInt()
                             )
-                        } else it
+                        }
+                        .graphicsLayer {
+                            scaleX = cardTransform.scale
+                            scaleY = cardTransform.scale
+                            rotationZ = cardTransform.rotationDeg
+                        }
+                        .pointerInput(displayMode) {
+                            detectTransformGestures { _, pan, zoom, rotation ->
+                                val dx = if (containerWidthPx > 0f) pan.x / containerWidthPx else 0f
+                                val dy = if (containerHeightPx > 0f) pan.y / containerHeightPx else 0f
+                                cardTransform = cardTransform.copy(
+                                    offsetXFraction = (cardTransform.offsetXFraction + dx).coerceIn(-0.42f, 0.42f),
+                                    offsetYFraction = (cardTransform.offsetYFraction + dy).coerceIn(-0.42f, 0.42f),
+                                    scale = (cardTransform.scale * zoom).coerceIn(0.45f, 2.3f),
+                                    rotationDeg = (cardTransform.rotationDeg + rotation) % 360f
+                                )
+                            }
+                        }
+                        .pointerInput("reset_card") {
+                            detectTapGestures(
+                                onDoubleTap = { cardTransform = StoryCardTransform() }
+                            )
+                        }
+                        .testTag("story_centered_media_card"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Ambient luminous glow halo behind the card
+                    Box(
+                        modifier = Modifier
+                            .size(width = stageWidth * 0.84f, height = stageHeight * 0.56f)
+                            .background(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        backdrop.glowColor.copy(alpha = 0.48f),
+                                        Color.Transparent
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
+
+                    val cardModifier = Modifier
+                        .width(stageWidth * 0.72f)
+                        .then(
+                            if (previewBitmap != null) {
+                                val ratio = (previewBitmap.width.toFloat() / previewBitmap.height.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0.55f, 1.45f)
+                                Modifier.aspectRatio(ratio)
+                            } else {
+                                Modifier.height(stageHeight * 0.46f)
+                            }
+                        )
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            ambientColor = backdrop.glowColor,
+                            spotColor = Color.Black
+                        )
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
+
+                    Box(modifier = cardModifier, contentAlignment = Alignment.Center) {
+                        when {
+                            previewBitmap != null -> {
+                                Image(
+                                    bitmap = previewBitmap,
+                                    contentDescription = "Story media card",
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.High,
+                                    colorFilter = previewColorFilter,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            videoFile != null -> {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                            setVideoURI(Uri.fromFile(videoFile))
+                                            setOnPreparedListener { mp ->
+                                                mp.isLooping = true
+                                                start()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            else -> {
+                                // Stylized centered emblem / icon card when building a text or sticker story
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.24f),
+                                                    Color.White.copy(alpha = 0.08f)
+                                                )
+                                            )
+                                        )
+                                        .padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text("✨", fontSize = 44.sp)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "KINDRED",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 2.sp,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Drag or pinch card • Tap Aa to write",
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
                     }
-                },
-                onDragStart = { pushHistory() }
-            )
+                }
+            }
+
+            // Sparkle & Prism Glow visual overlay
+            StorySparklePreviewCanvas(effect = sparkleEffect, backdrop = backdrop)
+
+            // Floating draggable/editable Text, Emoji & Sticker layers
+            elements.forEach { element ->
+                StoryEditorElementView(
+                    element = element,
+                    isSelected = element.id == selectedElementId,
+                    containerWidthPx = containerWidthPx,
+                    containerHeightPx = containerHeightPx,
+                    modifier = Modifier.align(Alignment.Center),
+                    onSelect = {
+                        if (selectedElementId == element.id && element.kind == StoryElementKind.TEXT) {
+                            editingTextElementId = element.id
+                            textDraft = element.text
+                            textFont = element.font
+                            textColor = element.color
+                            textHasBackground = element.hasBackground
+                            activeTool = StoryEditorTool.TEXT
+                        } else {
+                            selectedElementId = element.id
+                        }
+                    },
+                    onMove = { dxFraction, dyFraction ->
+                        elements = elements.map {
+                            if (it.id == element.id) {
+                                it.copy(
+                                    xFraction = (it.xFraction + dxFraction).coerceIn(0.05f, 0.95f),
+                                    yFraction = (it.yFraction + dyFraction).coerceIn(0.05f, 0.95f)
+                                )
+                            } else it
+                        }
+                    },
+                    onDragStart = { pushHistory() }
+                )
+            }
         }
 
-        // Top bar
+        // Top Floating Overlay Controls (<, Aa, Stickers/Emoji, Effects/Sparkles, Undo, Done, ...)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(
+            StoryFloatingCircleButton(
                 onClick = onCancel,
-                modifier = Modifier.testTag("story_editor_cancel")
+                testTag = "story_editor_cancel"
             ) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "Retake", tint = Color.White)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = stringResource(R.string.story_back_to_picker_cd),
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconButton(
-                    onClick = { undo() },
-                    enabled = history.isNotEmpty(),
-                    modifier = Modifier.testTag("story_editor_undo")
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (history.isNotEmpty()) {
+                    StoryFloatingCircleButton(
+                        onClick = { undo() },
+                        testTag = "story_editor_undo"
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Undo,
+                            contentDescription = "Undo",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else {
+                    // Keep testTag mounted cleanly so undo state remains testable without layout shift
+                    Box(modifier = Modifier.size(1.dp).testTag("story_editor_undo"))
+                }
+
+                // Aa Text overlay control
+                StoryFloatingCircleButton(
+                    onClick = {
+                        editingTextElementId = null
+                        activeTool = StoryEditorTool.TEXT
+                    },
+                    highlighted = activeTool == StoryEditorTool.TEXT,
+                    testTag = "story_top_text_aa"
                 ) {
-                    Icon(
-                        Icons.Filled.Undo,
-                        contentDescription = "Undo",
-                        tint = if (history.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f)
+                    Text(
+                        text = "Aa",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp
                     )
                 }
+
+                // Stickers & Emojis control
+                StoryFloatingCircleButton(
+                    onClick = { activeTool = StoryEditorTool.STICKERS },
+                    highlighted = activeTool == StoryEditorTool.STICKERS || activeTool == StoryEditorTool.EMOJI,
+                    testTag = "story_top_stickers"
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.EmojiEmotions,
+                        contentDescription = stringResource(R.string.story_add_stickers_cd),
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                // Filters & Sparkles control
+                StoryFloatingCircleButton(
+                    onClick = { activeTool = StoryEditorTool.FILTERS },
+                    highlighted = activeTool == StoryEditorTool.FILTERS || activeTool == StoryEditorTool.ADJUST,
+                    testTag = "story_top_effects"
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = stringResource(R.string.story_effects_cd),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                // Done button (exports 1080x1920 cleanly for standalone & publish review flows)
                 Button(
                     onClick = {
                         if (isExporting) return@Button
                         isExporting = true
                         scope.launch {
-                            val edited = withContext(Dispatchers.Default) {
-                                val rendered = renderStoryBitmap(
-                                    base = baseBitmap,
-                                    filter = filter,
-                                    brightness = brightness,
-                                    contrast = contrast,
-                                    saturation = saturation,
-                                    elements = elements
-                                )
-                                MediaImageHelper.compressBitmapToDataUrl(rendered, maxDim = 1080, maxRawBytes = 220_000)
-                            }
+                            val edited = exportPhoto1080x1920()
                             isExporting = false
                             onDone(edited)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StoryEditorBlue, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .height(38.dp)
                         .testTag("story_editor_done")
@@ -497,22 +721,115 @@ fun StoryPhotoEditor(
                     } else {
                         Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Done", fontWeight = FontWeight.SemiBold)
+                        Text("Done", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                }
+
+                // More Options (...) menu
+                Box {
+                    StoryFloatingCircleButton(
+                        onClick = { showMoreMenu = true },
+                        testTag = "story_more_options"
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreHoriz,
+                            contentDescription = stringResource(R.string.story_more_options_cd),
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false }
+                    ) {
+                        if (hasMedia) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) "Switch to Full-Bleed Fill"
+                                        else "Switch to Centered Card"
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) Icons.Filled.CropFree
+                                        else Icons.Filled.PhotoSizeSelectLarge,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    pushHistory()
+                                    displayMode = if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) {
+                                        StoryMediaDisplayMode.FULL_BLEED
+                                    } else {
+                                        StoryMediaDisplayMode.CENTERED_CARD
+                                    }
+                                },
+                                modifier = Modifier.testTag("story_menu_toggle_card_mode")
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (exportFormat == StoryExportFormat.WEBP) "Export: WebP (Compact)"
+                                    else "Export: JPEG (Standard)"
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                exportFormat = if (exportFormat == StoryExportFormat.WEBP) {
+                                    StoryExportFormat.JPEG
+                                } else {
+                                    StoryExportFormat.WEBP
+                                }
+                            },
+                            modifier = Modifier.testTag("story_menu_export_format")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add story caption") },
+                            onClick = {
+                                showMoreMenu = false
+                                showCaptionDialog = true
+                            },
+                            modifier = Modifier.testTag("story_menu_caption")
+                        )
+                        if (onPickGalleryMedia != null) {
+                            DropdownMenuItem(
+                                text = { Text("Change photo or video") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onPickGalleryMedia()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Reset edits") },
+                            onClick = {
+                                showMoreMenu = false
+                                resetAll()
+                            },
+                            modifier = Modifier.testTag("story_menu_reset")
+                        )
                     }
                 }
             }
         }
 
-        // Bottom editing panel
+        // Bottom Controls Dock (Selected element controls + Tool Tray + Bottom Publishing Action Bar)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.88f))
+                    )
+                )
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(vertical = 8.dp)
-                .verticalScroll(rememberScrollState())
-                .testTag("story_editor_tools")
+                .padding(top = 12.dp, bottom = 10.dp)
+                .testTag("story_editor_tools"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             selectedElementId?.let { id ->
                 val selected = elements.firstOrNull { it.id == id }
@@ -520,312 +837,385 @@ fun StoryPhotoEditor(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StoryElementControl(
-                            label = "Smaller",
-                            tag = "story_element_scale_down",
-                            icon = { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                pushHistory()
-                                elements = elements.map {
-                                    if (it.id == id) it.copy(scale = (it.scale - 0.15f).coerceAtLeast(0.4f)) else it
-                                }
-                            }
-                        )
-                        StoryElementControl(
-                            label = "Rotate",
-                            tag = "story_element_rotate",
-                            icon = { Icon(Icons.Filled.RotateRight, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                pushHistory()
-                                elements = elements.map {
-                                    if (it.id == id) it.copy(rotation = (it.rotation + 15f) % 360f) else it
-                                }
-                            }
-                        )
-                        StoryElementControl(
-                            label = "Bigger",
-                            tag = "story_element_scale_up",
-                            icon = { Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                pushHistory()
-                                elements = elements.map {
-                                    if (it.id == id) it.copy(scale = (it.scale + 0.15f).coerceAtMost(3f)) else it
-                                }
-                            }
-                        )
-                        StoryTextColorButton(
-                            tag = "story_element_color",
-                            onClick = {
-                                pushHistory()
-                                val nextColor = StoryTextColors[(StoryTextColors.indexOf(selected.color) + 1).coerceAtLeast(0) % StoryTextColors.size]
-                                elements = elements.map { if (it.id == id) it.copy(color = nextColor) else it }
-                            }
-                        )
-                        StoryElementControl(
-                            label = "Delete",
-                            tag = "story_element_delete",
-                            icon = { Icon(Icons.Filled.DeleteOutline, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp)) },
-                            onClick = {
-                                pushHistory()
-                                elements = elements.filterNot { it.id == id }
-                                selectedElementId = null
-                            }
-                        )
+                        StoryElementControl("Smaller", "story_element_scale_down", {
+                            Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }) {
+                            pushHistory()
+                            elements = elements.map { if (it.id == id) it.copy(scale = (it.scale - 0.15f).coerceAtLeast(0.4f)) else it }
+                        }
+                        StoryElementControl("Rotate", "story_element_rotate", {
+                            Icon(Icons.Filled.RotateRight, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }) {
+                            pushHistory()
+                            elements = elements.map { if (it.id == id) it.copy(rotation = (it.rotation + 15f) % 360f) else it }
+                        }
+                        StoryElementControl("Bigger", "story_element_scale_up", {
+                            Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }) {
+                            pushHistory()
+                            elements = elements.map { if (it.id == id) it.copy(scale = (it.scale + 0.15f).coerceAtMost(3f)) else it }
+                        }
+                        StoryTextColorButton("story_element_color") {
+                            pushHistory()
+                            val next = StoryTextColors[(StoryTextColors.indexOf(selected.color) + 1).coerceAtLeast(0) % StoryTextColors.size]
+                            elements = elements.map { if (it.id == id) it.copy(color = next) else it }
+                        }
+                        StoryElementControl("Delete", "story_element_delete", {
+                            Icon(Icons.Filled.DeleteOutline, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
+                        }) {
+                            pushHistory()
+                            elements = elements.filterNot { it.id == id }
+                            selectedElementId = null
+                        }
                     }
                 }
             }
 
+            // Active tool drawer
             when (activeTool) {
-                StoryEditorTool.FILTERS -> LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                ) {
-                    items(StoryFilterPreset.entries, key = { it.name }) { preset ->
-                        StoryFilterChip(
-                            preset = preset,
-                            selected = preset == filter,
-                            onClick = {
-                                pushHistory()
-                                filter = preset
-                            }
-                        )
-                    }
-                }
-
-                StoryEditorTool.ADJUST -> Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    StoryAdjustSlider(
-                        label = "Brightness",
-                        tag = "story_adjust_brightness",
-                        value = brightness,
-                        valueRange = -1f..1f,
-                        onChange = { pushHistory(); brightness = it }
-                    )
-                    StoryAdjustSlider(
-                        label = "Contrast",
-                        tag = "story_adjust_contrast",
-                        value = contrast,
-                        valueRange = 0.5f..1.8f,
-                        onChange = { pushHistory(); contrast = it }
-                    )
-                    StoryAdjustSlider(
-                        label = "Saturation",
-                        tag = "story_adjust_saturation",
-                        value = saturation,
-                        valueRange = 0f..2f,
-                        onChange = { pushHistory(); saturation = it }
-                    )
-                }
-
-                StoryEditorTool.TEXT -> Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = textDraft,
-                        onValueChange = { if (it.length <= 100) textDraft = it },
-                        placeholder = { Text("Your text", color = Color.White.copy(alpha = 0.6f)) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
-                            cursorColor = Color.White,
-                            focusedContainerColor = Color.White.copy(alpha = 0.08f),
-                            unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
-                        ),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("story_text_input")
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StoryTextFont.entries.forEach { option ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (textFont == option) Color.White else Color.White.copy(alpha = 0.14f),
-                                modifier = Modifier
-                                    .clickable { textFont = option }
-                                    .testTag(option.tag)
-                            ) {
-                                Text(
-                                    text = option.label,
-                                    color = if (textFont == option) Color.Black else Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
+                StoryEditorTool.BACKDROP -> StoryBackdropSelectorStrip(
+                    selectedBackdrop = backdrop,
+                    hasUploadedMedia = hasMedia,
+                    displayMode = displayMode,
+                    onSelectBackdrop = {
+                        pushHistory()
+                        backdrop = it
+                    },
+                    onPickGalleryMedia = onPickGalleryMedia,
+                    onToggleDisplayMode = {
+                        pushHistory()
+                        displayMode = if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) {
+                            StoryMediaDisplayMode.FULL_BLEED
+                        } else {
+                            StoryMediaDisplayMode.CENTERED_CARD
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StoryTextColors.forEachIndexed { index, option ->
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(option)
-                                    .border(
-                                        width = if (textColor == option) 2.dp else 1.dp,
-                                        color = Color.White,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { textColor = option }
-                                    .testTag("story_text_color_$index")
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (textHasBackground) StoryEditorBlue else Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier
-                                .clickable { textHasBackground = !textHasBackground }
-                                .testTag("story_text_background_toggle")
-                        ) {
-                            Text(
-                                text = if (textHasBackground) "Background on" else "Background",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Button(
-                            onClick = {
-                                if (textDraft.isNotBlank()) {
-                                    addElement(
-                                        kind = StoryElementKind.TEXT,
-                                        text = textDraft.trim(),
-                                        font = textFont,
-                                        color = textColor,
-                                        hasBackground = textHasBackground
-                                    )
-                                    textDraft = ""
-                                    activeTool = StoryEditorTool.FILTERS
-                                }
-                            },
-                            enabled = textDraft.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = StoryEditorBlue, contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("story_text_add")
-                        ) {
-                            Text("Add", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                StoryEditorTool.EMOJI -> LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                ) {
-                    items(StoryEditorEmojis) { emoji ->
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clickable { addElement(StoryElementKind.EMOJI, emoji) }
-                                .testTag("story_editor_emoji_$emoji")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(emoji, fontSize = 20.sp)
-                            }
-                        }
-                    }
-                }
-
-                StoryEditorTool.STICKERS -> LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                ) {
-                    items(StoryEditorStickers) { sticker ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clickable { addElement(StoryElementKind.STICKER, sticker) }
-                                .testTag("story_editor_sticker_$sticker")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(sticker, fontSize = 22.sp)
-                            }
-                        }
-                    }
-                }
+                )
+                StoryEditorTool.FILTERS, StoryEditorTool.ADJUST -> StoryEffectsAndFiltersTray(
+                    selectedFilter = filter,
+                    selectedSparkle = sparkleEffect,
+                    brightness = brightness,
+                    contrast = contrast,
+                    saturation = saturation,
+                    showAdjustSliders = activeTool == StoryEditorTool.ADJUST,
+                    onSelectFilter = {
+                        pushHistory()
+                        filter = it
+                    },
+                    onSelectSparkle = {
+                        pushHistory()
+                        sparkleEffect = it
+                    },
+                    onBrightnessChange = { brightness = it },
+                    onContrastChange = { contrast = it },
+                    onSaturationChange = { saturation = it }
+                )
+                StoryEditorTool.TEXT -> StoryTextComposerTray(
+                    textDraft = textDraft,
+                    textFont = textFont,
+                    textColor = textColor,
+                    textHasBackground = textHasBackground,
+                    isEditingExisting = editingTextElementId != null,
+                    onDraftChange = { textDraft = it },
+                    onFontChange = { textFont = it },
+                    onColorChange = { textColor = it },
+                    onToggleBackground = { textHasBackground = !textHasBackground },
+                    onCommitText = { addOrUpdateTextElement() }
+                )
+                StoryEditorTool.EMOJI, StoryEditorTool.STICKERS -> StoryStickersAndEmojiTray(
+                    onAddEmoji = { addElement(StoryElementKind.EMOJI, it) },
+                    onAddSticker = { addElement(StoryElementKind.STICKER, it) }
+                )
             }
 
+            // Tool selector pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StoryToolButton(
-                    label = "Filters",
-                    tag = "story_tool_filters",
-                    selected = activeTool == StoryEditorTool.FILTERS,
-                    onClick = { activeTool = StoryEditorTool.FILTERS }
-                )
-                StoryToolButton(
-                    label = "Adjust",
-                    tag = "story_tool_adjust",
-                    selected = activeTool == StoryEditorTool.ADJUST,
-                    onClick = { activeTool = StoryEditorTool.ADJUST }
-                )
-                StoryToolButton(
-                    label = "Text",
-                    tag = "story_tool_text",
-                    selected = activeTool == StoryEditorTool.TEXT,
-                    onClick = { activeTool = StoryEditorTool.TEXT },
-                    icon = { Icon(Icons.Filled.TextFields, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-                )
-                StoryToolButton(
-                    label = "Emoji",
-                    tag = "story_tool_emoji",
-                    selected = activeTool == StoryEditorTool.EMOJI,
-                    onClick = { activeTool = StoryEditorTool.EMOJI }
-                )
-                StoryToolButton(
-                    label = "Stickers",
-                    tag = "story_tool_stickers",
-                    selected = activeTool == StoryEditorTool.STICKERS,
-                    onClick = { activeTool = StoryEditorTool.STICKERS }
-                )
+                StoryToolTabChip("Backdrop", "story_tool_backdrop", activeTool == StoryEditorTool.BACKDROP) {
+                    activeTool = StoryEditorTool.BACKDROP
+                }
+                StoryToolTabChip("Filters", "story_tool_filters", activeTool == StoryEditorTool.FILTERS) {
+                    activeTool = StoryEditorTool.FILTERS
+                }
+                StoryToolTabChip("Adjust", "story_tool_adjust", activeTool == StoryEditorTool.ADJUST) {
+                    activeTool = StoryEditorTool.ADJUST
+                }
+                StoryToolTabChip("Text", "story_tool_text", activeTool == StoryEditorTool.TEXT) {
+                    activeTool = StoryEditorTool.TEXT
+                }
+                StoryToolTabChip("Emoji", "story_tool_emoji", activeTool == StoryEditorTool.EMOJI) {
+                    activeTool = StoryEditorTool.EMOJI
+                }
+                StoryToolTabChip("Stickers", "story_tool_stickers", activeTool == StoryEditorTool.STICKERS) {
+                    activeTool = StoryEditorTool.STICKERS
+                }
+                if (hasMedia) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) {
+                            Color.White.copy(alpha = 0.24f)
+                        } else {
+                            Color.White.copy(alpha = 0.12f)
+                        },
+                        modifier = Modifier
+                            .clickable {
+                                pushHistory()
+                                displayMode = if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) {
+                                    StoryMediaDisplayMode.FULL_BLEED
+                                } else {
+                                    StoryMediaDisplayMode.CENTERED_CARD
+                                }
+                            }
+                            .testTag("story_mode_toggle")
+                    ) {
+                        Text(
+                            text = if (displayMode == StoryMediaDisplayMode.CENTERED_CARD) "Card Mode" else "Full Bleed",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
             }
+
+            // Bottom Publishing Action Buttons (shown inside CreateStoryStudioDialog)
+            if (onPublishPhotoDirect != null || onPublishVideoDirect != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Button 1: Post to Your Story
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = Color.White,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clickable(enabled = !isExporting && !isPublishingExternally) {
+                                triggerPublish(StoryPublishAudience.YOUR_STORY)
+                            }
+                            .testTag("story_publish_your_story")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            if (myProfile != null) {
+                                ProfileAvatarImage(
+                                    photoDataUrl = myProfile.activeProfilePhotoUrl(),
+                                    displayName = myProfile.displayName,
+                                    seed = myProfile.avatarSeed.ifBlank { myProfile.userId },
+                                    modifier = Modifier.size(24.dp),
+                                    shape = CircleShape,
+                                    initialsFontSizeSp = 10
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = stringResource(R.string.story_publish_your_story),
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    // Button 2: Post to Close Friends / Select Audience
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = Color(0xFF1E1E26),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clickable(enabled = !isExporting && !isPublishingExternally) {
+                                showAudienceSheet = true
+                            }
+                            .testTag("story_close_friends_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(StoryCloseFriendsGreen),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Star,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (selectedAudienceUids.isEmpty()) {
+                                    stringResource(R.string.story_publish_close_friends)
+                                } else {
+                                    "Close (${selectedAudienceUids.size})"
+                                },
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isExporting) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF1A1A22),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = StoryEditorBlue,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.story_preparing_export),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAudienceSheet) {
+        StoryAudiencePickerSheet(
+            candidates = friendsAndFollowers,
+            selectedUids = selectedAudienceUids,
+            onToggleUid = { uid ->
+                selectedAudienceUids = if (uid in selectedAudienceUids) {
+                    selectedAudienceUids - uid
+                } else {
+                    selectedAudienceUids + uid
+                }
+            },
+            onPublishCloseFriends = {
+                showAudienceSheet = false
+                triggerPublish(StoryPublishAudience.CLOSE_FRIENDS)
+            },
+            onDismiss = { showAudienceSheet = false }
+        )
+    }
+
+    if (showCaptionDialog) {
+        AlertDialog(
+            onDismissRequest = { showCaptionDialog = false },
+            title = { Text("Story Caption") },
+            text = {
+                OutlinedTextField(
+                    value = captionDraft,
+                    onValueChange = { if (it.length <= 150) captionDraft = it },
+                    placeholder = { Text("Write a caption for your story…") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("story_caption_input")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showCaptionDialog = false }) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCaptionDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StoryFloatingCircleButton(
+    onClick: () -> Unit,
+    highlighted: Boolean = false,
+    testTag: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (highlighted) StoryEditorBlue else FloatingControlBg,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (highlighted) 0.7f else 0.18f)),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(42.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
         }
     }
 }
 
-private enum class StoryEditorTool { FILTERS, ADJUST, TEXT, EMOJI, STICKERS }
+@Composable
+private fun StoryToolTabChip(
+    label: String,
+    tag: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) StoryEditorBlue else Color.White.copy(alpha = 0.12f),
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        )
+    }
+}
 
 @Composable
 private fun StoryEditorElementView(
@@ -835,11 +1225,17 @@ private fun StoryEditorElementView(
     containerHeightPx: Float,
     onSelect: () -> Unit,
     onMove: (dxFraction: Float, dyFraction: Float) -> Unit,
-    onDragStart: () -> Unit
+    onDragStart: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier
-            .offsetByFraction(element, containerWidthPx, containerHeightPx)
+        modifier = modifier
+            .offset {
+                IntOffset(
+                    ((element.xFraction - 0.5f) * containerWidthPx).roundToInt(),
+                    ((element.yFraction - 0.5f) * containerHeightPx).roundToInt()
+                )
+            }
             .graphicsLayer(
                 rotationZ = element.rotation,
                 scaleX = element.scale,
@@ -847,7 +1243,7 @@ private fun StoryEditorElementView(
             )
             .then(
                 if (isSelected) {
-                    Modifier.border(1.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                    Modifier.border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
                 } else {
                     Modifier
                 }
@@ -866,7 +1262,6 @@ private fun StoryEditorElementView(
             .clickable { onSelect() }
             .testTag("story_editor_element_${element.id}")
     ) {
-        val textColor = element.color
         val fontSize = when (element.kind) {
             StoryElementKind.TEXT -> 20.sp
             StoryElementKind.EMOJI -> 34.sp
@@ -879,120 +1274,20 @@ private fun StoryEditorElementView(
         }
         Text(
             text = element.text,
-            color = textColor,
+            color = element.color,
             fontSize = fontSize,
             fontFamily = fontFamily,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            modifier = Modifier
-                .then(
-                    if (element.kind == StoryElementKind.TEXT && element.hasBackground) {
-                        Modifier
-                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    } else {
-                        Modifier.padding(2.dp)
-                    }
-                )
-        )
-    }
-}
-
-private fun Modifier.offsetByFraction(
-    element: StoryEditorElement,
-    containerWidthPx: Float,
-    containerHeightPx: Float
-): Modifier = this.offset {
-    IntOffset(
-        ((element.xFraction - 0.5f) * containerWidthPx).roundToInt(),
-        ((element.yFraction - 0.5f) * containerHeightPx).roundToInt()
-    )
-}
-
-@Composable
-private fun StoryFilterChip(
-    preset: StoryFilterPreset,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) Color.White else Color.White.copy(alpha = 0.14f),
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .testTag(preset.tag)
-    ) {
-        Text(
-            text = preset.label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.Black else Color.White,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-        )
-    }
-}
-
-@Composable
-private fun StoryAdjustSlider(
-    label: String,
-    tag: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.width(72.dp)
-        )
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = valueRange,
-            modifier = Modifier
-                .weight(1f)
-                .testTag(tag)
-        )
-    }
-}
-
-@Composable
-private fun StoryToolButton(
-    label: String,
-    tag: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    icon: (@Composable () -> Unit)? = null
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .testTag(tag)
-    ) {
-        if (icon != null) {
-            icon()
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) StoryEditorBlue else Color.White.copy(alpha = 0.4f))
+            modifier = Modifier.then(
+                if (element.kind == StoryElementKind.TEXT && element.hasBackground) {
+                    Modifier
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                } else {
+                    Modifier.padding(2.dp)
+                }
             )
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) StoryEditorBlue else Color.White,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
 }
@@ -1010,7 +1305,7 @@ private fun StoryElementControl(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             icon()
-            Text(label, color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp)
+            Text(label, color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp)
         }
     }
 }
@@ -1030,4 +1325,3 @@ private fun StoryTextColorButton(tag: String, onClick: () -> Unit) {
         )
     }
 }
-

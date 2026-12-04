@@ -164,6 +164,52 @@ object MediaImageHelper {
         return "data:image/jpeg;base64,$encoded"
     }
 
+    /**
+     * Compresses a baked 1080x1920 story bitmap to a compact JPEG or WebP data URL,
+     * preserving the full 1080x1920 frame first and stepping quality down cleanly for fast upload.
+     */
+    fun compressStoryBitmapToDataUrl(
+        bitmap: Bitmap,
+        useWebP: Boolean = false,
+        maxRawBytes: Int = 220_000
+    ): String {
+        val exactFrame = if (bitmap.width == 1080 && bitmap.height == 1920) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, 1080, 1920, true)
+        }
+        val compressFormat = if (useWebP) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+        } else {
+            Bitmap.CompressFormat.JPEG
+        }
+        val mime = if (useWebP) "image/webp" else "image/jpeg"
+
+        var bytes: ByteArray = ByteArray(0)
+        var quality = 86
+        do {
+            val out = ByteArrayOutputStream()
+            exactFrame.compress(compressFormat, quality, out)
+            bytes = out.toByteArray()
+            quality -= 8
+        } while (bytes.size > maxRawBytes && quality >= 38)
+
+        if (bytes.size > maxRawBytes) {
+            val fallback = compressBitmapToDataUrl(exactFrame, maxDim = 1080, maxRawBytes = maxRawBytes)
+            if (exactFrame !== bitmap && !exactFrame.isRecycled) exactFrame.recycle()
+            return fallback
+        }
+
+        if (exactFrame !== bitmap && !exactFrame.isRecycled) exactFrame.recycle()
+        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        return "data:$mime;base64,$encoded"
+    }
+
     private val memoryCacheMaxKb: Int =
         ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(16 * 1024, 64 * 1024)
 

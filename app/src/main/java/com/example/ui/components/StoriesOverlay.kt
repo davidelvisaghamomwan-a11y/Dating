@@ -227,12 +227,15 @@ fun StoriesTrayRow(
     modifier: Modifier = Modifier
 ) {
     var showCreateStoryStudio by remember { mutableStateOf(false) }
+    var showFallbackStoryPicker by remember { mutableStateOf(false) }
+    var fallbackStoryMedia by remember { mutableStateOf<List<com.example.model.KindredMediaItem>>(emptyList()) }
     val openStoryComposer: () -> Unit = {
         val hostComposer = onCreateStory
         if (hostComposer != null) {
             hostComposer()
         } else {
-            showCreateStoryStudio = true
+            fallbackStoryMedia = emptyList()
+            showFallbackStoryPicker = true
         }
     }
 
@@ -415,6 +418,19 @@ fun StoriesTrayRow(
         }
     }
 
+    if (showFallbackStoryPicker) {
+        KindredMediaPicker(
+            mode = com.example.model.MediaPickerMode.STORY,
+            maxSelection = 1,
+            onDismiss = { showFallbackStoryPicker = false },
+            onMediaSelected = { items ->
+                showFallbackStoryPicker = false
+                fallbackStoryMedia = com.example.model.StoryMediaHandoff.toStudio(items)
+                showCreateStoryStudio = true
+            }
+        )
+    }
+
     if (showCreateStoryStudio) {
         CreateStoryStudioDialog(
             myProfile = myProfile,
@@ -425,7 +441,17 @@ fun StoriesTrayRow(
             onPostPhotoStoryWithResult = onPostPhotoStoryWithResult,
             onPostVideoStoryWithResult = onPostVideoStoryWithResult,
             onStatusMessage = onStatusMessage,
-            onDismiss = { showCreateStoryStudio = false }
+            initialMedia = fallbackStoryMedia,
+            onDismiss = {
+                showCreateStoryStudio = false
+                fallbackStoryMedia = emptyList()
+            },
+            onCancelToMediaPicker = {
+                showCreateStoryStudio = false
+                fallbackStoryMedia = emptyList()
+                val hostComposer = onCreateStory
+                if (hostComposer != null) hostComposer() else showFallbackStoryPicker = true
+            }
         )
     }
 }

@@ -1307,9 +1307,10 @@ class SocialAndMediaRepository(
             val storyRef = db.collection("stories").document()
             docPath = storyRef.path
             withTimeout(CloudMediaStorageService.UPLOAD_TIMEOUT_MS) {
+                val ext = if (photoDataUrl.startsWith("data:image/webp", ignoreCase = true)) "webp" else "jpg"
                 val resolvedPhoto = resolveImageForFirestoreOrCloud(
                     rawImage = photoDataUrl,
-                    remotePath = CloudMediaStorageService.buildUserPath(uid, "stories", "${storyRef.id}.jpg"),
+                    remotePath = CloudMediaStorageService.buildUserPath(uid, "stories", "${storyRef.id}.$ext"),
                     maxDataUrlChars = CloudMediaStorageService.MAX_INLINE_FIRESTORE_MEDIA_CHARS,
                     onProgress = { onProgress(it * 0.92f) }
                 )
