@@ -11,7 +11,7 @@ initializeApp();
  * Runs hourly; media objects are deleted before the Firestore parent is removed.
  */
 exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => {
-  const db = getFirestore();
+  const db = getFirestore(undefined, process.env.FIRESTORE_DATABASE_ID || "ai-studio-android-kindred-f944b011-98ad-46e8-85f2-0ec16fe0da2b");
   const bucket = getStorage().bucket();
   const now = new Date();
   const expired = await db.collectionGroup("archivedPosts")
@@ -73,7 +73,7 @@ exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => 
  * documents and their geospatial indexes are deliberately untouched.
  */
 exports.sanitizeFeedPostLocationMetadata = onSchedule("every 24 hours", async () => {
-  const db = getFirestore();
+  const db = getFirestore(undefined, process.env.FIRESTORE_DATABASE_ID || "ai-studio-android-kindred-f944b011-98ad-46e8-85f2-0ec16fe0da2b");
   const completionRef = db.collection("_systemJobs").doc("postLocationMetadataSanitized");
   if ((await completionRef.get()).exists) return;
   const locationKeys = /^(location|locationLabel|locationName|locationTag|locationTags|locationId|locationMetadata|postLocation|authorLocation|latitude|longitude|lat|lng|gps|gpsCoordinates|gpsLatitude|gpsLongitude|coordinates|locationCoordinates|geo|geoPoint|geopoint|geolocation|geohash|geoHash|geohash3|geohash4|authorCity|authorCountry|city|country|placeId|placeName)$/i;
