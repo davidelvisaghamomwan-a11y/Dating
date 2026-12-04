@@ -29,8 +29,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install Worker devDependencies
-        run: npm install
+      - name: Install Worker devDependencies from the committed lockfile
+        run: npm ci
 
       - name: Type-check Worker TypeScript
         run: npm run typecheck
