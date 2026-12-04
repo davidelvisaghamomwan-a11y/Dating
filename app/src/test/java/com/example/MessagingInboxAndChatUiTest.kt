@@ -98,7 +98,7 @@ class MessagingInboxAndChatUiTest {
 
         composeTestRule.onNodeWithTag("inbox_account_username").assertIsDisplayed()
         composeTestRule.onNodeWithTag("inbox_following_dm_strip").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("inbox_username_partner_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_username_partner_1", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_2").assertIsDisplayed()
 
