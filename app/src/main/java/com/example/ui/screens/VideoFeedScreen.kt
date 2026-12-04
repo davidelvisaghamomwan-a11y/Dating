@@ -119,7 +119,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -313,7 +312,7 @@ fun VideoFeedScreen(
                 ) { page ->
                     val post = videoPosts[page]
                     val isCurrentActive = pagerState.currentPage == page
-                    val shouldPreload = abs(page - pagerState.currentPage) <= 1
+                    val shouldPreload = ReelPlaybackPolicy.shouldCreatePlayer(page, pagerState.currentPage)
                     ReelPageItem(
                         post = post,
                         authorProfile = profilesByUid[post.userId],
