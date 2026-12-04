@@ -1039,6 +1039,9 @@ private fun MainKindredApp(
                                         onMarkStoryViewed = { storyId ->
                                             viewModel.markStoryViewed(storyId)
                                         },
+                                        onToggleStoryLike = { storyId, currentlyLiked ->
+                                            viewModel.toggleStoryLike(storyId, currentlyLiked)
+                                        },
                                         onDeleteStory = { storyId ->
                                             viewModel.deleteStory(storyId)
                                         },
