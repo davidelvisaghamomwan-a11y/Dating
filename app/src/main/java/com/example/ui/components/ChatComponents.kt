@@ -348,6 +348,46 @@ internal fun ChatBubble(
                 )
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (!message.storyId.isNullOrBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = if (isMine) 0.18f else 0.06f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("story_reply_preview_${message.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val previewUrl = message.storyPreviewUrl.orEmpty()
+                            if (previewUrl.startsWith("http://", true) || previewUrl.startsWith("https://", true)) {
+                                AsyncImage(
+                                    model = previewUrl,
+                                    contentDescription = "Story preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(7.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(7.dp)).background(Color.Black.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("◉", color = if (isMine) Color.White else CoralRose)
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Story reply", color = if (isMine) Color.White else CoralRose, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    message.storyPreviewCaption?.takeIf { it.isNotBlank() } ?: "Replied to a story",
+                                    color = if (isMine) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
