@@ -167,6 +167,7 @@ fun VideoFeedScreen(
     var muteToastCounter by remember { mutableStateOf(0) }
     var activeCommentsVideoPost by remember { mutableStateOf<VideoPost?>(null) }
     var dismissedReelIds by remember(currentUserId) { mutableStateOf(emptySet<String>()) }
+    var isReelHoldActive by remember { mutableStateOf(false) }
     val visibleVideoPosts = remember(videoPosts, dismissedReelIds) {
         videoPosts.filterNot { it.id in dismissedReelIds }
     }
@@ -347,7 +348,8 @@ fun VideoFeedScreen(
                             { reason, details -> cb(post, reason, details) }
                         },
                         onStatusMessage = onStatusMessage,
-                        onDismissReel = { dismissedReelIds = dismissedReelIds + post.id }
+                        onDismissReel = { dismissedReelIds = dismissedReelIds + post.id },
+                        onHoldStateChanged = { isReelHoldActive = it }
                     )
                 }
             }
@@ -355,7 +357,7 @@ fun VideoFeedScreen(
 
         // Transient Mute / Unmute Feedback Pill
         AnimatedVisibility(
-            visible = muteToastVisible,
+            visible = muteToastVisible && !isReelHoldActive,
             enter = fadeIn(tween(140)),
             exit = fadeOut(tween(240)),
             modifier = Modifier
@@ -379,7 +381,7 @@ fun VideoFeedScreen(
         }
 
         // Top Gradient Scrim for header readability
-        Box(
+        if (!isReelHoldActive) Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(110.dp)
@@ -392,7 +394,7 @@ fun VideoFeedScreen(
         )
 
         // Floating Overlay Top Bar (Reels title, Back / Upload)
-        Row(
+        if (!isReelHoldActive) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
@@ -640,7 +642,8 @@ private fun ReelPageItem(
     isModerator: Boolean = false,
     onModeratorDelete: ((reason: String, details: String) -> Unit)? = null,
     onStatusMessage: (String) -> Unit = {},
-    onDismissReel: () -> Unit = {}
+    onDismissReel: () -> Unit = {},
+    onHoldStateChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -762,11 +765,13 @@ private fun ReelPageItem(
                         },
                         onLongPress = {
                             holdPaused = true
+                            onHoldStateChanged(true)
                         },
                         onPress = {
                             tryAwaitRelease()
                             if (holdPaused) {
                                 holdPaused = false
+                                onHoldStateChanged(false)
                             }
                         },
                         onTap = {
