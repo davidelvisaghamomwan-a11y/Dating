@@ -468,6 +468,13 @@ fun StoryViewerDialog(
     val story = stories[safeActiveIndex]
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
     val isStoryLiked = currentUserId in story.likedByUids
+    val storyLikeScale = remember { Animatable(1f) }
+    LaunchedEffect(isStoryLiked) {
+        if (isStoryLiked) {
+            storyLikeScale.snapTo(0.78f)
+            storyLikeScale.animateTo(1f, tween(220))
+        }
+    }
     val context = LocalContext.current
 
     // Determine contiguous author story block for clean Instagram-style segmented progress bars
@@ -730,7 +737,7 @@ fun StoryViewerDialog(
                                 DropdownMenu(expanded = showStoryOptions, onDismissRequest = { showStoryOptions = false }) {
                                     DropdownMenuItem(text = { Text("Report story") }, onClick = {
                                         showStoryOptions = false
-                                        feedbackPillMessage = "Report submitted for review"
+                                        feedbackPillMessage = "Report flow is not connected yet"
                                     })
                                     DropdownMenuItem(text = { Text(if (isStoryMutedForSession) "Unmute stories" else "Mute stories") }, onClick = {
                                         showStoryOptions = false
@@ -910,12 +917,14 @@ fun StoryViewerDialog(
                         .pointerInput(story.id) {
                             detectTapGestures(
                                 onPress = {
-                                    isHeldPaused = true
                                     try {
                                         tryAwaitRelease()
                                     } finally {
                                         isHeldPaused = false
                                     }
+                                },
+                                onLongPress = {
+                                    isHeldPaused = true
                                 },
                                 onTap = { offset ->
                                     if (offset.x < size.width * 0.35f) {
@@ -1096,7 +1105,15 @@ fun StoryViewerDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             IconButton(onClick = { onToggleStoryLike(story.id, isStoryLiked) }, modifier = Modifier.size(44.dp).testTag("story_like_button")) {
-                                Icon(if (isStoryLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, contentDescription = if (isStoryLiked) "Unlike story" else "Like story", tint = if (isStoryLiked) Color(0xFFFF3040) else Color.White, modifier = Modifier.size(26.dp))
+                                Icon(
+                                    if (isStoryLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = if (isStoryLiked) "Unlike story" else "Like story",
+                                    tint = if (isStoryLiked) Color(0xFFFF3040) else Color.White,
+                                    modifier = Modifier.size(26.dp).graphicsLayer {
+                                        scaleX = storyLikeScale.value
+                                        scaleY = storyLikeScale.value
+                                    }
+                                )
                             }
                             OutlinedTextField(
                                 value = replyDraft,
