@@ -74,7 +74,9 @@ exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => 
  */
 exports.sanitizeFeedPostLocationMetadata = onSchedule("every 24 hours", async () => {
   const db = getFirestore();
-  const locationKeys = /^(location|locationLabel|locationName|locationTag|locationTags|latitude|longitude|lat|lng|gps|gpsCoordinates|coordinates|geohash|geoHash|geohash3|geohash4|authorCity|authorCountry|city|country)$/i;
+  const completionRef = db.collection("_systemJobs").doc("postLocationMetadataSanitized");
+  if ((await completionRef.get()).exists) return;
+  const locationKeys = /^(location|locationLabel|locationName|locationTag|locationTags|locationId|locationMetadata|postLocation|authorLocation|latitude|longitude|lat|lng|gps|gpsCoordinates|gpsLatitude|gpsLongitude|coordinates|locationCoordinates|geo|geoPoint|geopoint|geolocation|geohash|geoHash|geohash3|geohash4|authorCity|authorCountry|city|country|placeId|placeName)$/i;
   for (const collectionName of ["feedPosts", "videoPosts"]) {
     let cursor = null;
     let batch = db.batch();
@@ -103,4 +105,5 @@ exports.sanitizeFeedPostLocationMetadata = onSchedule("every 24 hours", async ()
     }
     if (writes) await batch.commit();
   }
+  await completionRef.set({ completedAt: new Date() });
 });
