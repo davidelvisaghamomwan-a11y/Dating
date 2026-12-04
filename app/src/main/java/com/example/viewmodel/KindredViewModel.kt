@@ -1327,6 +1327,13 @@ class KindredViewModel(
             initialValue = emptyList()
         )
 
+    fun observeFollowsForProfile(profileUid: String): Flow<List<FollowRecord>> =
+        socialRepo.observeFollowsForProfile(profileUid, currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+
     fun observeFeedComments(postId: String): Flow<List<FeedComment>> {
         val cleanPostId = postId.trim()
         if (cleanPostId.isBlank()) return flowOf(emptyList())
