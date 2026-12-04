@@ -1,0 +1,15 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "archivedPosts",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        {
+          "fieldPath": "purgeAt",
+          "order": "ASCENDING"
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

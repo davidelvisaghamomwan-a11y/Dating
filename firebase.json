@@ -1,9 +1,9 @@
-
 {
   "firestore": [
     {
       "database": "ai-studio-android-kindred-f944b011-98ad-46e8-85f2-0ec16fe0da2b",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "storage": {
@@ -17,5 +17,9 @@
     "ui": {
       "enabled": false
     }
+  },
+  "functions": {
+    "source": "functions",
+    "runtime": "nodejs20"
   }
 }

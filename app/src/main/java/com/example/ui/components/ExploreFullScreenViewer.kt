@@ -99,7 +99,6 @@ import com.example.model.FeedPost
 import com.example.model.PublicProfile
 import com.example.model.VideoPost
 import com.example.ui.theme.CoralRose
-import com.example.util.CountryFlagHelper
 import com.example.util.MediaImageHelper
 import com.example.video.ReelsPlaybackEngine
 import kotlinx.coroutines.delay
@@ -545,10 +544,6 @@ private fun ExploreFullScreenFeedPage(
         if (u.isNotBlank()) "@$u" else displayAuthorName
     }
     val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: post.authorPhoto
-    val flag = CountryFlagHelper.flagEmojiForCountry(
-        authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
-    )
-    val cityLabel = post.authorCity?.takeIf { it.isNotBlank() } ?: authorProfile?.cityLabel.orEmpty()
     val timeLabel = remember(post.createdAt) {
         post.createdAt?.toDate()?.let { date ->
             val diffMin = ((System.currentTimeMillis() - date.time).coerceAtLeast(0L)) / 60_000L
@@ -763,10 +758,10 @@ private fun ExploreFullScreenFeedPage(
             authorPhoto = displayAuthorPhoto,
             authorUserId = post.userId,
             subtitle = listOfNotNull(
-                if (isVideo) "Original audio • Reel" else cityLabel.takeIf { it.isNotBlank() },
+                if (isVideo) "Original audio • Reel" else null,
                 timeLabel
             ).joinToString(" • "),
-            flag = flag,
+            flag = "",
             caption = post.caption,
             captionExpanded = captionExpanded,
             onToggleCaption = { captionExpanded = !captionExpanded },
@@ -929,9 +924,6 @@ private fun ExploreFullScreenReelPage(
         if (u.isNotBlank()) "@$u" else displayAuthorName
     }
     val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: videoPost.authorPhoto
-    val flag = CountryFlagHelper.flagEmojiForCountry(
-        authorProfile?.country?.takeIf { it.isNotBlank() } ?: videoPost.authorCountry.orEmpty()
-    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1039,7 +1031,7 @@ private fun ExploreFullScreenReelPage(
             authorPhoto = displayAuthorPhoto,
             authorUserId = videoPost.userId,
             subtitle = "Original audio • Reel",
-            flag = flag,
+            flag = "",
             caption = videoPost.caption,
             captionExpanded = captionExpanded,
             onToggleCaption = { captionExpanded = !captionExpanded },

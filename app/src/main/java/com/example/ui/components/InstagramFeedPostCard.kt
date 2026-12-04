@@ -104,7 +104,6 @@ import com.example.model.FeedPost
 import com.example.model.KindredConstants
 import com.example.model.PublicProfile
 import com.example.ui.theme.CoralRose
-import com.example.util.CountryFlagHelper
 import com.example.util.MediaImageHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -183,9 +182,6 @@ fun InstagramFeedPostCard(
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
         ?: post.authorName.ifBlank { "Kindred Member" }
     val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: post.authorPhoto
-    val displayCountry = authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
-    val displayCity = post.authorCity?.takeIf { it.isNotBlank() } ?: authorProfile?.cityLabel.orEmpty()
-    val flag = CountryFlagHelper.flagEmojiForCountry(displayCountry)
 
     val timeLabel = remember(post.createdAt) {
         post.createdAt?.toDate()?.let { date ->
@@ -370,9 +366,6 @@ fun InstagramFeedPostCard(
                             isTestAccount = post.isTestAccount || authorProfile?.isTestAccount == true,
                             isModerator = isModerator
                         )
-                        if (flag.isNotBlank()) {
-                            Text(text = flag, fontSize = 12.sp)
-                        }
                         Text(
                             text = "• $timeLabel",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
@@ -385,8 +378,6 @@ fun InstagramFeedPostCard(
                         if (post.mediaType == "VIDEO") {
                             append(displayAuthorName)
                             append(" • Original audio")
-                        } else if (displayCity.isNotBlank()) {
-                            append(displayCity)
                         } else if (!authorProfile?.username.isNullOrBlank()) {
                             append(displayAuthorName)
                         }
@@ -1140,17 +1131,9 @@ fun InstagramFeedPostCard(
         }
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = {
-                Text(
-                    text = when {
-                        post.mediaType == "VIDEO" -> "Delete Video?"
-                        hasPhotos -> "Delete Photo Post?"
-                        else -> "Delete Post?"
-                    }
-                )
-            },
+            title = { Text("Move to Archive?") },
             text = {
-                Text("Are you sure you want to delete this $itemLabel? This action cannot be undone.")
+                Text("This $itemLabel will move to your Archive. You can restore it within 30 days. After 30 days, it will be permanently deleted.")
             },
             confirmButton = {
                 Button(
@@ -1161,7 +1144,7 @@ fun InstagramFeedPostCard(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("confirm_delete_post_${post.id}")
                 ) {
-                    Text("Delete")
+                    Text("Move to Archive")
                 }
             },
             dismissButton = {

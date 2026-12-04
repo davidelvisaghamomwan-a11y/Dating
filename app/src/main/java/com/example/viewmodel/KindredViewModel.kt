@@ -3710,6 +3710,29 @@ class KindredViewModel(
         }
     }
 
+    fun observeArchivedFeedPosts(): kotlinx.coroutines.flow.Flow<List<FeedPost>> =
+        socialRepo.observeArchivedFeedPosts(currentUserId)
+
+    fun restoreArchivedFeedPost(postId: String) {
+        viewModelScope.launch {
+            socialRepo.restoreArchivedFeedPost(postId)
+                .onSuccess {
+                    _actionStatusMessage.value = "Post restored to your profile"
+                    _pendingDeletedFeedPostIds.update { it - postId }
+                    autoRefreshFeed()
+                }
+                .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not restore post" }
+        }
+    }
+
+    fun permanentlyDeleteArchivedFeedPost(postId: String) {
+        viewModelScope.launch {
+            socialRepo.permanentlyDeleteArchivedFeedPost(postId)
+                .onSuccess { _actionStatusMessage.value = "Post permanently deleted" }
+                .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not permanently delete post" }
+        }
+    }
+
     fun deleteFeedPost(postId: String) {
         val cleanPostId = postId.trim()
         if (cleanPostId.isBlank()) return
@@ -3717,12 +3740,12 @@ class KindredViewModel(
         viewModelScope.launch {
             socialRepo.deleteFeedPost(cleanPostId)
                 .onSuccess {
-                    _actionStatusMessage.value = "Post deleted"
+                    _actionStatusMessage.value = "Post moved to Archive"
                     autoRefreshFeed()
                 }
                 .onFailure { err ->
                     _pendingDeletedFeedPostIds.update { it - cleanPostId }
-                    _actionStatusMessage.value = err.localizedMessage ?: "Delete failed"
+                    _actionStatusMessage.value = err.localizedMessage ?: "Could not archive post"
                 }
         }
     }

@@ -439,6 +439,22 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
+      // Private 30-day archive. Archived feed posts are moved out of /feedPosts.
+      match /archivedPosts/{postId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) && isValidId(postId) &&
+                         incoming().userId == userId &&
+                         incoming().postId == postId &&
+                         incoming().status == 'ARCHIVED' &&
+                         incoming().archivedAt is timestamp &&
+                         incoming().purgeAt is timestamp &&
+                         incoming().purgeAt > request.time &&
+                         incoming().purgeAt <= request.time + duration.value(31, 'd');
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(postId);
+      }
+
       // 2b. Device FCM Push Notification Tokens
       match /fcmTokens/{tokenId} {
         allow get, list: if isOwner(userId);
@@ -1316,8 +1332,6 @@ service cloud.firestore {
              data.caption is string && data.caption.size() <= 1000 &&
              data.mediaType in ['NONE', 'TEXT', 'PHOTO', 'VIDEO'] &&
              (!('authorPhoto' in data) || (data.authorPhoto is string && data.authorPhoto.size() <= 180000)) &&
-             (!('authorCountry' in data) || (data.authorCountry is string && data.authorCountry.size() <= 80)) &&
-             (!('authorCity' in data) || (data.authorCity is string && data.authorCity.size() <= 80)) &&
              (!('mediaDataUrl' in data) || (data.mediaDataUrl is string && data.mediaDataUrl.size() <= 920000)) &&
              (!('mediaStoragePath' in data) || isValidStoragePath(data.mediaStoragePath)) &&
              (!('mediaUrls' in data) || (data.mediaUrls is list && data.mediaUrls.size() <= 6 && (data.mediaUrls.size() == 0 || (data.mediaUrls[0] is string && data.mediaUrls[0].size() <= 180000)))) &&
@@ -1410,7 +1424,6 @@ service cloud.firestore {
                        incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 40 &&
                        incoming().caption is string && incoming().caption.size() <= 300 &&
                        (!('authorPhoto' in incoming()) || (incoming().authorPhoto is string && incoming().authorPhoto.size() <= 180000)) &&
-                       (!('authorCountry' in incoming()) || (incoming().authorCountry is string && incoming().authorCountry.size() <= 80)) &&
                        (!('mediaDataUrl' in incoming()) || (incoming().mediaDataUrl is string && incoming().mediaDataUrl.size() <= 920000)) &&
                        (!('mediaStoragePath' in incoming()) || isValidStoragePath(incoming().mediaStoragePath)) &&
                        (!('thumbnailDataUrl' in incoming()) || (incoming().thumbnailDataUrl is string && incoming().thumbnailDataUrl.size() <= 180000)) &&
@@ -1423,7 +1436,7 @@ service cloud.firestore {
                        (!('savedByUids' in incoming()) || (incoming().savedByUids is list && incoming().savedByUids.size() <= 1000)) &&
                        (!('commentCount' in incoming()) || (incoming().commentCount is int && incoming().commentCount >= 0)) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'caption', 'mediaDurationSec', 'chunkCount', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'caption', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'caption', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
@@ -1442,7 +1455,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
 
       match /mediaChunks/{chunkId} {
-        allow get, list: if isSignedIn() && isValidId(postId);
+        allow get, list: if isSignedIn() && isValidId(postId) && exists(/databases/$(database)/documents/feedPosts/$(postId));
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(chunkId) &&
@@ -1496,7 +1509,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        isValidFeedPost(incoming()) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'caption', 'mediaType', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'authorCity', 'caption', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'mediaUrls', 'mediaStoragePaths', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'caption', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'mediaUrls', 'mediaStoragePaths', 'thumbnailDataUrl', 'thumbnailStoragePath', 'mediaMimeType', 'mediaDurationSec', 'mediaByteSize', 'chunkCount', 'likedByUids', 'savedByUids', 'commentCount', 'isTestAccount', 'testCommunityId', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
@@ -1514,7 +1527,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
 
       match /mediaChunks/{chunkId} {
-        allow get, list: if isSignedIn() && isValidId(postId);
+        allow get, list: if isSignedIn() && isValidId(postId) && (exists(/databases/$(database)/documents/feedPosts/$(postId)) || (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) && get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid));
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(chunkId) &&
@@ -1527,7 +1540,7 @@ service cloud.firestore {
       }
 
       match /comments/{commentId} {
-        allow get, list: if isSignedIn() && isValidId(postId);
+        allow get, list: if isSignedIn() && isValidId(postId) && (exists(/databases/$(database)/documents/feedPosts/$(postId)) || (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) && get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid));
 
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
@@ -1555,7 +1568,10 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && (
           isOwner(existing().userId) ||
           isAdmin() ||
-          get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid
+          (exists(/databases/$(database)/documents/feedPosts/$(postId)) &&
+           get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid) ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid)
         );
       }
     }
