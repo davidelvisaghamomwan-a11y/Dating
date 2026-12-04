@@ -835,6 +835,16 @@ class KindredViewModel(
         initialValue = emptySet()
     )
 
+    val followerIdsState: StateFlow<Set<String>> = allFollowsState
+        .map { list ->
+            list.filter { it.followingUid == currentUserId }.map { it.followerUid }.toSet()
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptySet()
+        )
+
     val blockedUserIdsState: StateFlow<Set<String>> = blockingStateFlow
         .map { it.allBlockedIds }
         .stateIn(
