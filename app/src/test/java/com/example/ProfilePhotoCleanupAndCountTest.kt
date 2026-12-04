@@ -74,6 +74,9 @@ class ProfilePhotoCleanupAndCountTest {
         assertEquals(1, audit.privateLeakedUrls.size)
         assertEquals(4, audit.orphanedStoragePaths.size)
         assertTrue(currentUrl !in audit.safeToRemoveFromFirestoreArrays)
+        assertFalse(ProfilePhotoAudit.canSafelyNormalizePhotoReferences(audit))
+        assertTrue(audit.legacyExtraGalleryPhotos.isNotEmpty())
+        assertTrue(audit.staleFirebaseStorageUrls.isNotEmpty())
 
         val backupJson = JSONObject(audit.toBackupJson("2026-12-02T20:00:00Z"))
         assertEquals("u1", backupJson.getString("userId"))
@@ -94,6 +97,30 @@ class ProfilePhotoCleanupAndCountTest {
         assertTrue(report.needsFirestoreCleanup)
         assertEquals(null, report.activePhotoUrl)
         assertFalse(ProfilePhotoAudit.canSafelyNormalizePhotoReferences(report))
+    }
+
+    @Test
+    fun galleryResolverReturnsEveryRenderableAlbumPhotoAndSingleAvatarHelperStaysSingle() {
+        val photos = (1..5).map { "https://cdn.example.com/users/u_gallery/photo_$it.jpg" }
+        val profile = PublicProfile(
+            userId = "u_gallery",
+            photoDataUrl = photos.first(),
+            profilePhotos = photos,
+            photoStoragePaths = listOf("users/u_gallery/photos/1.jpg", "users/u_gallery/photos/2.jpg", "users/u_gallery/photos/3.jpg", "users/u_gallery/photos/4.jpg", "users/u_gallery/photos/5.jpg")
+        )
+        assertEquals(listOf(photos.first()), profile.activeProfilePhotos())
+        assertEquals(photos, profile.galleryProfilePhotos())
+        val audit = ProfilePhotoAudit.audit(profile)
+        assertFalse(ProfilePhotoAudit.canSafelyNormalizePhotoReferences(audit))
+        assertTrue(audit.safeToRemoveFromFirestoreArrays.isEmpty())
+    }
+
+    @Test
+    fun profileSaveWithOnePhotoPreservesExistingAlbumEntries() {
+        val photos = (1..4).map { "https://cdn.example.com/users/u_save/photo_$it.jpg" }
+        val profile = PublicProfile(userId = "u_save", photoDataUrl = photos.first(), profilePhotos = photos)
+        val replacement = "https://cdn.example.com/users/u_save/new-avatar.jpg"
+        assertEquals(listOf(replacement) + photos, ProfilePhotoAudit.photosToPersist(listOf(replacement), profile))
     }
 
     @Test
@@ -206,10 +233,10 @@ class ProfilePhotoCleanupAndCountTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Profile Photos (1)").assertIsDisplayed()
-        composeTestRule.onNodeWithText("View Photos (1)").assertIsDisplayed()
-        composeTestRule.onAllNodesWithText("Profile Photos (5)").assertCountEquals(0)
-        composeTestRule.onAllNodesWithText("View Photos (5)").assertCountEquals(0)
+        composeTestRule.onNodeWithText("Profile Photos (5)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("View Photos (5)").assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Profile Photos (1)").assertCountEquals(0)
+        composeTestRule.onAllNodesWithText("View Photos (1)").assertCountEquals(0)
     }
 
     @Test
