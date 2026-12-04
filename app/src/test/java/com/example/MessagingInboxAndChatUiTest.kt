@@ -97,7 +97,7 @@ class MessagingInboxAndChatUiTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("inbox_account_username").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("inbox_active_now").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_following_dm_strip").assertIsDisplayed()
         composeTestRule.onNodeWithTag("inbox_username_partner_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_2").assertIsDisplayed()
