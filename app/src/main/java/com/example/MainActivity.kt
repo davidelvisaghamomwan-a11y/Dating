@@ -1917,6 +1917,7 @@ private fun MainKindredApp(
                                         onStatusMessage = { msg ->
                                             viewModel.postStatusMessage(msg)
                                         },
+                                        onLoadMore = { viewModel.loadMoreVideoFeed() },
                                         isFollowingUid = { uid -> uid in followingIdsState },
                                         onToggleFollow = { uid ->
                                             viewModel.toggleFollow(uid)
