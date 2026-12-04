@@ -425,6 +425,8 @@ private fun MainKindredApp(
     val allPresenceState by viewModel.allPresenceState.collectAsStateWithLifecycle()
     val allFollowsState by viewModel.allFollowsState.collectAsStateWithLifecycle()
     val followingIdsState by viewModel.followingIdsState.collectAsStateWithLifecycle()
+    val pendingFollowRequestIdsState by viewModel.pendingFollowRequestIdsState.collectAsStateWithLifecycle()
+    val blockedUserIdsState by viewModel.blockedUserIdsState.collectAsStateWithLifecycle()
     val followerIdsState by viewModel.followerIdsState.collectAsStateWithLifecycle()
     val suggestedProfilesState by viewModel.suggestedProfilesState.collectAsStateWithLifecycle()
     val socialActivityState by viewModel.socialActivityState.collectAsStateWithLifecycle()
@@ -1052,6 +1054,8 @@ private fun MainKindredApp(
                                             activeMediaPickerMode = MediaPickerMode.STORY
                                         },
                                         suggestedProfiles = data.searchableProfiles,
+                                        pendingFollowRequestIds = pendingFollowRequestIdsState,
+                                        blockedUserIds = blockedUserIdsState,
                                         feedPosts = feedPostsState,
                                         videoPosts = videoFeedState,
                                         currentUserId = viewModel.currentUserId,
@@ -2003,6 +2007,8 @@ private fun MainKindredApp(
                                         currentUserId = viewModel.currentUserId,
                                         followerIds = followerIdsState,
                                         followingIds = followingIdsState,
+                                        pendingFollowRequestIds = pendingFollowRequestIdsState,
+                                        blockedUserIds = blockedUserIdsState,
                                         suggestedProfiles = suggestedList,
                                         profilesByUid = profilesByUid,
                                         initialTab = initialTab,
