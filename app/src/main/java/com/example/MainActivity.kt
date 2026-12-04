@@ -567,6 +567,10 @@ private fun MainKindredApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
 
+    LaunchedEffect(currentRoute) {
+        viewModel.setActiveScreen(currentRoute)
+    }
+
     DisposableEffect(lifecycleOwner, currentRoute, selectedMatchId) {
         fun syncForegroundMatch() {
             val isResumedOrStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
