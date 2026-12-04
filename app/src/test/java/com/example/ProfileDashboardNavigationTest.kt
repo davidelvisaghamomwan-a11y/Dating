@@ -198,9 +198,14 @@ class ProfileDashboardNavigationTest {
         node("activity_screen").assertIsDisplayed()
         pressSystemBack()
 
-        composeTestRule.onNodeWithText("Count 1", useUnmergedTree = true).assertIsDisplayed()
+        // Check the restored list position before scrolling back to the counter at the top.
+        // The counter is in the first LazyColumn item and is correctly not displayed at item 120.
         // profileListState is re-captured on the restored composition, so this reads the live state.
         assertEquals(scrollBefore, profileListState?.firstVisibleItemIndex)
+
+        node("profile_list").performScrollToIndex(0)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Count 1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
