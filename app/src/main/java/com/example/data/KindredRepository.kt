@@ -2422,6 +2422,10 @@ class KindredRepository(
         replyToSenderId: String? = null,
         replyToText: String? = null,
         replyToType: String? = null,
+        storyId: String? = null,
+        storyAuthorUid: String? = null,
+        storyPreviewUrl: String? = null,
+        storyPreviewCaption: String? = null,
         onProgress: (Float) -> Unit = {}
     ): Result<Unit> {
         val allowedType = when (messageType) {
@@ -2663,6 +2667,12 @@ class KindredRepository(
                 if (cleanGif != null) payload["mediaGifId"] = cleanGif
                 if (effectiveDurationSec > 0L) payload["mediaDurationSec"] = effectiveDurationSec
                 if (expiresAtMs != null) payload["expiresAtMs"] = expiresAtMs
+                if (!storyId.isNullOrBlank()) {
+                    payload["storyId"] = storyId.take(128)
+                    payload["storyAuthorUid"] = storyAuthorUid.orEmpty().take(128)
+                    storyPreviewUrl?.takeIf { it.isNotBlank() }?.let { payload["storyPreviewUrl"] = it.take(2048) }
+                    storyPreviewCaption?.takeIf { it.isNotBlank() }?.let { payload["storyPreviewCaption"] = it.take(300) }
+                }
                 if (!replyToMessageId.isNullOrBlank()) {
                     payload["replyToMessageId"] = replyToMessageId.take(128)
                     if (!replyToSenderId.isNullOrBlank()) {
