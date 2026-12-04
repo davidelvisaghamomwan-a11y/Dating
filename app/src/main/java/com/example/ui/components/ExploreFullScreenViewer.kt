@@ -13,7 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -582,12 +582,10 @@ private fun ExploreFullScreenFeedPage(
             Box(
                 modifier = videoStageModifier
                     .background(Color(0xFF0B0A0E))
-                    .pointerInput(post.id) {
-                        detectTapGestures(
-                            onDoubleTap = { triggerDoubleTapLike() },
-                            onTap = { userPaused = !userPaused }
-                        )
-                    }
+                    .combinedClickable(
+                        onClick = { userPaused = !userPaused },
+                        onDoubleClick = { triggerDoubleTapLike() }
+                    )
             ) {
                 if (resolvedVideoFile != null || (remoteStreamUrl != null && !streamFallbackRequested)) {
                     LoopingVideoPlayer(
@@ -653,9 +651,12 @@ private fun ExploreFullScreenFeedPage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(post.id) {
-                        detectTapGestures(onDoubleTap = { triggerDoubleTapLike() })
-                    }
+                    // Tap detection is drag-aware, leaving horizontal carousel and vertical
+                    // post-pager gestures free to their matching scroll containers.
+                    .combinedClickable(
+                        onClick = {},
+                        onDoubleClick = { triggerDoubleTapLike() }
+                    )
             ) {
                 HorizontalPager(
                     state = carouselPagerState,
@@ -708,18 +709,17 @@ private fun ExploreFullScreenFeedPage(
                             Modifier
                         }
                     )
-                    .pointerInput(post.id) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (zoomScale > 1.02f) {
-                                    zoomScale = 1f
-                                    panOffset = Offset.Zero
-                                } else {
-                                    triggerDoubleTapLike()
-                                }
+                    .combinedClickable(
+                        onClick = {},
+                        onDoubleClick = {
+                            if (zoomScale > 1.02f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                triggerDoubleTapLike()
                             }
-                        )
-                    },
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 ExploreFullScreenPhotoSurface(
@@ -949,12 +949,10 @@ private fun ExploreFullScreenReelPage(
         Box(
             modifier = stageModifier
                 .background(Color(0xFF0B0A0E))
-                .pointerInput(videoPost.id) {
-                    detectTapGestures(
-                        onDoubleTap = { triggerDoubleTapLike() },
-                        onTap = { userPaused = !userPaused }
-                    )
-                }
+                .combinedClickable(
+                    onClick = { userPaused = !userPaused },
+                    onDoubleClick = { triggerDoubleTapLike() }
+                )
         ) {
             if (resolvedFile != null || (remoteStreamUrl != null && !streamFallbackRequested)) {
                 LoopingVideoPlayer(

@@ -1088,6 +1088,7 @@ fun ExploreSearchScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .testTag("discover_post_detail_scroll")
                         ) {
                             InstagramFeedPostCard(
                                 post = livePost,
