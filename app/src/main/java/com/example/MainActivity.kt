@@ -1042,6 +1042,15 @@ private fun MainKindredApp(
                                         onToggleStoryLike = { storyId, currentlyLiked ->
                                             viewModel.toggleStoryLike(storyId, currentlyLiked)
                                         },
+                                        onReportStory = { story ->
+                                            viewModel.reportUser(
+                                                reportedUid = story.userId,
+                                                displayName = story.authorName,
+                                                reason = "Inappropriate story content",
+                                                details = "Story ID: ${story.id}",
+                                                sourceSurface = "STORY"
+                                            )
+                                        },
                                         onDeleteStory = { storyId ->
                                             viewModel.deleteStory(storyId)
                                         },
