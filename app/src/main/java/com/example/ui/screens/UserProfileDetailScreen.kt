@@ -290,6 +290,39 @@ fun UserProfileDetailScreen(
         }
     }
 
+    // A blocked profile must never continue showing cached profile details. Keep this
+    // state check ahead of the normal profile content so stale/deep-linked entries also show
+    // the same unavailable-account result.
+    if (isBlocked) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Account not found", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .testTag("blocked_account_not_found"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Account not found",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(

@@ -1849,7 +1849,12 @@ private fun MainKindredApp(
                                         onBlockUser = {
                                             viewModel.blockUser(
                                                 targetUserId = targetUid,
-                                                displayName = targetProfile.displayName
+                                                displayName = targetProfile.displayName,
+                                                onBlocked = {
+                                                    // Pop this profile destination; keep the exact
+                                                    // feed entry and its LazyListState underneath.
+                                                    navController.popBackStack()
+                                                }
                                             )
                                         },
                                         onUnblockUser = {
