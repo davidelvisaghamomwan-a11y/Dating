@@ -127,12 +127,30 @@ object ProfilePhotoAudit {
     fun photosToPersist(incoming: List<String>, existing: PublicProfile?): List<String> {
         val cleaned = incoming
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && isRenderablePublicProfilePhoto(it) }
             .distinct()
-        if (cleaned.isNotEmpty()) return cleaned
+        if (cleaned.isNotEmpty()) {
+            // Single-photo editors update the avatar; they are not an instruction to erase
+            // the rest of the user's legacy album.
+            if (cleaned.size == 1 && existing != null) {
+                return (cleaned + existing.galleryProfilePhotosForAudit().filterNot { it == cleaned.first() })
+                    .distinct()
+                    .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
+            }
+            return cleaned.take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
+        }
         val active = existing?.let { resolveActiveProfilePhoto(it) } ?: return emptyList()
-        return listOf(active)
+        return (listOf(active) + existing.galleryProfilePhotosForAudit().filterNot { it == active })
+            .distinct()
+            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
     }
+
+    private fun PublicProfile.galleryProfilePhotosForAudit(): List<String> =
+        (listOfNotNull(photoDataUrl) + profilePhotos)
+            .map { it.trim() }
+            .filter { isRenderablePublicProfilePhoto(it) }
+            .distinct()
+            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
 
     /**
      * True only when the user explicitly removed the picture and no replacement was supplied.
