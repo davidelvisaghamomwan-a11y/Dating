@@ -569,6 +569,28 @@ class SocialAndMediaRepository(
         }.catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
     }
 
+    fun observeFollowsForProfile(profileUid: String, viewerUid: String): Flow<List<FollowRecord>> {
+        if (profileUid.isBlank() || viewerUid.isBlank()) return flowOf(emptyList())
+        val followers = db.collection("follows")
+            .whereEqualTo("followingUid", profileUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("profile_followers", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        val following = db.collection("follows")
+            .whereEqualTo("followerUid", profileUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("profile_following", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        return combine(followers, following) { incoming, outgoing ->
+            (incoming + outgoing).distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }.catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
+    }
+
     suspend fun followUser(
         targetUid: String,
         myProfile: PublicProfile?,
