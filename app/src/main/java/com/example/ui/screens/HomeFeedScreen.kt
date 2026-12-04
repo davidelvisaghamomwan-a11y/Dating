@@ -422,7 +422,7 @@ fun HomeFeedScreen(
     }
 
     LaunchedEffect(peopleToKnow.size, suggestedProfiles.size, candidates.size, hasMoreDiscoveryProfiles) {
-        if (peopleToKnow.size < 12 && hasMoreDiscoveryProfiles) {
+        if (isFollowGraphLoaded && peopleToKnow.size < 12 && hasMoreDiscoveryProfiles) {
             onLoadMoreDiscoveryProfiles()
         }
     }
