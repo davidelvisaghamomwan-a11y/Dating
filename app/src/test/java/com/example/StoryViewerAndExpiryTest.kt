@@ -86,7 +86,7 @@ class StoryViewerAndExpiryTest {
         composeTestRule.onNodeWithTag("story_viewer_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_media_container").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_bottom_controls_bar").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Reply to story...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Send message").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_reply_input").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_reply_send_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("story_quick_reaction_❤️").assertIsDisplayed()
@@ -459,7 +459,7 @@ class StoryViewerAndExpiryTest {
         }
 
         composeTestRule.mainClock.advanceTimeBy(100)
-        composeTestRule.onNodeWithText("Reply to story...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Send message").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("story_reply_input").performTextInput("You are beautiful ❤️")
         composeTestRule.mainClock.advanceTimeBy(50)
