@@ -476,7 +476,12 @@ fun StoryViewerDialog(
             storySlideOffset.animateTo(0f, tween(220))
         }
     }
-    var mutedStoryAuthorIds by remember { mutableStateOf(emptySet<String>()) }
+    var mutedStoryAuthorIds by remember(currentUserId) {
+        mutableStateOf(
+            context.getSharedPreferences("kindred_story_preferences", android.content.Context.MODE_PRIVATE)
+                .getStringSet("muted_authors_$currentUserId", emptySet()).orEmpty().toSet()
+        )
+    }
     val story = stories[safeActiveIndex]
     val storyAuthorProfile = profilesByUid[story.userId]
     val storyHeaderName = storyAuthorProfile?.username?.trim()?.takeIf { it.isNotBlank() }?.let { "@$it" }
@@ -765,12 +770,16 @@ fun StoryViewerDialog(
                                     DropdownMenuItem(text = { Text("Report story") }, onClick = {
                                         showStoryOptions = false
                                         onReportStory(story)
-                                        feedbackPillMessage = "Story report submitted"
+                                        feedbackPillMessage = "Submitting report..."
                                     })
                                     DropdownMenuItem(text = { Text(if (isStoryMutedForSession) "Unmute stories" else "Mute stories") }, onClick = {
                                         showStoryOptions = false
                                         mutedStoryAuthorIds = if (isStoryMutedForSession) mutedStoryAuthorIds - story.userId else mutedStoryAuthorIds + story.userId
-                                        feedbackPillMessage = if (!isStoryMutedForSession) "Stories muted for this session" else "Stories unmuted"
+                                        context.getSharedPreferences("kindred_story_preferences", android.content.Context.MODE_PRIVATE)
+                                            .edit()
+                                            .putStringSet("muted_authors_$currentUserId", mutedStoryAuthorIds)
+                                            .apply()
+                                        feedbackPillMessage = if (!isStoryMutedForSession) "Stories muted" else "Stories unmuted"
                                         if (!isStoryMutedForSession && authorBlockEnd < stories.lastIndex) activeIndex = authorBlockEnd + 1
                                     })
                                     DropdownMenuItem(text = { Text("Copy story ID") }, onClick = {
