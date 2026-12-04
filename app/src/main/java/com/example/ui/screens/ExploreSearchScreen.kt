@@ -346,7 +346,7 @@ fun ExploreSearchScreen(
                     is ExplorePostItem.FeedEntry -> {
                         item.authorName.contains(cleanQuery, ignoreCase = true) ||
                             item.authorUsername.contains(cleanQuery, ignoreCase = true) ||
-                            item.post.caption.contains(cleanQuery, ignoreCase = true) ||
+                            item.post.caption.contains(cleanQuery, ignoreCase = true)
                     }
                     is ExplorePostItem.ReelEntry -> {
                         item.authorName.contains(cleanQuery, ignoreCase = true) ||
