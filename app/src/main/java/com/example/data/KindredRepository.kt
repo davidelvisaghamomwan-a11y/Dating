@@ -39,7 +39,6 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -800,7 +799,6 @@ class KindredRepository(
             emitAll(
                 db.collection("publicProfiles")
                     .whereEqualTo("discoverable", true)
-                    .orderBy("userId", Query.Direction.ASCENDING)
                     .limit(DISCOVERY_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
@@ -830,7 +828,6 @@ class KindredRepository(
         return try {
             val query = db.collection("publicProfiles")
                 .whereEqualTo("discoverable", true)
-                .orderBy("userId", Query.Direction.ASCENDING)
                 .startAfter(cursor)
                 .limit(DISCOVERY_PAGE_SIZE)
             val snap = try { query.get(com.google.firebase.firestore.Source.SERVER).await() }
