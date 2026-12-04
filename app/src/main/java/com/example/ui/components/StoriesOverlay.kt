@@ -465,6 +465,16 @@ fun StoryViewerDialog(
         mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex))
     }
     val safeActiveIndex = activeIndex.coerceIn(0, stories.lastIndex)
+    var previousStoryIndex by remember(initialIndex) { mutableIntStateOf(safeActiveIndex) }
+    val storySlideOffset = remember { Animatable(0f) }
+    LaunchedEffect(safeActiveIndex) {
+        if (safeActiveIndex != previousStoryIndex) {
+            val direction = if (safeActiveIndex > previousStoryIndex) 1f else -1f
+            previousStoryIndex = safeActiveIndex
+            storySlideOffset.snapTo(direction * 0.08f)
+            storySlideOffset.animateTo(0f, tween(220))
+        }
+    }
     var mutedStoryAuthorIds by remember { mutableStateOf(emptySet<String>()) }
     val story = stories[safeActiveIndex]
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
@@ -802,6 +812,7 @@ fun StoryViewerDialog(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .graphicsLayer { translationX = storySlideOffset.value * size.width }
                     .testTag("story_media_container"),
                 contentAlignment = Alignment.Center
             ) {
