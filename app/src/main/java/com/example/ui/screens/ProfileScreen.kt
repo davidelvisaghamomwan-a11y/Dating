@@ -84,6 +84,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,6 +128,7 @@ import com.example.util.MediaImageHelper
 import com.example.util.VideoClipHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 
 private val KindredActionBlue = Color(0xFF0095F6)
@@ -298,6 +300,42 @@ fun ProfileScreen(
 
     val postsCount = allGridEntries.size
     val profileListState = rememberLazyListState()
+
+    // Warm thumbnails for the next six grid rows before they enter the viewport.
+    // Inline images use Kindred's shared bitmap cache; remote images use Coil's cache.
+    LaunchedEffect(activeEntries, profileListState) {
+        snapshotFlow {
+            profileListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 7
+        }.distinctUntilChanged().collect { lastVisibleItemIndex ->
+            // Header items are 0-5 and the sticky tab row is item 6.
+            val firstGridRow = (lastVisibleItemIndex - 7).coerceAtLeast(0)
+            val firstEntryIndex = firstGridRow * 3
+            val urlsToWarm = buildList {
+                activeEntries.drop(firstEntryIndex).take(18).forEach { entry ->
+                    when (entry) {
+                        is ProfileGridEntry.PostEntry -> {
+                            val post = entry.post
+                            addAll(post.allPhotoUrls().take(2))
+                            post.thumbnailDataUrl?.let(::add)
+                            post.authorPhoto?.let(::add)
+                        }
+                        is ProfileGridEntry.ShowcaseVideoEntry -> {
+                            entry.video.thumbnailDataUrl?.let(::add)
+                        }
+                        is ProfileGridEntry.ReelEntry -> {
+                            entry.reel.thumbnailDataUrl?.let(::add)
+                            entry.reel.authorPhoto?.let(::add)
+                        }
+                        is ProfileGridEntry.SavedReelEntry -> {
+                            entry.reel.thumbnailDataUrl?.let(::add)
+                            entry.reel.authorPhoto?.let(::add)
+                        }
+                    }
+                }
+            }
+            MediaImageHelper.prefetchDataUrls(urlsToWarm)
+        }
+    }
 
     // Keep a single ordered source for the vertical post stream opened from any profile tile.
     val profileFeedPosts = remember(myPosts, savedPosts, selectedTab) {
@@ -1328,7 +1366,12 @@ private fun ProfileGridTile(
             )
         } else if (!thumbSource.isNullOrBlank()) {
             AsyncImage(
-                model = thumbSource,
+                model = remember(thumbSource) {
+                    com.example.data.KindredMediaConfig.optimizedImageModel(
+                        thumbSource,
+                        maxWidth = 480
+                    ) ?: thumbSource
+                },
                 contentDescription = captionFallback.ifBlank { "Profile post" },
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,
