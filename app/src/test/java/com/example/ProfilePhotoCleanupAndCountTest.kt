@@ -11,8 +11,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.example.model.PublicProfile
+import com.example.model.VideoPost
 import com.example.ui.components.PartnerProfileQuickSheet
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.UserProfileDetailScreen
@@ -233,4 +235,33 @@ class ProfilePhotoCleanupAndCountTest {
             composeTestRule.onAllNodes(hasText("0")).fetchSemanticsNodes().isNotEmpty()
         )
     }
+    @Test
+    fun ownProfileScreen_showsPublishedReelsFromVideoFeed() {
+        val reel = VideoPost(
+            id = "reel_1",
+            userId = "me_reel",
+            authorName = "Alex",
+            caption = "A published Reel",
+            thumbnailDataUrl = "https://example.com/reel-thumb.jpg"
+        )
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    ProfileScreen(
+                        currentUserId = "me_reel",
+                        userEmail = "alex@example.com",
+                        defaultDisplayName = "Alex",
+                        myProfile = PublicProfile(userId = "me_reel", displayName = "Alex"),
+                        myReels = listOf(reel)
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_tab_reels").performClick()
+        composeTestRule.onNodeWithTag("profile_grid_tile_reel_reel_1").assertIsDisplayed()
+    }
+
 }
