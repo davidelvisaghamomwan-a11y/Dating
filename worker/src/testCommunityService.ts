@@ -272,6 +272,65 @@ export async function generateTestCommunity(params: {
         : null;
 
       if (existingAccount && existingPublic && existingPublic.data.isTestAccount === true) {
+        const existingAvatarUrl = str(existingAccount.data.avatarUrl).trim();
+        const existingProfilePhoto = str(existingPublic.data.photoDataUrl).trim();
+        const existingProfilePhotos = Array.isArray(existingPublic.data.profilePhotos)
+          ? existingPublic.data.profilePhotos.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+          : [];
+
+        if (existingAvatarUrl && existingProfilePhoto && existingProfilePhotos.length > 0) {
+          existingCount++;
+          continue;
+        }
+
+        // Repair older test accounts in place; do not recreate their Auth users or reset activity.
+        const assetId = `avatar_${seed.uid}_v1`;
+        const avatarUpload = await uploadTestMediaAsset({
+          env: params.env,
+          workerOrigin: params.workerOrigin,
+          ownerUid: seed.uid,
+          testCommunityId: communityId,
+          category: "profile_pictures",
+          assetId,
+          seed: seed.avatarSeed,
+          variant: "avatar",
+          fetcher: params.fetcher,
+        });
+        const geohash7 = encodeGeoHash(seed.coarseLatitude, seed.coarseLongitude, 7);
+        const geohash3 = geohash7.slice(0, 3);
+        const geohash4 = geohash7.slice(0, 4);
+        const photoFields = {
+          photoDataUrl: avatarUpload.mediaUrl,
+          photoStoragePath: avatarUpload.objectKey,
+          profilePhotos: [avatarUpload.mediaUrl],
+          photoStoragePaths: [avatarUpload.objectKey],
+          avatarSeed: seed.avatarSeed,
+          updatedAt: fsTimestamp(nowMs),
+        };
+
+        await Promise.all([
+          params.backend.patchDocument(`publicProfiles/${seed.uid}`, photoFields),
+          params.backend.patchDocument(`geoCells/${geohash3}/profiles/${seed.uid}`, photoFields),
+          params.backend.patchDocument(`geoCells/${geohash4}/profiles/${seed.uid}`, photoFields),
+          params.backend.patchDocument(`testCommunityAccounts/${seed.uid}`, {
+            avatarUrl: avatarUpload.mediaUrl,
+            avatarObjectKey: avatarUpload.objectKey,
+            avatarCloudinaryPublicId: avatarUpload.cloudinaryPublicId ?? "",
+            updatedAt: fsTimestamp(nowMs),
+          }),
+          params.backend.setDocument(`testMediaAssets/${assetId}`, {
+            assetId,
+            ownerUid: seed.uid,
+            testCommunityId: communityId,
+            objectKey: avatarUpload.objectKey,
+            mediaUrl: avatarUpload.mediaUrl,
+            cloudinaryPublicId: avatarUpload.cloudinaryPublicId ?? "",
+            resourceType: avatarUpload.resourceType,
+            category: "profile_pictures",
+            isTestMedia: true,
+            createdAtMs: nowMs,
+          }),
+        ]);
         existingCount++;
         continue;
       }
