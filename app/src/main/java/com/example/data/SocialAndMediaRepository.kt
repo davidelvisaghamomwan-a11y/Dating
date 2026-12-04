@@ -1440,16 +1440,61 @@ class SocialAndMediaRepository(
     }
 
     suspend fun markStoryViewed(storyId: String): Result<Unit> {
+        val cleanStoryId = storyId.trim()
+        if (cleanStoryId.isBlank()) return Result.failure(IllegalArgumentException("Story ID is missing."))
         return try {
             val uid = requireUserId()
-            db.collection("stories").document(storyId)
-                .update("viewerUids", FieldValue.arrayUnion(uid))
-                .await()
+            val storyRef = db.collection("stories").document(cleanStoryId)
+            val batch = db.batch()
+            batch.update(storyRef, "viewerUids", FieldValue.arrayUnion(uid))
+            batch.set(
+                storyRef.collection("viewers").document(uid),
+                mapOf(
+                    "viewerId" to uid,
+                    "viewedAt" to FieldValue.serverTimestamp(),
+                    "liked" to false
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "stories/$cleanStoryId/viewers")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleStoryLike(storyId: String, currentlyLiked: Boolean): Result<Unit> {
+        val cleanStoryId = storyId.trim()
+        if (cleanStoryId.isBlank()) return Result.failure(IllegalArgumentException("Story ID is missing."))
+        return try {
+            val uid = requireUserId()
+            val storyRef = db.collection("stories").document(cleanStoryId)
+            val viewerRef = storyRef.collection("viewers").document(uid)
+            val batch = db.batch()
+            batch.update(
+                storyRef,
+                "likedByUids",
+                if (currentlyLiked) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid)
+            )
+            batch.set(
+                viewerRef,
+                mapOf(
+                    "viewerId" to uid,
+                    "viewedAt" to FieldValue.serverTimestamp(),
+                    "liked" to !currentlyLiked
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+            batch.commit().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "stories/$cleanStoryId/viewers")
+            Result.failure(e)
         }
     }
 
