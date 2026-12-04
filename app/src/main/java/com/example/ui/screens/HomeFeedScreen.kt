@@ -1307,18 +1307,6 @@ private fun SuggestedPeopleStrip(
                                 )
                             }
                         }
-                        /*
-                        val followBtnLabel = if (isFollowingPerson) "Following" else "Follow"
-                        FilledTonalButton(
-                            onClick = { onToggleFollow(person) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .testTag("feed_add_friend_${person.userId}")
-                        ) {
-                            Text(followBtnLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        }
-                        */
                     }
                 }
             }
