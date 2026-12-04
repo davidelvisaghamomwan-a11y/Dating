@@ -418,7 +418,7 @@ fun HomeFeedScreen(
             .take(20)
     }
 
-    LaunchedEffect(peopleToKnow.size, hasMoreDiscoveryProfiles) {
+    LaunchedEffect(peopleToKnow.size, suggestedProfiles.size, candidates.size, hasMoreDiscoveryProfiles) {
         if (peopleToKnow.size < 12 && hasMoreDiscoveryProfiles) {
             onLoadMoreDiscoveryProfiles()
         }
