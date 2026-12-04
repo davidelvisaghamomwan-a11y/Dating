@@ -541,7 +541,10 @@ class SocialAndMediaRepository(
                     .snapshots()
                     .map { snap ->
                         FirestoreReadMonitor.recordSnapshot("presence_online", snap)
+                        // Filter on-device so legacy presence documents without this field
+                        // retain the model's default false instead of disappearing from results.
                         snap.toObjectsSafe<UserPresence>()
+                            .filterNot { it.hideOnlineStatus }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "presence", viewerUid) }
             )
