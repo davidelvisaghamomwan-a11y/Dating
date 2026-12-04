@@ -71,6 +71,9 @@ jobs:
           profile: pixel_6
           disk-size: 6G
           heap-size: 2G
+          # The runner turns animations off by default, which makes the viewer use its reduced-motion
+          # cross-fade and skip neighbour pages. Keep them on so the real paging path is exercised.
+          disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: >
             ./gradlew connectedDebugAndroidTest
