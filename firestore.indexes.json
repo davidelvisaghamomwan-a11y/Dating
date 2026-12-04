@@ -1,20 +1,6 @@
 {
   "indexes": [
     {
-      "collectionGroup": "feedPosts",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "userId",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "status",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "archivedPosts",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
