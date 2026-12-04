@@ -2014,6 +2014,7 @@ private fun MainKindredApp(
                                         followingIds = followingIdsState,
                                         pendingFollowRequestIds = pendingFollowRequestIdsState,
                                         blockedUserIds = blockedUserIdsState,
+                                        isFollowGraphLoaded = isFollowGraphLoaded,
                                         hasMoreDiscoveryProfiles = hasMoreDiscoveryProfiles,
                                         onLoadMoreDiscoveryProfiles = { viewModel.loadMoreDiscoveryProfiles() },
                                         suggestedProfiles = suggestedList,
