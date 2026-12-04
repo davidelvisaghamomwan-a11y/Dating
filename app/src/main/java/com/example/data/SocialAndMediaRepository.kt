@@ -1335,9 +1335,6 @@ class SocialAndMediaRepository(
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
                 }
-                authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let {
-                    payload["authorCountry"] = it.take(80)
-                }
                 storyRef.set(payload).await()
                 onProgress(1f)
                 Result.success(storyRef.id)
