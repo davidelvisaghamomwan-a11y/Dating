@@ -243,6 +243,7 @@ fun HomeFeedScreen(
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
     pendingFollowRequestIds: Set<String> = emptySet(),
     blockedUserIds: Set<String> = emptySet(),
+    isFollowGraphLoaded: Boolean = false,
     hasMoreDiscoveryProfiles: Boolean = false,
     onLoadMoreDiscoveryProfiles: () -> Unit = {},
     feedPosts: List<FeedPost> = emptyList(),
@@ -402,9 +403,10 @@ fun HomeFeedScreen(
         )
     }
     val peopleToKnow = remember(
-        suggestedProfiles, candidates, currentUserId, isFollowingUid,
+        suggestedProfiles, candidates, currentUserId, isFollowingUid, isFollowGraphLoaded,
         pendingFollowRequestIds, blockedUserIds, dismissedSuggestionIds
     ) {
+        if (!isFollowGraphLoaded) emptyList() else
         (if (suggestedProfiles.isNotEmpty()) suggestedProfiles else candidates)
             .filter { candidate ->
                 val uid = candidate.profile.userId.trim()
