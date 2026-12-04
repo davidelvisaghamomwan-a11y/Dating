@@ -2548,32 +2548,107 @@ class SocialAndMediaRepository(
         }
     }
 
-    suspend fun deleteFeedPost(postId: String): Result<Unit> {
+    /**
+     * Moves a post out of public timelines without deleting its media, comments, likes or saves.
+     * The expiry is fixed at archive time and cannot be extended by restoring/re-archiving.
+     */
+    suspend fun deleteFeedPost(postId: String): Result<Unit> = archiveFeedPost(postId)
+
+    suspend fun archiveFeedPost(postId: String): Result<Unit> {
         val cleanPostId = postId.trim()
-        if (cleanPostId.isBlank()) {
-            return Result.failure(IllegalArgumentException("Post ID is missing."))
-        }
+        if (cleanPostId.isBlank()) return Result.failure(IllegalArgumentException("Post ID is missing."))
         var docPath = "feedPosts/$cleanPostId"
-        deletedFeedPostIdsFlow.update { it + cleanPostId }
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val ref = db.collection("feedPosts").document(cleanPostId)
             docPath = ref.path
-            val storagePaths = runCatching {
-                withTimeoutOrNull(1_500L) { ref.get(Source.DEFAULT).await().extractOwnedStoragePaths() }
-            }.getOrNull().orEmpty()
-            // Remove comments before deleting parent doc so Firestore rules verifying parent owner succeed.
-            deleteSubcollectionDocsBestEffort(ref.collection("comments"))
-            ref.delete().await()
-            deleteSubcollectionDocsBestEffort(feedPostChunksRef(cleanPostId))
-            deleteStoragePathsBestEffort(storagePaths)
+            val snap = ref.get().await()
+            if (!snap.exists() || snap.getString("userId") != uid) {
+                return Result.failure(SecurityException("You can only archive your own post."))
+            }
+            val now = System.currentTimeMillis()
+            val archivedAt = Timestamp.now()
+            val purgeAt = Timestamp(Date(now + 30L * 24L * 60L * 60L * 1000L), 0)
+            ref.update(mapOf(
+                "status" to "ARCHIVED",
+                "archivedAt" to archivedAt,
+                "purgeAt" to purgeAt,
+                "authorCountry" to FieldValue.delete(),
+                "authorCity" to FieldValue.delete(),
+                "location" to FieldValue.delete(),
+                "latitude" to FieldValue.delete(),
+                "longitude" to FieldValue.delete(),
+                "geohash" to FieldValue.delete(),
+                "geoHash" to FieldValue.delete()
+            )).await()
+            deletedFeedPostIdsFlow.update { it + cleanPostId }
             Result.success(Unit)
         } catch (e: CancellationException) {
-            deletedFeedPostIdsFlow.update { it - cleanPostId }
             throw e
         } catch (e: Exception) {
-            deletedFeedPostIdsFlow.update { it - cleanPostId }
-            handleFirestoreError(e, OperationType.DELETE, docPath)
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeArchivedFeedPosts(userId: String): Flow<List<FeedPost>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        return db.collection("feedPosts").whereEqualTo("userId", userId)
+            .whereEqualTo("status", "ARCHIVED")
+            .orderBy("archivedAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("feedPosts_archive", snap)
+                snap.documents.mapNotNull { it.toFeedPostSafe() }
+            }
+            .catch { handleStreamError(it, OperationType.LIST, "feedPosts_archive", userId) }
+    }
+
+    suspend fun restoreArchivedFeedPost(postId: String): Result<Unit> {
+        val id = postId.trim()
+        if (id.isBlank()) return Result.failure(IllegalArgumentException("Post ID is missing."))
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("feedPosts").document(id)
+            val snap = ref.get().await()
+            if (!snap.exists() || snap.getString("userId") != uid || snap.getString("status") != "ARCHIVED") {
+                return Result.failure(SecurityException("This archived post cannot be restored."))
+            }
+            val purgeAt = snap.getTimestamp("purgeAt")?.toDate()?.time ?: 0L
+            if (purgeAt <= System.currentTimeMillis()) {
+                return Result.failure(IllegalStateException("This post's 30-day archive period has expired."))
+            }
+            ref.update(mapOf("status" to "ACTIVE", "archivedAt" to FieldValue.delete(), "purgeAt" to FieldValue.delete())).await()
+            deletedFeedPostIdsFlow.update { it - id }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "feedPosts/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun permanentlyDeleteArchivedFeedPost(postId: String): Result<Unit> {
+        val id = postId.trim()
+        if (id.isBlank()) return Result.failure(IllegalArgumentException("Post ID is missing."))
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("feedPosts").document(id)
+            val snap = ref.get().await()
+            if (!snap.exists() || snap.getString("userId") != uid || snap.getString("status") != "ARCHIVED") {
+                return Result.failure(SecurityException("Only your archived posts can be permanently deleted."))
+            }
+            val paths = snap.extractOwnedStoragePaths()
+            deleteSubcollectionDocsBestEffort(ref.collection("comments"))
+            deleteSubcollectionDocsBestEffort(feedPostChunksRef(id))
+            ref.delete().await()
+            deleteStoragePathsBestEffort(paths)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "feedPosts/$id")
             Result.failure(e)
         }
     }
