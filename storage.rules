@@ -2,23 +2,25 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // Dedicated profile pictures directory per user (direct save allowed for authenticated users)
-    match /profile_pictures/{allPaths=**} {
+    // Profile pictures are stored under profile_pictures/{uid}/...
+    // Keep public delivery, but only the owning account may upload, replace, or delete them.
+    match /profile_pictures/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId;
     }
 
-    // Kindred member media directories: profile, feed, story, reel, and chat media
+    // Member media is namespaced by owner: users/{uid}/...
+    // Do not let another authenticated account write into a member's media directory.
     match /users/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null && (request.auth.uid == userId || request.auth != null);
+      allow write: if request.auth != null && request.auth.uid == userId;
     }
 
-    // Default rule for all other storage paths
+    // Deny writes to unowned or unclassified paths. Public read behavior is retained
+    // for compatibility with existing public media URLs.
     match /{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if false;
     }
   }
 }
-
