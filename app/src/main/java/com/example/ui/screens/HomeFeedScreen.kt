@@ -234,6 +234,7 @@ fun HomeFeedScreen(
     onPostPhotoStoryWithResult: ((photoDataUrl: String, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onPostVideoStoryWithResult: ((prepared: PreparedVideoUpload, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onMarkStoryViewed: (String) -> Unit = {},
+    onToggleStoryLike: (storyId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
     onDeleteStory: (String) -> Unit = {},
     resolveStoryVideoFile: suspend (StoryItem) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     onReplyToStory: (authorUid: String, replyText: String) -> Unit = { _, _ -> },
@@ -1120,6 +1121,7 @@ fun HomeFeedScreen(
             onDeleteStory = onDeleteStory,
             onOpenAuthorProfile = onOpenUserProfileById,
             onReplyToStory = onReplyToStory,
+            onToggleStoryLike = onToggleStoryLike,
             isModerator = isModerator,
             onModeratorDeleteStory = onModeratorDeleteStory,
             onDismiss = { activeStoryIndex = null }
