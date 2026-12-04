@@ -804,13 +804,16 @@ class KindredViewModel(
 
     // --- Social Graph: Follows, Followers, Following & Suggested Profiles ---
 
+    private val followsSnapshotLoaded = MutableStateFlow(false)
+    val followGraphLoadedState: StateFlow<Boolean> = followsSnapshotLoaded.asStateFlow()
+
     val allFollowsState: StateFlow<List<FollowRecord>> = combine(
         socialRepo.observeAllFollows(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow
     ) { follows, blocking ->
         val blocked = blocking.allBlockedIds
         follows.filter { it.followerUid !in blocked && it.followingUid !in blocked }
-    }.stateIn(
+    }.onEach { followsSnapshotLoaded.value = true }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = emptyList()
