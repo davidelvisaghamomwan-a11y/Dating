@@ -924,9 +924,6 @@ private fun ExploreFullScreenReelPage(
         if (u.isNotBlank()) "@$u" else displayAuthorName
     }
     val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: videoPost.authorPhoto
-    val flag = CountryFlagHelper.flagEmojiForCountry(
-        authorProfile?.country?.takeIf { it.isNotBlank() } ?: videoPost.authorCountry.orEmpty()
-    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1034,7 +1031,7 @@ private fun ExploreFullScreenReelPage(
             authorPhoto = displayAuthorPhoto,
             authorUserId = videoPost.userId,
             subtitle = "Original audio • Reel",
-            flag = flag,
+            flag = "",
             caption = videoPost.caption,
             captionExpanded = captionExpanded,
             onToggleCaption = { captionExpanded = !captionExpanded },
