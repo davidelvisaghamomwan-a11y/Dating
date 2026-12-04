@@ -136,7 +136,7 @@ import java.io.File
 
 private val KindredActionBlue = Color(0xFF0095F6)
 
-private sealed interface ProfileGridEntry {
+internal sealed interface ProfileGridEntry {
     val sortTimestamp: Long
     val key: String
 
@@ -1315,7 +1315,7 @@ private fun ProfileGridTabItem(
 }
 
 @Composable
-private fun ProfileGridTile(
+internal fun ProfileGridTile(
     entry: ProfileGridEntry,
     aspectRatio: Float,
     onClick: () -> Unit,
