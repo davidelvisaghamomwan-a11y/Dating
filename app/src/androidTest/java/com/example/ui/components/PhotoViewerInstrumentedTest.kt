@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.center
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -49,9 +50,19 @@ class PhotoViewerInstrumentedTest {
     private fun rootWidth(): Float =
         composeTestRule.onNodeWithTag(PHOTO_VIEWER_ROOT_TAG).fetchSemanticsNode().size.width.toFloat()
 
-    /** Left edge of a page in its window; 0 means it sits fullscreen, a page width away means off to the side. */
+    /**
+     * Left edge of a page in its window; 0 means it sits fullscreen, a page width away means off to the side.
+     * Returns null while the page is not in the tree, so waitUntil can retry instead of failing.
+     */
+    private fun pageLeftOrNull(key: String): Float? =
+        composeTestRule.onAllNodesWithTag(photoViewerPageTag(key))
+            .fetchSemanticsNodes()
+            .firstOrNull()
+            ?.boundsInRoot
+            ?.left
+
     private fun pageLeft(key: String): Float =
-        composeTestRule.onNodeWithTag(photoViewerPageTag(key)).fetchSemanticsNode().boundsInRoot.left
+        pageLeftOrNull(key) ?: error("Photo page $key is not in the tree")
 
     private fun saveScreenshot(name: String) {
         val dir = InstrumentationRegistry.getInstrumentation().targetContext
@@ -81,7 +92,7 @@ class PhotoViewerInstrumentedTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag(PHOTO_VIEWER_ROOT_TAG).performTouchInput { swipeLeft() }
-        composeTestRule.waitUntil(timeoutMillis = 3_000) { abs(pageLeft("p2")) < 2f }
+        composeTestRule.waitUntil(timeoutMillis = 3_000) { pageLeftOrNull("p2")?.let { abs(it) < 2f } == true }
 
         assertEquals(0f, pageLeft("p2"), 2f)
         assertTrue(pageLeft("p1") < -rootWidth() / 2f)
@@ -102,7 +113,7 @@ class PhotoViewerInstrumentedTest {
             }
             up()
         }
-        composeTestRule.waitUntil(timeoutMillis = 3_000) { abs(pageLeft("p1")) < 2f }
+        composeTestRule.waitUntil(timeoutMillis = 3_000) { pageLeftOrNull("p1")?.let { abs(it) < 2f } == true }
 
         assertEquals(0f, pageLeft("p1"), 2f)
         assertTrue(pageLeft("p2") > rootWidth() / 2f)
