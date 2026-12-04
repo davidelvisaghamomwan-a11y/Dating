@@ -410,7 +410,8 @@ fun StoryPhotoEditor(
         Image(
             bitmap = previewBitmap,
             contentDescription = "Story preview",
-            contentScale = ContentScale.Crop,
+            // Keep the entire selected photo visible instead of zoom-cropping it behind the tools.
+            contentScale = ContentScale.Fit,
             filterQuality = FilterQuality.High,
             colorFilter = previewColorFilter,
             modifier = Modifier.fillMaxSize()
@@ -510,6 +511,7 @@ fun StoryPhotoEditor(
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .background(Color.Black.copy(alpha = 0.72f))
                 .padding(vertical = 8.dp)
+                .verticalScroll(rememberScrollState())
                 .testTag("story_editor_tools")
         ) {
             selectedElementId?.let { id ->
