@@ -242,6 +242,8 @@ fun HomeFeedScreen(
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
     pendingFollowRequestIds: Set<String> = emptySet(),
     blockedUserIds: Set<String> = emptySet(),
+    hasMoreDiscoveryProfiles: Boolean = false,
+    onLoadMoreDiscoveryProfiles: () -> Unit = {},
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
     currentUserId: String = myProfile?.userId ?: "",
@@ -414,6 +416,12 @@ fun HomeFeedScreen(
             }
             .distinctBy { it.profile.userId }
             .take(20)
+    }
+
+    LaunchedEffect(peopleToKnow.size, hasMoreDiscoveryProfiles) {
+        if (peopleToKnow.size < 12 && hasMoreDiscoveryProfiles) {
+            onLoadMoreDiscoveryProfiles()
+        }
     }
 
     LaunchedEffect(displayedTimelineItems, stories, profilesByUid) {
