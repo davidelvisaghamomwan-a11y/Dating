@@ -76,6 +76,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -299,8 +300,8 @@ fun ProfileScreen(
     val profileListState = rememberLazyListState()
 
     // Keep a single ordered source for the vertical post stream opened from any profile tile.
-    val profileFeedPosts = remember(myPosts, savedPosts) {
-        (myPosts + savedPosts)
+    val profileFeedPosts = remember(myPosts, savedPosts, selectedTab) {
+        (if (selectedTab == 2) savedPosts else myPosts)
             .distinctBy { it.id.ifBlank { it.postId } }
             .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
     }
@@ -858,6 +859,7 @@ fun ProfileScreen(
                 val rows = activeEntries.chunked(3)
                 items(
                     count = rows.size,
+                    contentType = { "profile_grid_row" },
                     key = { rowIdx ->
                         "grid_row_${selectedTab}_${rows[rowIdx].firstOrNull()?.key ?: rowIdx}"
                     }
@@ -968,6 +970,12 @@ fun ProfileScreen(
         val postStreamState = rememberLazyListState(
             initialFirstVisibleItemIndex = initialPostIndex
         )
+        val activePostId by remember(profileFeedPosts, postStreamState) {
+            derivedStateOf {
+                profileFeedPosts.getOrNull(postStreamState.firstVisibleItemIndex)
+                    ?.id?.ifBlank { profileFeedPosts.getOrNull(postStreamState.firstVisibleItemIndex)?.postId }
+            }
+        }
         Dialog(
             onDismissRequest = { selectedFeedPost = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1051,7 +1059,7 @@ fun ProfileScreen(
                                         onOpenUserProfile(post.userId)
                                     }
                                 },
-                                isVisibleForAutoPlay = true,
+                                isVisibleForAutoPlay = activePostId == post.id,
                                 observeComments = observeFeedComments,
                                 onToggleCommentLike = onToggleCommentLike
                             )
