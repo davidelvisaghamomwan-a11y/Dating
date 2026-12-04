@@ -173,9 +173,14 @@ object ProfilePhotoAudit {
     fun activeStoragePath(profile: PublicProfile?): String? =
         profile?.let { audit(it).activeStoragePath?.trim()?.takeIf { path -> path.isNotBlank() } }
 
-    /** Never normalize stored photo references unless a valid active image can be identified. */
+    /**
+     * Automatic cleanup is safe only when there are no additional renderable gallery images.
+     * A valid non-active URL is an album photo, not an obsolete avatar, and must remain stored.
+     */
     fun canSafelyNormalizePhotoReferences(report: ProfilePhotoAuditReport): Boolean =
-        report.activePhotoUrl != null
+        report.activePhotoUrl != null &&
+            report.legacyExtraGalleryPhotos.isEmpty() &&
+            report.staleFirebaseStorageUrls.isEmpty()
 
     fun audit(profile: PublicProfile): ProfilePhotoAuditReport {
         val activeUrl = resolveActiveProfilePhoto(profile)
@@ -232,12 +237,12 @@ object ProfilePhotoAudit {
                     safeToRemove += raw
                 }
                 clean != activeUrl && isLegacyFirebaseStorageUrl(clean) -> {
+                    // A legacy Firebase URL may still be a live album image. Preserve its reference.
                     staleFirebase += clean
-                    safeToRemove += clean
                 }
                 clean != activeUrl -> {
+                    // Valid additional URLs are gallery photos, not cleanup candidates.
                     legacyExtra += clean
-                    safeToRemove += clean
                 }
             }
         }
