@@ -537,7 +537,6 @@ class SocialAndMediaRepository(
                 // screen opening, even for users who had been offline for months.
                 db.collection("presence")
                     .whereEqualTo("online", true)
-                    .orderBy("lastSeenAt", Query.Direction.DESCENDING)
                     .limit(ACTIVE_PRESENCE_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
@@ -1538,16 +1537,10 @@ class SocialAndMediaRepository(
         if (userId.isBlank()) return flowOf(emptyList())
         val liveFlow = flow {
             emitAll(
-                // Keep the live archive listener bounded. Older archive entries can be
-                // loaded on demand in a dedicated paginated archive flow rather than making
-                // every profile visit reread a user's entire story history.
                 db.collection("stories")
                     .whereEqualTo("userId", userId)
-                    .orderBy("createdAt", Query.Direction.DESCENDING)
-                    .limit(STORY_ARCHIVE_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
-                        FirestoreReadMonitor.recordSnapshot("story_archive", snap)
                         snap.documents.mapNotNull { it.toStoryItemSafe() }
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
@@ -3648,7 +3641,6 @@ class SocialAndMediaRepository(
         private const val FEED_PAGE_SIZE = 15L
         private const val MAX_FEED_PAGE_SIZE = 150L
         private const val ACTIVE_PRESENCE_PAGE_SIZE = 100L
-        private const val STORY_ARCHIVE_PAGE_SIZE = 100L
         private const val STORY_PAGE_SIZE = 30L
         private const val VIDEO_PAGE_SIZE = 15L
     }
