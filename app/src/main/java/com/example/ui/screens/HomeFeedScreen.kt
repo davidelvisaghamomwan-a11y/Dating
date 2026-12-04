@@ -888,6 +888,23 @@ fun HomeFeedScreen(
                                         onOpenComments = { activeCommentsPost = post },
                                         onDeletePost = { onDeleteFeedPost(post.id.ifBlank { post.postId }) },
                                         onOpenAuthor = { onOpenUserProfileById(post.userId) },
+                                        hasUnviewedStory = orderedStories.any { story ->
+                                            story.userId == post.userId &&
+                                                !story.isExpiredAt() &&
+                                                currentUserId !in story.viewerUids
+                                        },
+                                        onOpenStory = {
+                                            val authorStoryIndex = orderedStories.indexOfFirst { story ->
+                                                story.userId == post.userId && !story.isExpiredAt()
+                                            }
+                                            if (authorStoryIndex >= 0) activeStoryIndex = authorStoryIndex
+                                            else onOpenUserProfileById(post.userId)
+                                        },
+                                        onOpenMention = { username ->
+                                            profilesByUid.values.firstOrNull {
+                                                it.username.equals(username, ignoreCase = true)
+                                            }?.userId?.let(onOpenUserProfileById)
+                                        },
                                         onReportPost = {
                                             val candidate = candidates.firstOrNull { it.profile.userId == post.userId }
                                             if (candidate != null) {
