@@ -3229,6 +3229,21 @@ class KindredViewModel(
 
     // --- Story Highlights & Story Archive ---
 
+    fun observeMyProfileVideos(userId: String): Flow<List<ProfileVideoItem>> =
+        _activeScreenRoute.flatMapLatest { route ->
+            if (route == "profile") observeUserVideos(userId) else flowOf(emptyList())
+        }
+
+    fun observeMyProfileHighlights(userId: String): Flow<List<StoryHighlight>> =
+        _activeScreenRoute.flatMapLatest { route ->
+            if (route == "profile") observeUserHighlights(userId) else flowOf(emptyList())
+        }
+
+    fun observeMyStoryArchive(userId: String): Flow<List<StoryItem>> =
+        _activeScreenRoute.flatMapLatest { route ->
+            if (route == "profile") observeUserStoriesArchive(userId) else flowOf(emptyList())
+        }
+
     fun observeUserHighlights(userId: String): Flow<List<StoryHighlight>> =
         socialRepo.observeUserHighlights(userId)
             .catch { error ->
