@@ -677,11 +677,17 @@ class SocialAndMediaRepository(
             val incomingFlow = db.collection("friendRequests")
                 .whereEqualTo("toUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<FriendRequestRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("friend_requests_incoming", snap)
+                    snap.toObjectsSafe<FriendRequestRecord>()
+                }
             val outgoingFlow = db.collection("friendRequests")
                 .whereEqualTo("fromUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<FriendRequestRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("friend_requests_outgoing", snap)
+                    snap.toObjectsSafe<FriendRequestRecord>()
+                }
             emitAll(
                 kotlinx.coroutines.flow.combine(incomingFlow, outgoingFlow) { inc, out ->
                     (inc + out).distinctBy { it.id }
@@ -891,6 +897,7 @@ class SocialAndMediaRepository(
                     .whereEqualTo("targetUid", userId)
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("profile_views", snap)
                         snap.toObjectsSafe<ProfileViewRecord>()
                             .sortedByDescending { it.viewedAt ?: Timestamp(0, 0) }
                     }
@@ -934,6 +941,7 @@ class SocialAndMediaRepository(
                     .whereEqualTo("toUserId", userId)
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("incoming_swipes", snap)
                         snap.toObjectsSafe<SwipeRecord>()
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "swipes", userId) }
@@ -947,11 +955,17 @@ class SocialAndMediaRepository(
             val outgoing = db.collection("profileLikes")
                 .whereEqualTo("fromUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<ProfileLikeRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("profile_likes_outgoing", snap)
+                    snap.toObjectsSafe<ProfileLikeRecord>()
+                }
             val incoming = db.collection("profileLikes")
                 .whereEqualTo("toUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<ProfileLikeRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("profile_likes_incoming", snap)
+                    snap.toObjectsSafe<ProfileLikeRecord>()
+                }
             emitAll(
                 kotlinx.coroutines.flow.combine(outgoing, incoming) { out, inc ->
                     (out + inc).distinctBy { it.id }
