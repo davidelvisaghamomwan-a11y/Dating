@@ -1206,7 +1206,7 @@ class KindredViewModel(
         videoFeedState,
         myPostCommentsActivityFlow,
         myReelCommentsActivityFlow,
-        allProfilesFlow,
+        dashboardState,
         blockingStateFlow,
         moderationNoticesState,
         dismissedActivityIdsFlow
@@ -1222,8 +1222,10 @@ class KindredViewModel(
             val postCommentPairs = values[3] as List<Pair<FeedPost, List<FeedComment>>>
             @Suppress("UNCHECKED_CAST")
             val reelCommentPairs = values[4] as List<Pair<VideoPost, List<FeedComment>>>
-            @Suppress("UNCHECKED_CAST")
-            val profiles = values[5] as List<PublicProfile>
+            val dashboard = values[5] as UiState<DashboardSnapshot>
+            val dashboardSnapshot = (dashboard as? UiState.Success)?.data
+            val profiles = dashboardSnapshot?.searchableProfiles.orEmpty().map { it.profile } +
+                listOfNotNull(dashboardSnapshot?.myProfile)
             val blocking = values[6] as BlockingSnapshot
             @Suppress("UNCHECKED_CAST")
             val modNotices = values[7] as List<ModerationNoticeRecord>
