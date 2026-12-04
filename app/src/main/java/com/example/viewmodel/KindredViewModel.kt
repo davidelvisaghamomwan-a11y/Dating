@@ -219,7 +219,10 @@ class KindredViewModel(
         }
         .catch { error -> Log.w(TAG, "Profile stream interrupted; keeping last known profile", error) }
         .onStart { emit(null) }
-    private val discoveryActiveRoutes = setOf("home", "search", "active_users", "activity", "matches")
+    private val discoveryActiveRoutes = setOf(
+        "home", "search", "active_users", "activity", "matches",
+        "profile", "friends_hub", "video_feed"
+    )
     private val allProfilesFlow = _activeScreenRoute
         .flatMapLatest { route ->
             if (route in discoveryActiveRoutes) {
