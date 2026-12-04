@@ -420,6 +420,9 @@ private fun MainKindredApp(
     val myStoryArchive by remember(user.uid) {
         viewModel.observeMyStoryArchive(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val myArchivedPosts by remember(user.uid) {
+        viewModel.observeArchivedFeedPosts()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     var showCreateChooserSheet by remember { mutableStateOf(false) }
     var showGlobalCreatePostSheet by remember { mutableStateOf(false) }
     var showGlobalCreateStoryStudio by remember { mutableStateOf(false) }
@@ -1429,6 +1432,9 @@ private fun MainKindredApp(
                                         defaultDisplayName = viewModel.defaultDisplayName,
                                         myProfile = data.myProfile,
                                         myPosts = myFeedPosts,
+                                        archivedPosts = myArchivedPosts,
+                                        onRestoreArchivedPost = { postId -> viewModel.restoreArchivedFeedPost(postId) },
+                                        onPermanentlyDeleteArchivedPost = { postId -> viewModel.permanentlyDeleteArchivedFeedPost(postId) },
                                         savedPosts = savedFeedPosts,
                                         savedReels = savedReels,
                                         profilesByUid = profilesByUid,
