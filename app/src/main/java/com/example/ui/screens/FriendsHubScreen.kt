@@ -64,7 +64,7 @@ fun FriendsHubScreen(
     followingIds: Set<String>,
     pendingFollowRequestIds: Set<String> = emptySet(),
     blockedUserIds: Set<String> = emptySet(),
-    isFollowGraphLoaded: Boolean = false,
+    isFollowGraphLoaded: Boolean = true,
     hasMoreDiscoveryProfiles: Boolean = false,
     onLoadMoreDiscoveryProfiles: () -> Unit = {},
     suggestedProfiles: List<PublicProfile>,
