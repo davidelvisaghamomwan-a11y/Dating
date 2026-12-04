@@ -1017,16 +1017,6 @@ fun HomeFeedScreen(
                                         onOpenAuthor = onOpenUserProfileById
                                     )
                                 }
-                                if (peopleToKnow.isNotEmpty()) {
-                                    SuggestedPeopleStrip(
-                                        peopleToKnow = peopleToKnow,
-                                        activeOnlineCount = activeOnlineCount,
-                                        isFollowingUid = isFollowingUid,
-                                        onOpenActiveUsers = onOpenActiveUsers,
-                                        onOpenUserProfile = onOpenUserProfile,
-                                        onToggleFollow = onToggleFollow
-                                    )
-                                }
                             }
                         }
 
