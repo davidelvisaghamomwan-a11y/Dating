@@ -477,6 +477,10 @@ fun StoryViewerDialog(
     }
     var mutedStoryAuthorIds by remember { mutableStateOf(emptySet<String>()) }
     val story = stories[safeActiveIndex]
+    val storyAuthorProfile = profilesByUid[story.userId]
+    val storyHeaderName = storyAuthorProfile?.username?.trim()?.takeIf { it.isNotBlank() }?.let { "@$it" }
+        ?: story.authorName.ifBlank { "Member" }
+    val storyHeaderPhoto = storyAuthorProfile?.activeProfilePhotoUrl() ?: story.authorPhoto
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
     var optimisticStoryLike by remember(story.id) { mutableStateOf<Boolean?>(null) }
     val isStoryLiked = optimisticStoryLike ?: (currentUserId in story.likedByUids)
@@ -713,8 +717,8 @@ fun StoryViewerDialog(
                             }
                     ) {
                         ProfileAvatarImage(
-                            photoDataUrl = story.authorPhoto,
-                            displayName = story.authorName,
+                            photoDataUrl = storyHeaderPhoto,
+                            displayName = storyHeaderName,
                             seed = story.userId,
                             modifier = Modifier.size(38.dp),
                             shape = CircleShape,
@@ -726,7 +730,7 @@ fun StoryViewerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = story.authorName.ifBlank { "Member" },
+                                    text = storyHeaderName,
                                     color = Color.White,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
