@@ -362,15 +362,36 @@ class KindredRepository(
                 )
             }
 
-            // Replace legacy multi-photo arrays with the single currently active uploaded photo.
-            val updatedPhotos = listOf(downloadUrl)
-            val updatedPaths = listOf(storagePath)
+            // A profile-picture change must not erase the user's existing album. Keep every
+            // previously stored public photo URL (including the old avatar) and its matching path.
+            val existingGalleryUrls = existingPublic?.allProfilePhotos().orEmpty()
+                .filterNot { it == downloadUrl }
+                .take(KindredConstants.MAX_PROFILE_PHOTOS - 1)
+            val existingPathByUrl = buildMap<String, String> {
+                existingPublic?.photoDataUrl?.trim()?.takeIf { it.isNotBlank() }?.let { url ->
+                    existingPublic.photoStoragePath?.trim()?.takeIf { it.isNotBlank() }?.let { put(url, it) }
+                }
+                existingPublic?.profilePhotos?.forEachIndexed { index, url ->
+                    existingPublic.photoStoragePaths.getOrNull(index)?.trim()
+                        ?.takeIf { it.isNotBlank() }?.let { put(url.trim(), it) }
+                }
+            }
+            val existingGalleryPaths = existingGalleryUrls.map { existingPathByUrl[it].orEmpty() }
+            val updatedPhotos = listOf(downloadUrl) + existingGalleryUrls
+            val updatedPaths = listOf(storagePath) + existingGalleryPaths
 
             val batch = db.batch()
             if (publicSnap.exists() && existingPublic != null) {
-                // Single source of truth for the persisted picture fields: permanent URL only.
+                // Keep the new avatar first while preserving the existing album entries.
                 val updates = mutableMapOf<String, Any>().apply {
-                    putAll(ProfilePhotoPersistence.firestorePhotoFields(downloadUrl, storagePath))
+                    putAll(
+                        ProfilePhotoPersistence.firestorePhotoFields(
+                            downloadUrl,
+                            storagePath,
+                            galleryUrls = existingGalleryUrls,
+                            galleryStoragePaths = existingGalleryPaths
+                        )
+                    )
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
                 batch.update(publicRef, updates)
@@ -485,7 +506,9 @@ class KindredRepository(
             verifyPersistedProfilePhoto(
                 documentRef = publicRef,
                 downloadUrl = downloadUrl,
-                storagePath = storagePath
+                storagePath = storagePath,
+                galleryUrls = existingGalleryUrls,
+                galleryStoragePaths = existingGalleryPaths
             )
             deleteSupersededProfilePhotos(
                 uid = uid,
@@ -514,7 +537,9 @@ class KindredRepository(
     private suspend fun verifyPersistedProfilePhoto(
         documentRef: DocumentReference,
         downloadUrl: String,
-        storagePath: String
+        storagePath: String,
+        galleryUrls: List<String> = emptyList(),
+        galleryStoragePaths: List<String> = emptyList()
     ) {
         suspend fun readPersisted(): PublicProfile? {
             return runCatching {
@@ -530,8 +555,12 @@ class KindredRepository(
         // One corrective write, exactly like the batch, before failing.
         val repaired = runCatching {
             documentRef.update(
-                ProfilePhotoPersistence.firestorePhotoFields(downloadUrl, storagePath) +
-                    mapOf("updatedAt" to FieldValue.serverTimestamp())
+                ProfilePhotoPersistence.firestorePhotoFields(
+                    downloadUrl,
+                    storagePath,
+                    galleryUrls = galleryUrls,
+                    galleryStoragePaths = galleryStoragePaths
+                ) + mapOf("updatedAt" to FieldValue.serverTimestamp())
             ).await()
         }
         if (repaired.isFailure) {
@@ -627,6 +656,26 @@ class KindredRepository(
                 )
 
             val report = existingPublic.auditProfilePhotos()
+            // If no renderable active image can be identified, preserve all stored references.
+            // Normalizing this profile to empty arrays could permanently hide a recoverable photo.
+            if (!ProfilePhotoAudit.canSafelyNormalizePhotoReferences(report)) {
+                Log.w(
+                    CloudMediaStorageService.TAG,
+                    "Skipped legacy profile photo cleanup for $uid: no valid active photo could be resolved; stored references were preserved"
+                )
+                return Result.success(
+                    ProfilePhotoCleanupReport(
+                        uid = uid,
+                        cleaned = false,
+                        activePhotoUrl = null,
+                        activeStoragePath = report.activeStoragePath,
+                        removedRefsCount = 0,
+                        removedOrphanedPathsCount = 0,
+                        backupFilePath = null,
+                        audit = report
+                    )
+                )
+            }
             if (!report.needsFirestoreCleanup) {
                 return Result.success(
                     ProfilePhotoCleanupReport(

@@ -30,15 +30,29 @@ object FirestoreReadMonitor {
         }
     }
 
+    /** Records a one-shot query result using the returned document count. */
+    fun recordQuerySnapshot(collection: String, snapshot: QuerySnapshot) {
+        recordReads(collection, snapshot.documents.size.toLong(), "one-shot")
+    }
+
+    /** Records a one-shot document fetch (including a missing document response). */
+    fun recordDocumentRead(documentPath: String) {
+        recordReads(documentPath.substringBeforeLast("/", documentPath), 1L, "document")
+    }
+
     fun recordSnapshot(collection: String, snapshot: QuerySnapshot) {
-        resetIfNewDay()
-        // Initial snapshots are ADDED; subsequent snapshots count only changed/added docs.
+        // Listener snapshots count initial documents and subsequently added/modified documents.
         val reads = snapshot.documentChanges.count { it.type.name != "REMOVED" }.toLong()
+        recordReads(collection, reads, "listener")
+    }
+
+    private fun recordReads(collection: String, reads: Long, source: String) {
+        resetIfNewDay()
         if (reads <= 0L) return
         val collectionTotal = counters.getOrPut(collection) { AtomicLong(0L) }.addAndGet(reads)
         val overall = total.addAndGet(reads)
         if (overall == reads || overall % 100L < reads) {
-            Log.i(TAG, "Estimated Firestore listener reads: day=$dayKey total=$overall collection=$collection collectionTotal=$collectionTotal")
+            Log.i(TAG, "Estimated Firestore $source reads: day=$dayKey total=$overall collection=$collection collectionTotal=$collectionTotal")
         }
     }
 

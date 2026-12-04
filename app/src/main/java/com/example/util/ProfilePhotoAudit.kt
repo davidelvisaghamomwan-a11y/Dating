@@ -127,12 +127,30 @@ object ProfilePhotoAudit {
     fun photosToPersist(incoming: List<String>, existing: PublicProfile?): List<String> {
         val cleaned = incoming
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && isRenderablePublicProfilePhoto(it) }
             .distinct()
-        if (cleaned.isNotEmpty()) return cleaned
+        if (cleaned.isNotEmpty()) {
+            // Single-photo editors update the avatar; they are not an instruction to erase
+            // the rest of the user's legacy album.
+            if (cleaned.size == 1 && existing != null) {
+                return (cleaned + existing.galleryProfilePhotosForAudit().filterNot { it == cleaned.first() })
+                    .distinct()
+                    .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
+            }
+            return cleaned.take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
+        }
         val active = existing?.let { resolveActiveProfilePhoto(it) } ?: return emptyList()
-        return listOf(active)
+        return (listOf(active) + existing.galleryProfilePhotosForAudit().filterNot { it == active })
+            .distinct()
+            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
     }
+
+    private fun PublicProfile.galleryProfilePhotosForAudit(): List<String> =
+        (listOfNotNull(photoDataUrl) + profilePhotos)
+            .map { it.trim() }
+            .filter { isRenderablePublicProfilePhoto(it) }
+            .distinct()
+            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
 
     /**
      * True only when the user explicitly removed the picture and no replacement was supplied.
@@ -172,6 +190,15 @@ object ProfilePhotoAudit {
     /** Storage path that backs the currently active picture (used when the user removes it). */
     fun activeStoragePath(profile: PublicProfile?): String? =
         profile?.let { audit(it).activeStoragePath?.trim()?.takeIf { path -> path.isNotBlank() } }
+
+    /**
+     * Automatic cleanup is safe only when there are no additional renderable gallery images.
+     * A valid non-active URL is an album photo, not an obsolete avatar, and must remain stored.
+     */
+    fun canSafelyNormalizePhotoReferences(report: ProfilePhotoAuditReport): Boolean =
+        report.activePhotoUrl != null &&
+            report.legacyExtraGalleryPhotos.isEmpty() &&
+            report.staleFirebaseStorageUrls.isEmpty()
 
     fun audit(profile: PublicProfile): ProfilePhotoAuditReport {
         val activeUrl = resolveActiveProfilePhoto(profile)
@@ -228,12 +255,12 @@ object ProfilePhotoAudit {
                     safeToRemove += raw
                 }
                 clean != activeUrl && isLegacyFirebaseStorageUrl(clean) -> {
+                    // A legacy Firebase URL may still be a live album image. Preserve its reference.
                     staleFirebase += clean
-                    safeToRemove += clean
                 }
                 clean != activeUrl -> {
+                    // Valid additional URLs are gallery photos, not cleanup candidates.
                     legacyExtra += clean
-                    safeToRemove += clean
                 }
             }
         }

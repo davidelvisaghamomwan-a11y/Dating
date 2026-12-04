@@ -209,7 +209,7 @@ fun UserProfileDetailScreen(
     }
 
     val photos = remember(profile.userId, profile.photoDataUrl, profile.profilePhotos, canSeePhotos) {
-        if (canSeePhotos) profile.activeProfilePhotos() else emptyList()
+        if (canSeePhotos) profile.galleryProfilePhotos() else emptyList()
     }
     val visibleVideos = remember(videos, canSeeVideos) {
         if (canSeeVideos) videos else emptyList()

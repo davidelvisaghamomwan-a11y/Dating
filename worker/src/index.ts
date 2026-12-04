@@ -648,6 +648,63 @@ export async function handleRequest(
       return await handleDelete(request, env, deps);
     }
 
+    if (method === "POST" && path === "/internal/r2-gallery-audit") {
+      const configuredToken = env.R2_AUDIT_TOKEN?.trim() ?? "";
+      const suppliedToken = request.headers.get("X-Kindred-Audit-Token")?.trim() ?? "";
+      if (!configuredToken || !suppliedToken || configuredToken.length !== suppliedToken.length) {
+        throw new HttpError(403, "FORBIDDEN", "Temporary audit authorization is missing or invalid.");
+      }
+      let tokenDiff = 0;
+      for (let i = 0; i < configuredToken.length; i++) tokenDiff |= configuredToken.charCodeAt(i) ^ suppliedToken.charCodeAt(i);
+      if (tokenDiff !== 0) throw new HttpError(403, "FORBIDDEN", "Temporary audit authorization is invalid.");
+      const body = (await request.json().catch(() => null)) as { objectKeys?: unknown } | null;
+      const objectKeys = Array.isArray(body?.objectKeys) ? body.objectKeys.filter((key): key is string => typeof key === "string").slice(0, 100) : [];
+      const grouped = new Map<string, string[]>();
+      for (const rawKey of objectKeys) {
+        const key = sanitizeObjectKey(rawKey);
+        const match = key.match(/^profile_pictures\/([A-Za-z0-9._-]+)\/[^/]+$/);
+        if (!match) continue;
+        const uid = match[1];
+        const list = grouped.get(uid) ?? [];
+        list.push(key);
+        grouped.set(uid, list);
+      }
+      const backend = resolveAdminBackend(env, deps);
+      const workerOrigin = resolveWorkerOrigin(request, env);
+      const reports = [];
+      for (const [uid, keys] of grouped.entries()) {
+        const profile = await backend.getDocument("publicProfiles/" + uid);
+        const data = profile?.data ?? {};
+        const existingUrls = [
+          ...(typeof data.photoDataUrl === "string" ? [data.photoDataUrl] : []),
+          ...(Array.isArray(data.profilePhotos) ? data.profilePhotos.filter((v): v is string => typeof v === "string") : []),
+        ].filter(Boolean);
+        const existingPaths = [
+          ...(typeof data.photoStoragePath === "string" ? [data.photoStoragePath] : []),
+          ...(Array.isArray(data.photoStoragePaths) ? data.photoStoragePaths.filter((v): v is string => typeof v === "string") : []),
+        ].map((v) => v.trim().replace(/^\/+/, "")).filter(Boolean);
+        const objects = [];
+        for (const key of [...new Set(keys)]) {
+          const object = await env.KINDRED_PUBLIC.head(key);
+          const alreadyReferenced = existingPaths.includes(key) || existingUrls.some((value) => value.includes(key));
+          objects.push({
+            key, existsInR2: Boolean(object), size: object?.size ?? null,
+            contentType: object?.httpMetadata?.contentType ?? null, alreadyReferenced,
+            candidateUrl: object ? workerOrigin + "/media/public/" + encodeObjectPath(key) : null,
+          });
+        }
+        reports.push({
+          uid, firestoreProfileExists: Boolean(profile),
+          currentPhotoDataUrl: typeof data.photoDataUrl === "string" ? data.photoDataUrl : null,
+          currentPhotoStoragePath: typeof data.photoStoragePath === "string" ? data.photoStoragePath : null,
+          currentProfilePhotos: Array.isArray(data.profilePhotos) ? data.profilePhotos : [],
+          currentPhotoStoragePaths: Array.isArray(data.photoStoragePaths) ? data.photoStoragePaths : [],
+          r2Objects: objects, missingFirestoreReferences: objects.filter((item) => item.existsInR2 && !item.alreadyReferenced),
+        });
+      }
+      return jsonResponse({ ok: true, mode: "read-only", profilesChecked: reports.length, reports });
+    }
+
     if (path.startsWith("/admin/test-community/")) {
       const backend = resolveAdminBackend(env, deps);
       await verifyAdminRequest(request, env, backend, deps);

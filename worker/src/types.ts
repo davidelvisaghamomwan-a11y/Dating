@@ -56,6 +56,7 @@ export interface Env {
   GOOGLE_PLAY_PACKAGE_NAME?: string;
   GOOGLE_PLAY_ALLOWED_BASE_PLANS_JSON?: string;
   GOOGLE_PLAY_ALLOW_TEST_PURCHASES?: string;
+  R2_AUDIT_TOKEN?: string;
 }
 
 export interface ScheduledControllerLike {

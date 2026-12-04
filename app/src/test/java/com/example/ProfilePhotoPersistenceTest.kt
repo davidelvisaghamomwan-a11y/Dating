@@ -59,7 +59,7 @@ class ProfilePhotoPersistenceTest {
         val replacement =
             "https://res.cloudinary.com/q5ytyqgf/image/upload/f_auto,q_auto,c_limit,w_1440/kindred/profile_pictures/u1/profile_1800000000"
         assertEquals(
-            listOf(replacement),
+            listOf(replacement, canonicalUrl),
             ProfilePhotoAudit.photosToPersist(
                 listOf("  $replacement  ", replacement),
                 savedProfile()
@@ -101,20 +101,23 @@ class ProfilePhotoPersistenceTest {
     }
 
     @Test
-    fun replacementKeepsExactlyOneCanonicalPhoto() {
+    fun replacementKeepsExistingGalleryPhotoReferences() {
         val replacement =
             "https://res.cloudinary.com/q5ytyqgf/image/upload/f_auto,q_auto,c_limit,w_1440/kindred/profile_pictures/u1/profile_1800000000"
         val photos = ProfilePhotoAudit.photosToPersist(listOf(replacement), savedProfile())
         val afterReplace = savedProfile().copy(
             photoDataUrl = photos.first(),
             profilePhotos = photos,
-            photoStoragePaths = listOf("profile_pictures/u1/profile_1800000000.jpg"),
+            photoStoragePaths = listOf("profile_pictures/u1/profile_1800000000.jpg", canonicalPath),
             photoStoragePath = "profile_pictures/u1/profile_1800000000.jpg"
         )
 
-        assertEquals(listOf(replacement), photos)
+        assertEquals(listOf(replacement, canonicalUrl), photos)
         assertEquals(replacement, afterReplace.activeProfilePhotoUrl())
-        assertFalse(afterReplace.auditProfilePhotos().needsFirestoreCleanup)
+        val audit = afterReplace.auditProfilePhotos()
+        assertTrue(audit.needsFirestoreCleanup)
+        assertFalse(ProfilePhotoAudit.canSafelyNormalizePhotoReferences(audit))
+        assertEquals(listOf(canonicalUrl), audit.legacyExtraGalleryPhotos)
     }
 
     @Test
