@@ -225,7 +225,7 @@ fun VideoFeedScreen(
                 }
             }
 
-            videoPosts.isEmpty() -> {
+            visibleVideoPosts.isEmpty() -> {
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -1052,41 +1052,6 @@ private fun ReelPageItem(
                     }
                 }
 
-                // Spinning audio artwork badge, kept lightweight and keyed to the Reel.
-                val albumRotation = remember { Animatable(0f) }
-                LaunchedEffect(isActive) {
-                    if (isActive) {
-                        while (true) albumRotation.animateTo(
-                            targetValue = albumRotation.value + 360f,
-                            animationSpec = tween(8_000)
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .navigationBarsPadding()
-                        .padding(end = 16.dp, bottom = 92.dp)
-                        .size(42.dp)
-                        .graphicsLayer { rotationZ = albumRotation.value }
-                        .clip(CircleShape)
-                        .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                        .background(Color.DarkGray),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val albumThumb = post.thumbnailDataUrl ?: displayAuthorPhoto
-                    if (!albumThumb.isNullOrBlank()) {
-                        AsyncImage(
-                            model = albumThumb,
-                            contentDescription = "Audio artwork",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(CircleShape)
-                        )
-                    } else {
-                        Icon(Icons.Filled.MusicNote, contentDescription = "Audio", tint = Color.White)
-                    }
-                }
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1336,6 +1301,42 @@ private fun ReelPageItem(
                     }
                 }
             }
+
+                // Spinning audio artwork badge, kept lightweight and keyed to the Reel.
+                val albumRotation = remember { Animatable(0f) }
+                LaunchedEffect(isActive) {
+                    if (isActive) {
+                        while (true) albumRotation.animateTo(
+                            targetValue = albumRotation.value + 360f,
+                            animationSpec = tween(8_000)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 92.dp)
+                        .size(42.dp)
+                        .graphicsLayer { rotationZ = albumRotation.value }
+                        .clip(CircleShape)
+                        .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                        .background(Color.DarkGray),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val albumThumb = post.thumbnailDataUrl ?: displayAuthorPhoto
+                    if (!albumThumb.isNullOrBlank()) {
+                        AsyncImage(
+                            model = albumThumb,
+                            contentDescription = "Audio artwork",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                        )
+                    } else {
+                        Icon(Icons.Filled.MusicNote, contentDescription = "Audio", tint = Color.White)
+                    }
+                }
+
 
             // Thin playback progress bar at the very bottom inside safe area
             Box(
