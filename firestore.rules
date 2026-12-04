@@ -1455,7 +1455,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
 
       match /mediaChunks/{chunkId} {
-        allow get, list: if isSignedIn() && isValidId(postId) && exists(/databases/$(database)/documents/feedPosts/$(postId));
+        allow get, list: if isSignedIn() && isValidId(postId) && (exists(/databases/$(database)/documents/feedPosts/$(postId)) || (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) && get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid));
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(chunkId) &&
@@ -1527,7 +1527,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
 
       match /mediaChunks/{chunkId} {
-        allow get, list: if isSignedIn() && isValidId(postId) && exists(/databases/$(database)/documents/feedPosts/$(postId));
+        allow get, list: if isSignedIn() && isValidId(postId) && (exists(/databases/$(database)/documents/feedPosts/$(postId)) || (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) && get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid));
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(chunkId) &&
@@ -1540,7 +1540,7 @@ service cloud.firestore {
       }
 
       match /comments/{commentId} {
-        allow get, list: if isSignedIn() && isValidId(postId) && exists(/databases/$(database)/documents/feedPosts/$(postId));
+        allow get, list: if isSignedIn() && isValidId(postId) && (exists(/databases/$(database)/documents/feedPosts/$(postId)) || (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) && get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid));
 
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
