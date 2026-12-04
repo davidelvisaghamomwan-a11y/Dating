@@ -14,14 +14,15 @@ exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => 
   const db = getFirestore();
   const bucket = getStorage().bucket();
   const now = new Date();
-  const expired = await db.collection("feedPosts")
-    .where("status", "==", "ARCHIVED")
+  const expired = await db.collectionGroup("archivedPosts")
     .where("purgeAt", "<=", now)
     .limit(200)
     .get();
 
   for (const postDoc of expired.docs) {
     const data = postDoc.data();
+    const postId = data.postId || postDoc.id;
+    const originalPostRef = db.collection("feedPosts").doc(postId);
     const paths = new Set([
       data.mediaStoragePath,
       data.thumbnailStoragePath,
@@ -56,7 +57,7 @@ exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => 
     }
 
     for (const childName of ["comments", "mediaChunks"]) {
-      const childSnap = await postDoc.ref.collection(childName).get();
+      const childSnap = await originalPostRef.collection(childName).get();
       for (let i = 0; i < childSnap.docs.length; i += 400) {
         const batch = db.batch();
         childSnap.docs.slice(i, i + 400).forEach((doc) => batch.delete(doc.ref));
