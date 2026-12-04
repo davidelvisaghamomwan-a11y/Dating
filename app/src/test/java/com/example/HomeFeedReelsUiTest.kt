@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -372,6 +374,146 @@ class HomeFeedReelsUiTest {
         composeTestRule.onNodeWithTag("feed_expand_comments_${post.id}").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onAllNodesWithText("Amazing colors!", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun homeFeedScreen_reelAndVideoFeedPost_startMutedByDefaultUntilUserUnmutes() {
+        val currentUser = PublicProfile(userId = "me_1", displayName = "Me")
+        val creator = PublicProfile(userId = "creator_1", displayName = "Maya")
+        val reel = VideoPost(
+            id = "reel_muted_default",
+            userId = creator.userId,
+            authorName = creator.displayName,
+            caption = "Ocean breeze reel",
+            mediaDurationSec = 12L,
+            createdAt = Timestamp(500L, 0)
+        )
+        val videoFeedPost = FeedPost(
+            id = "vid_muted_default",
+            userId = creator.userId,
+            authorName = creator.displayName,
+            caption = "City night feed video",
+            mediaType = "VIDEO",
+            mediaDurationSec = 10L,
+            createdAt = Timestamp(400L, 0)
+        )
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    HomeFeedScreen(
+                        myProfile = currentUser,
+                        currentUserId = currentUser.userId,
+                        feedPosts = listOf(videoFeedPost),
+                        videoPosts = listOf(reel),
+                        profilesByUid = mapOf(
+                            currentUser.userId to currentUser,
+                            creator.userId to creator
+                        )
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // Reel card on Home Feed starts muted by default
+        composeTestRule.onNodeWithTag("social_timeline_feed")
+            .performScrollToNode(hasTestTag("home_reel_card_${reel.id}"))
+        composeTestRule.onNodeWithTag("home_reel_mute_${reel.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNode(
+            hasContentDescription("Unmute audio") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("home_reel_card_${reel.id}")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // Feed video post also starts muted by default
+        composeTestRule.onNodeWithTag("social_timeline_feed")
+            .performScrollToNode(hasTestTag("feed_post_card_${videoFeedPost.id}"))
+        composeTestRule.onNodeWithTag("feed_post_mute_${videoFeedPost.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNode(
+            hasContentDescription("Unmute audio") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("feed_post_card_${videoFeedPost.id}")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // User taps unmute on the Reel -> switches to unmuted ("Mute audio")
+        composeTestRule.onNodeWithTag("social_timeline_feed")
+            .performScrollToNode(hasTestTag("home_reel_card_${reel.id}"))
+        composeTestRule.onNodeWithTag("home_reel_mute_${reel.id}", useUnmergedTree = true)
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNode(
+            hasContentDescription("Mute audio") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("home_reel_card_${reel.id}")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // Feed video post reflects the user's unmuted session choice until muted again
+        composeTestRule.onNodeWithTag("social_timeline_feed")
+            .performScrollToNode(hasTestTag("feed_post_card_${videoFeedPost.id}"))
+        composeTestRule.onNode(
+            hasContentDescription("Mute audio") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("feed_post_card_${videoFeedPost.id}")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // Tapping mute on the feed video post mutes audio again
+        composeTestRule.onNodeWithTag("feed_post_mute_${videoFeedPost.id}", useUnmergedTree = true)
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNode(
+            hasContentDescription("Unmute audio") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("feed_post_card_${videoFeedPost.id}")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun standaloneFeedPostCard_videoStartsMutedByDefaultAndTogglesOnTap() {
+        val currentUser = PublicProfile(userId = "me_1", displayName = "Me")
+        val videoPost = FeedPost(
+            id = "standalone_vid_1",
+            userId = "author_2",
+            authorName = "Maya",
+            caption = "Standalone feed video",
+            mediaType = "VIDEO",
+            mediaDurationSec = 8L,
+            createdAt = Timestamp(500L, 0)
+        )
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                    InstagramFeedPostCard(
+                        post = videoPost,
+                        authorProfile = PublicProfile(userId = "author_2", displayName = "Maya"),
+                        currentUserId = currentUser.userId,
+                        resolveVideoFile = { Result.failure(IllegalStateException("none")) },
+                        onToggleLike = {},
+                        onToggleSave = {},
+                        onOpenComments = {},
+                        onDeletePost = {},
+                        onOpenAuthor = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // Starts muted by default
+        composeTestRule.onNodeWithTag("feed_post_mute_${videoPost.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithContentDescription("Unmute audio", useUnmergedTree = true)
+            .assert(hasTestTag("feed_post_mute_${videoPost.id}").not() or hasContentDescription("Unmute audio"))
+        composeTestRule.onNodeWithContentDescription("Unmute audio", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Tap unmute -> shows "Mute audio"
+        composeTestRule.onNodeWithTag("feed_post_mute_${videoPost.id}", useUnmergedTree = true)
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Mute audio", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }
 

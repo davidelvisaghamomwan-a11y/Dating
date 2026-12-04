@@ -193,18 +193,6 @@ class KindredViewModel(
                 initialValue = UiState.Loading
             )
 
-    private val _activeScreenRoute = MutableStateFlow("home")
-    fun setActiveScreen(route: String) {
-        _activeScreenRoute.value = route.substringBefore("?")
-    }
-
-    val hasMoreDiscoveryProfiles: StateFlow<Boolean> = repository.hasMoreDiscoverableProfiles
-
-    fun loadMoreDiscoveryProfiles() {
-        if (currentUserId.isBlank() || !hasMoreDiscoveryProfiles.value) return
-        viewModelScope.launch { repository.loadMoreDiscoverableProfiles(currentUserId) }
-    }
-
     private val privateUserSnapshotLoaded = MutableStateFlow(false)
     private val privateUserFlow = repository.observePrivateUser(currentUserId)
         .onEach { privateUserSnapshotLoaded.value = true }
@@ -226,25 +214,12 @@ class KindredViewModel(
         }
         .catch { error -> Log.w(TAG, "Profile stream interrupted; keeping last known profile", error) }
         .onStart { emit(null) }
-    private val discoveryActiveRoutes = setOf(
-        "home", "search", "active_users", "activity", "matches",
-        "profile", "friends_hub", "video_feed", "user_profile/{uid}"
-    )
-    private val allProfilesFlow = _activeScreenRoute
-        .flatMapLatest { route ->
-            if (route in discoveryActiveRoutes) {
-                repository.observeDiscoverableProfiles(currentUserId)
-            } else {
-                flowOf(emptyList())
-            }
-        }
+    private val allProfilesFlow = repository.observeDiscoverableProfiles(currentUserId)
         .catch { emit(emptyList()) }
         .onStart { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
     private val matchesFlow = repository.observeMyMatches(currentUserId)
         .catch { emit(emptyList()) }
         .onStart { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
     private val usersIBlockedFlow = repository.observeUsersIBlocked(currentUserId)
         .catch { emit(emptyList()) }
         .onStart { emit(emptyList()) }
@@ -340,7 +315,7 @@ class KindredViewModel(
             }
         }
 
-    private val blockingStateFlow: StateFlow<BlockingSnapshot> = combine(
+    private val blockingStateFlow: Flow<BlockingSnapshot> = combine(
         usersIBlockedFlow,
         usersWhoBlockedMeFlow
     ) { iBlocked, blockedMe ->
@@ -348,11 +323,7 @@ class KindredViewModel(
             usersIBlocked = iBlocked,
             usersWhoBlockedMe = blockedMe
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        initialValue = BlockingSnapshot(emptyList(), emptyList())
-    )
+    }
 
     private val sortedMatchesFlow: Flow<List<MatchRecord>> = matchesFlow
         .map { remoteMatches ->
@@ -636,16 +607,11 @@ class KindredViewModel(
             initialValue = null
         )
 
-    private data class IncomingCallContext(
-        val session: CallSession,
-        val match: MatchRecord,
-        val partnerId: String
-    )
-
     val globalIncomingCallAlert: StateFlow<IncomingCallAlert?> = combine(
         allMatchCallSessionsFlow,
-        matchesFlow
-    ) { sessions, matches ->
+        matchesFlow,
+        allProfilesFlow
+    ) { sessions, matches, profiles ->
         val ringing = sessions.firstOrNull { it.status == "RINGING" && it.calleeUid == currentUserId }
             ?: return@combine null
         val match = matches.firstOrNull { it.id == ringing.matchId }
@@ -657,33 +623,15 @@ class KindredViewModel(
         val partnerId = ringing.callerUid.takeIf { it.isNotBlank() }
             ?: match.participantUids.firstOrNull { it != currentUserId }
             ?: ""
-        if (partnerId.isBlank()) null else IncomingCallContext(ringing, match, partnerId)
-    }.distinctUntilChanged()
-        .flatMapLatest { callContext ->
-            if (callContext == null) {
-                flowOf(null)
-            } else {
-                repository.observeMyPublicProfile(callContext.partnerId)
-                    .map { profile ->
-                        val thread = MatchThreadItem(
-                            match = callContext.match,
-                            partnerId = callContext.partnerId,
-                            partnerProfile = profile,
-                            distanceKm = null
-                        )
-                        IncomingCallAlert(session = callContext.session, thread = thread)
-                    }
-                    .catch { error ->
-                        if (error is CancellationException) throw error
-                        emit(
-                            IncomingCallAlert(
-                                session = callContext.session,
-                                thread = MatchThreadItem(callContext.match, callContext.partnerId, null, null)
-                            )
-                        )
-                    }
-            }
-        }
+        val partnerProfile = profiles.firstOrNull { it.userId == partnerId }
+        val thread = MatchThreadItem(
+            match = match,
+            partnerId = partnerId,
+            partnerProfile = partnerProfile,
+            distanceKm = null
+        )
+        IncomingCallAlert(session = ringing, thread = thread)
+    }
         .catch { error ->
             if (error is CancellationException) throw error
             emit(null)
@@ -748,11 +696,7 @@ class KindredViewModel(
 
     // --- Live Presence Directory (Online Now & Recently Left) ---
 
-    val allPresenceState: StateFlow<List<UserPresence>> = _activeScreenRoute
-        .flatMapLatest { route ->
-            if (route in setOf("home", "search", "active_users")) socialRepo.observeAllPresence(currentUserId)
-            else flowOf(emptyList())
-        }
+    val allPresenceState: StateFlow<List<UserPresence>> = socialRepo.observeAllPresence(currentUserId)
         .catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
@@ -804,32 +748,39 @@ class KindredViewModel(
 
     // --- Social Graph: Follows, Followers, Following & Suggested Profiles ---
 
-    private val followsSnapshotLoaded = MutableStateFlow(false)
-    val followGraphLoadedState: StateFlow<Boolean> = followsSnapshotLoaded.asStateFlow()
-
     val allFollowsState: StateFlow<List<FollowRecord>> = combine(
         socialRepo.observeAllFollows(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow
     ) { follows, blocking ->
         val blocked = blocking.allBlockedIds
         follows.filter { it.followerUid !in blocked && it.followingUid !in blocked }
-    }.onEach { followsSnapshotLoaded.value = true }.stateIn(
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = emptyList()
     )
 
-    private val optimisticFollowOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    private val recentlyUnfollowedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _optimisticFollowingOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     val followingIdsState: StateFlow<Set<String>> = combine(
         allFollowsState,
-        optimisticFollowOverrides
+        _optimisticFollowingOverrides
     ) { list, overrides ->
-        val serverFollowing = list.filter { it.followerUid == currentUserId }
-            .map { it.followingUid }.toSet()
-        (serverFollowing + overrides.filterValues { it }.keys) - overrides.filterValues { !it }.keys
-    }.stateIn(
+        if (currentUserId.isBlank()) return@combine emptySet()
+        val base = list
+            .filter { it.followerUid == currentUserId && it.followingUid.isNotBlank() }
+            .map { it.followingUid }
+            .toMutableSet()
+        overrides.forEach { (uid, isFollowing) ->
+            if (isFollowing) {
+                base.add(uid)
+            } else {
+                base.remove(uid)
+            }
+        }
+        base
+    }
+    .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = emptySet()
@@ -845,40 +796,33 @@ class KindredViewModel(
             initialValue = emptySet()
         )
 
-    val blockedUserIdsState: StateFlow<Set<String>> = blockingStateFlow
-        .map { it.allBlockedIds }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = emptySet()
-        )
-
-    // Kindred currently uses immediate follows and has no private-account follow-request
-    // collection. Keep this explicit empty stream so suggestion filtering can consume pending
-    // follow requests when that feature is introduced without misusing dating friendRequests.
-    val pendingFollowRequestIdsState: StateFlow<Set<String>> = MutableStateFlow(emptySet())
-
     fun isFollowingUid(uid: String): Boolean = uid in followingIdsState.value
 
     val suggestedProfilesState: StateFlow<List<SuggestedFriendItem>> = combine(
         dashboardState,
         followingIdsState,
-        pendingFollowRequestIdsState,
-        blockedUserIdsState,
-        recentlyUnfollowedIds
-    ) { dashUi, followingIds, pendingIds, blockedIds, recentlyUnfollowed ->
+        blockingStateFlow
+    ) { dashUi, followingIds, blocking ->
         val snap = (dashUi as? UiState.Success)?.data ?: return@combine emptyList()
-        val excludedIds = followingIds + pendingIds + blockedIds + recentlyUnfollowed + currentUserId
         val myProfile = snap.myProfile
         val myInterests = myProfile?.interests.orEmpty()
         val myCity = myProfile?.cityLabel.orEmpty()
         val myCountry = myProfile?.country.orEmpty()
+        val blockedIds = blocking.allBlockedIds
+        val friendIds = snap.matches.map { it.partnerId }.filter { it.isNotBlank() }.toSet()
 
         snap.searchableProfiles
-            .filter { candidate ->
-                val uid = candidate.profile.userId.trim()
-                uid.isNotBlank() && uid !in excludedIds
+            .filter { c ->
+                val uid = c.profile.userId
+                uid.isNotBlank() &&
+                    uid != currentUserId &&
+                    uid !in followingIds &&
+                    uid !in blockedIds &&
+                    uid !in friendIds &&
+                    c.profile.discoverable &&
+                    !c.profile.suspended
             }
+            .distinctBy { it.profile.userId }
             .map { candidate ->
                 val p = candidate.profile
                 val shared = p.interests.filter { i -> myInterests.any { m -> m.equals(i, ignoreCase = true) } }
@@ -906,11 +850,7 @@ class KindredViewModel(
 
     // --- Profile Views & Favorites ---
 
-    val profileViewsState: StateFlow<List<ProfileViewRecord>> = _activeScreenRoute
-        .flatMapLatest { route ->
-            if (route == "profile") socialRepo.observeIncomingProfileViews(currentUserId)
-            else flowOf(emptyList())
-        }
+    val profileViewsState: StateFlow<List<ProfileViewRecord>> = socialRepo.observeIncomingProfileViews(currentUserId)
         .catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
@@ -939,11 +879,7 @@ class KindredViewModel(
     }
 
     val profileLikesState: StateFlow<List<ProfileLikeRecord>> = combine(
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route == "user_profile/{uid}" || route == "profile") {
-                socialRepo.observeProfileLikes(currentUserId)
-            } else flowOf(emptyList())
-        }.catch { error ->
+        socialRepo.observeProfileLikes(currentUserId).catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
         },
@@ -975,11 +911,7 @@ class KindredViewModel(
         initialValue = emptyList()
     )
 
-    val favoritesState: StateFlow<List<FavoriteRecord>> = _activeScreenRoute
-        .flatMapLatest { route ->
-            if (route == "user_profile/{uid}" || route == "profile") socialRepo.observeFavorites(currentUserId)
-            else flowOf(emptyList())
-        }
+    val favoritesState: StateFlow<List<FavoriteRecord>> = socialRepo.observeFavorites(currentUserId)
         .catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
@@ -992,21 +924,6 @@ class KindredViewModel(
 
     // --- 24h Stories & Video Feed ---
 
-    val hasMoreStories: StateFlow<Boolean> = socialRepo.hasMoreStories
-    val isLoadingMoreStories: StateFlow<Boolean> = socialRepo.isLoadingMoreStories
-    val hasMoreVideoFeed: StateFlow<Boolean> = socialRepo.hasMoreVideoFeed
-    val isLoadingMoreVideoFeed: StateFlow<Boolean> = socialRepo.isLoadingMoreVideoFeed
-
-    fun loadMoreStories() {
-        if (currentUserId.isBlank() || !hasMoreStories.value || isLoadingMoreStories.value) return
-        viewModelScope.launch { socialRepo.loadMoreActiveStories(currentUserId) }
-    }
-
-    fun loadMoreVideoFeed() {
-        if (currentUserId.isBlank() || !hasMoreVideoFeed.value || isLoadingMoreVideoFeed.value) return
-        viewModelScope.launch { socialRepo.loadMoreVideoFeed(currentUserId) }
-    }
-
     private val _pendingDeletedStoryIds = MutableStateFlow<Set<String>>(emptySet())
     private val _pendingDeletedVideoPostIds = MutableStateFlow<Set<String>>(emptySet())
     private val _pendingDeletedProfileVideoIds = MutableStateFlow<Set<String>>(emptySet())
@@ -1014,10 +931,7 @@ class KindredViewModel(
     private val _storyExpiryTickMs = MutableStateFlow(System.currentTimeMillis())
 
     val activeStoriesState: StateFlow<List<StoryItem>> = combine(
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route in setOf("home", "profile")) socialRepo.observeActiveStories(currentUserId)
-            else flowOf(emptyList())
-        }.catch { emit(emptyList()) },
+        socialRepo.observeActiveStories(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedStoryIds,
         _storyExpiryTickMs
@@ -1035,11 +949,7 @@ class KindredViewModel(
     )
 
     val videoFeedState: StateFlow<List<VideoPost>> = combine(
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route in setOf("home", "search", "profile", "video_feed", "activity", "user_profile/{uid}")) {
-                socialRepo.observeVideoFeed(currentUserId)
-            } else flowOf(emptyList())
-        }.catch { emit(emptyList()) },
+        socialRepo.observeVideoFeed(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedVideoPostIds,
         _optimisticVideoPostLikes
@@ -1066,7 +976,6 @@ class KindredViewModel(
     val hasMoreFeedPosts: StateFlow<Boolean> = socialRepo.hasMoreFeedPosts
     val isLoadingMoreFeedPosts: StateFlow<Boolean> = socialRepo.isLoadingMoreFeedPosts
     private val isAutoFeedRefreshing = AtomicBoolean(false)
-    private val feedRefreshInFlight = AtomicBoolean(false)
 
     fun loadMoreFeedPosts() {
         if (currentUserId.isBlank()) return
@@ -1077,17 +986,25 @@ class KindredViewModel(
     }
 
     fun refreshFeed() {
-        if (currentUserId.isBlank() || !feedRefreshInFlight.compareAndSet(false, true)) return
-        _isFeedRefreshing.value = true
+        if (currentUserId.isBlank()) return
+        if (_isFeedRefreshing.value) return
         viewModelScope.launch {
+            _isFeedRefreshing.value = true
             _feedErrorMessage.value = null
             try {
-                // Stories and Reels already have live snapshot listeners. Refresh only the feed
-                // page here; issuing three parallel get() calls duplicated those listener reads.
-                socialRepo.fetchLatestFeedPosts(currentUserId).onFailure { err ->
-                    val message = err.localizedMessage ?: "Unable to refresh feed from server"
-                    _feedErrorMessage.value = message
-                    _actionStatusMessage.value = message
+                kotlinx.coroutines.supervisorScope {
+                    val uid = currentUserId
+                    val postsJob = async { socialRepo.fetchLatestFeedPosts(uid) }
+                    val storiesJob = async { socialRepo.fetchLatestActiveStories(uid) }
+                    val videosJob = async { socialRepo.fetchLatestVideoFeed(uid) }
+                    val postsRes = postsJob.await()
+                    runCatching { storiesJob.await() }
+                    runCatching { videosJob.await() }
+                    postsRes.onFailure { err ->
+                        val message = err.localizedMessage ?: "Unable to refresh feed from server"
+                        _feedErrorMessage.value = message
+                        _actionStatusMessage.value = message
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1097,21 +1014,31 @@ class KindredViewModel(
                 _feedErrorMessage.value = message
                 _actionStatusMessage.value = message
             } finally {
+                delay(250L)
                 _isFeedRefreshing.value = false
-                feedRefreshInFlight.set(false)
             }
         }
     }
 
     fun autoRefreshFeed() {
-        // The live feed/stories/Reels listeners keep these surfaces current. Do not start a
-        // second set of one-shot reads from the auto-refresh path.
-        if (currentUserId.isBlank() || !isAutoFeedRefreshing.compareAndSet(false, true)) return
+        if (currentUserId.isBlank()) return
+        if (!isAutoFeedRefreshing.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                if (!feedRefreshInFlight.get()) {
-                    refreshFeed()
+                withTimeoutOrNull(8_000L) {
+                    val uid = currentUserId
+                    val postsJob = async { socialRepo.fetchLatestFeedPosts(uid) }
+                    val storiesJob = async { socialRepo.fetchLatestActiveStories(uid) }
+                    val videosJob = async { socialRepo.fetchLatestVideoFeed(uid) }
+                    postsJob.await()
+                    storiesJob.await()
+                    videosJob.await()
+                    _feedErrorMessage.value = null
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Silent background auto-refresh: never disturb the user on transient offline checks
             } finally {
                 isAutoFeedRefreshing.set(false)
             }
@@ -1119,11 +1046,7 @@ class KindredViewModel(
     }
 
     val feedPostsState: StateFlow<List<FeedPost>> = combine(
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route in setOf("home", "search", "profile", "activity", "user_profile/{uid}")) {
-                socialRepo.observeFeedPosts(currentUserId)
-            } else flowOf(emptyList())
-        }.catch { emit(emptyList()) },
+        socialRepo.observeFeedPosts(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedFeedPostIds,
         _optimisticFeedPostLikes
@@ -1144,30 +1067,6 @@ class KindredViewModel(
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = emptyList()
     )
-
-    /**
-     * Keep full profile history separate from the paginated home feed. The listener is
-     * screen-aware and active only while either own or another user's profile is visible.
-     */
-    fun observeUserProfileFeedPosts(userId: String): Flow<List<FeedPost>> =
-        _activeScreenRoute.flatMapLatest { route ->
-            if (userId.isNotBlank() && route in setOf("profile", "user_profile/{uid}")) {
-                socialRepo.observeUserProfileFeedPosts(userId)
-            } else {
-                flowOf(emptyList())
-            }
-        }.catch { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Profile posts listener failed for $userId", error)
-            emit(emptyList())
-        }.let { profilePosts ->
-            combine(profilePosts, _pendingDeletedFeedPostIds, blockingStateFlow) { posts, deletedIds, blocking ->
-                posts.filter { post ->
-                    val resolvedId = post.id.ifBlank { post.postId }
-                    post.userId !in blocking.allBlockedIds && resolvedId !in deletedIds
-                }
-            }
-        }
 
     val followingFeedPostsState: StateFlow<List<FeedPost>> = combine(
         feedPostsState,
@@ -1264,7 +1163,7 @@ class KindredViewModel(
         videoFeedState,
         myPostCommentsActivityFlow,
         myReelCommentsActivityFlow,
-        dashboardState,
+        allProfilesFlow,
         blockingStateFlow,
         moderationNoticesState,
         dismissedActivityIdsFlow
@@ -1280,10 +1179,8 @@ class KindredViewModel(
             val postCommentPairs = values[3] as List<Pair<FeedPost, List<FeedComment>>>
             @Suppress("UNCHECKED_CAST")
             val reelCommentPairs = values[4] as List<Pair<VideoPost, List<FeedComment>>>
-            val dashboard = values[5] as UiState<DashboardSnapshot>
-            val dashboardSnapshot = (dashboard as? UiState.Success)?.data
-            val profiles = dashboardSnapshot?.searchableProfiles.orEmpty().map { it.profile } +
-                listOfNotNull(dashboardSnapshot?.myProfile)
+            @Suppress("UNCHECKED_CAST")
+            val profiles = values[5] as List<PublicProfile>
             val blocking = values[6] as BlockingSnapshot
             @Suppress("UNCHECKED_CAST")
             val modNotices = values[7] as List<ModerationNoticeRecord>
@@ -1402,13 +1299,6 @@ class KindredViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = emptyList()
         )
-
-    fun observeFollowsForProfile(profileUid: String): Flow<List<FollowRecord>> =
-        socialRepo.observeFollowsForProfile(profileUid, currentUserId)
-            .catch { error ->
-                if (error is CancellationException) throw error
-                emit(emptyList())
-            }
 
     fun observeFeedComments(postId: String): Flow<List<FeedComment>> {
         val cleanPostId = postId.trim()
@@ -1725,7 +1615,7 @@ class KindredViewModel(
                 Log.w(TAG, "KindredViewModel init setup failed gracefully", err)
             }
         }
-        // Initial feed refresh is owned by MainKindredApp's user-scoped effect.
+        refreshFeed()
 
         val sessionStartTimeMs = System.currentTimeMillis()
 
@@ -1736,12 +1626,9 @@ class KindredViewModel(
 
             combine(
                 matchesFlow,
-                dashboardState,
+                allProfilesFlow,
                 blockingStateFlow
-            ) { matches, dashboard, blocking ->
-                val snapshot = (dashboard as? UiState.Success)?.data
-                val profiles = snapshot?.searchableProfiles.orEmpty().map { it.profile } +
-                    listOfNotNull(snapshot?.myProfile)
+            ) { matches, profiles, blocking ->
                 Triple(matches, profiles.associateBy { it.userId }, blocking.allBlockedIds)
             }
                 .catch { error ->
@@ -1801,11 +1688,8 @@ class KindredViewModel(
             val notifiedIncomingCallIds = mutableSetOf<String>()
             combine(
                 allMatchCallSessionsFlow,
-                dashboardState
-            ) { sessions, dashboard ->
-                val snapshot = (dashboard as? UiState.Success)?.data
-                val profiles = snapshot?.searchableProfiles.orEmpty().map { it.profile } +
-                    listOfNotNull(snapshot?.myProfile)
+                allProfilesFlow
+            ) { sessions, profiles ->
                 sessions to profiles.associateBy { it.userId }
             }
                 .catch { error ->
@@ -2857,41 +2741,28 @@ class KindredViewModel(
         val snap = (dashboardState.value as? UiState.Success)?.data
         val currentlyFollowing = targetUid in followingIdsState.value
         val desiredFollowing = !currentlyFollowing
-        optimisticFollowOverrides.update { it + (targetUid to desiredFollowing) }
-        if (currentlyFollowing) {
-            recentlyUnfollowedIds.update { it + targetUid }
-        } else {
-            recentlyUnfollowedIds.update { it - targetUid }
-        }
+        _optimisticFollowingOverrides.update { it + (targetUid to desiredFollowing) }
         viewModelScope.launch {
-            val result = if (currentlyFollowing) {
+            if (currentlyFollowing) {
                 socialRepo.unfollowUser(targetUid)
+                    .onSuccess {
+                        _actionStatusMessage.value = "Unfollowed"
+                        _optimisticFollowingOverrides.update { it - targetUid }
+                    }
+                    .onFailure {
+                        _actionStatusMessage.value = it.localizedMessage ?: "Could not unfollow"
+                        _optimisticFollowingOverrides.update { it - targetUid }
+                    }
             } else {
                 socialRepo.followUser(targetUid, snap?.myProfile, defaultDisplayName)
-            }
-            result.onSuccess {
-                _actionStatusMessage.value = if (desiredFollowing) "Following" else "Unfollowed"
-                allFollowsState.first { follows ->
-                    val serverHasFollow = follows.any {
-                        it.followerUid == currentUserId && it.followingUid == targetUid
+                    .onSuccess {
+                        _actionStatusMessage.value = "Following"
+                        _optimisticFollowingOverrides.update { it - targetUid }
                     }
-                    serverHasFollow == desiredFollowing
-                }
-                optimisticFollowOverrides.update { it - targetUid }
-                if (!desiredFollowing) {
-                    launch {
-                        delay(24 * 60 * 60 * 1000L)
-                        recentlyUnfollowedIds.update { it - targetUid }
+                    .onFailure {
+                        _actionStatusMessage.value = it.localizedMessage ?: "Could not follow user"
+                        _optimisticFollowingOverrides.update { it - targetUid }
                     }
-                }
-            }.onFailure { error ->
-                optimisticFollowOverrides.update { it - targetUid }
-                if (currentlyFollowing) recentlyUnfollowedIds.update { it - targetUid }
-                _actionStatusMessage.value = error.localizedMessage ?: if (currentlyFollowing) {
-                    "Could not unfollow"
-                } else {
-                    "Could not follow user"
-                }
             }
         }
     }
@@ -3257,13 +3128,6 @@ class KindredViewModel(
         viewModelScope.launch { socialRepo.markStoryViewed(storyId) }
     }
 
-    fun toggleStoryLike(storyId: String, currentlyLiked: Boolean) {
-        viewModelScope.launch {
-            socialRepo.toggleStoryLike(storyId, currentlyLiked)
-                .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Unable to update story like" }
-        }
-    }
-
     fun deleteStory(storyId: String) {
         val cleanStoryId = storyId.trim()
         if (cleanStoryId.isBlank()) return
@@ -3281,7 +3145,7 @@ class KindredViewModel(
         }
     }
 
-    fun replyToStory(authorUid: String, replyText: String, story: StoryItem? = null, onDone: (Boolean) -> Unit = {}) {
+    fun replyToStory(authorUid: String, replyText: String, onDone: (Boolean) -> Unit = {}) {
         if (authorUid.isBlank() || replyText.isBlank() || authorUid == currentUserId) return
         viewModelScope.launch {
             val matchRes = repository.createOrOpenDirectMatch(authorUid)
@@ -3290,11 +3154,7 @@ class KindredViewModel(
                     matchId = matchId,
                     participantUids = listOf(currentUserId, authorUid).distinct(),
                     text = "Replied to story: $replyText",
-                    messageType = "TEXT",
-                    storyId = story?.id,
-                    storyAuthorUid = story?.userId ?: authorUid,
-                    storyPreviewUrl = story?.thumbnailDataUrl ?: story?.mediaDataUrl,
-                    storyPreviewCaption = story?.caption
+                    messageType = "TEXT"
                 )
                 _actionStatusMessage.value = "Reply sent to DM"
                 onDone(true)
@@ -3317,21 +3177,6 @@ class KindredViewModel(
     }
 
     // --- Story Highlights & Story Archive ---
-
-    fun observeMyProfileVideos(userId: String): Flow<List<ProfileVideoItem>> =
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route == "profile") observeUserVideos(userId) else flowOf(emptyList())
-        }
-
-    fun observeMyProfileHighlights(userId: String): Flow<List<StoryHighlight>> =
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route == "profile") observeUserHighlights(userId) else flowOf(emptyList())
-        }
-
-    fun observeMyStoryArchive(userId: String): Flow<List<StoryItem>> =
-        _activeScreenRoute.flatMapLatest { route ->
-            if (route == "profile") observeUserStoriesArchive(userId) else flowOf(emptyList())
-        }
 
     fun observeUserHighlights(userId: String): Flow<List<StoryHighlight>> =
         socialRepo.observeUserHighlights(userId)

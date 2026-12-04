@@ -145,6 +145,8 @@ fun ExploreSearchScreen(
     videoPosts: List<VideoPost> = emptyList(),
     profilesByUid: Map<String, PublicProfile>,
     activeMembers: List<ActiveMemberPresenceItem> = emptyList(),
+    friendIds: Set<String> = emptySet(),
+    blockedUserIds: Set<String> = emptySet(),
     onOpenActiveUsers: () -> Unit = {},
     isFollowingUid: (String) -> Boolean = { false },
     onToggleFollow: (PublicProfile) -> Unit = {},
@@ -188,7 +190,6 @@ fun ExploreSearchScreen(
     var detailCommentsVisible by remember { mutableStateOf(false) }
     var activeCommentsItem by remember { mutableStateOf<ExplorePostItem?>(null) }
     var dismissedRecommendedUids by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var sessionInteractedRecUids by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     // Debounce typing so the grid and results only re-filter after the user pauses.
     LaunchedEffect(searchQuery) {
@@ -247,21 +248,26 @@ fun ExploreSearchScreen(
         searchableProfiles,
         currentUserId,
         dismissedRecommendedUids,
-        sessionInteractedRecUids,
         postCountByUid,
         isFollowingUid,
-        isFollowerUid
+        isFollowerUid,
+        friendIds,
+        blockedUserIds
     ) {
         searchableProfiles
             .asSequence()
             .filter { candidate ->
                 val p = candidate.profile
-                p.userId != currentUserId &&
+                p.userId.isNotBlank() &&
+                    p.userId != currentUserId &&
                     p.discoverable &&
                     !p.suspended &&
                     p.userId !in dismissedRecommendedUids &&
-                    (!isFollowingUid(p.userId) || p.userId in sessionInteractedRecUids)
+                    p.userId !in friendIds &&
+                    p.userId !in blockedUserIds &&
+                    !isFollowingUid(p.userId)
             }
+            .distinctBy { it.profile.userId }
             .sortedWith(
                 compareByDescending<DiscoveryCandidate> { isFollowerUid(it.profile.userId) }
                     .thenByDescending { it.sharedInterests.size }
@@ -772,7 +778,6 @@ fun ExploreSearchScreen(
                                         isModerator = isModerator,
                                         onOpenProfile = { onOpenUserProfile(profile.userId) },
                                         onToggleFollow = {
-                                            sessionInteractedRecUids = sessionInteractedRecUids + profile.userId
                                             onToggleFollow(profile)
                                         },
                                         onDismiss = {
@@ -985,7 +990,6 @@ fun ExploreSearchScreen(
                             followsYou = isFollowerUid(candidate.profile.userId),
                             isModerator = isModerator,
                             onToggleFollow = {
-                                sessionInteractedRecUids = sessionInteractedRecUids + candidate.profile.userId
                                 onToggleFollow(candidate.profile)
                             },
                             onClick = {

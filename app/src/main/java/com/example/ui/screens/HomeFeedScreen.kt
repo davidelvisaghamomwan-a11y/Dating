@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
@@ -51,6 +50,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -75,8 +76,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -114,6 +113,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -234,24 +234,17 @@ fun HomeFeedScreen(
     onPostPhotoStoryWithResult: ((photoDataUrl: String, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onPostVideoStoryWithResult: ((prepared: PreparedVideoUpload, caption: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onMarkStoryViewed: (String) -> Unit = {},
-    onToggleStoryLike: (storyId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
-    onReportStory: (StoryItem) -> Unit = {},
     onDeleteStory: (String) -> Unit = {},
     resolveStoryVideoFile: suspend (StoryItem) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     onReplyToStory: (authorUid: String, replyText: String) -> Unit = { _, _ -> },
-    onReplyToStoryWithReference: ((story: StoryItem, replyText: String) -> Unit)? = null,
     onOpenVideoFeed: () -> Unit = {},
     onCreateStory: (() -> Unit)? = null,
-    onLoadMoreStories: () -> Unit = {},
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
-    pendingFollowRequestIds: Set<String> = emptySet(),
-    blockedUserIds: Set<String> = emptySet(),
-    isFollowGraphLoaded: Boolean = true,
-    hasMoreDiscoveryProfiles: Boolean = false,
-    onLoadMoreDiscoveryProfiles: () -> Unit = {},
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
     currentUserId: String = myProfile?.userId ?: "",
+    friendIds: Set<String> = emptySet(),
+    blockedUserIds: Set<String> = emptySet(),
     isFollowingUid: (String) -> Boolean = { false },
     isFollowerUid: (String) -> Boolean = { false },
     onToggleFollow: (PublicProfile) -> Unit = {},
@@ -292,7 +285,9 @@ fun HomeFeedScreen(
     onModeratorDeleteVideoPost: (reel: VideoPost, reason: String, details: String) -> Unit = { _, _, _ -> },
     onModeratorDeleteStory: (story: StoryItem, reason: String, details: String) -> Unit = { _, _, _ -> },
     onOpenActivity: () -> Unit = {},
-    onNavigateToInbox: () -> Unit = {}
+    onNavigateToInbox: () -> Unit = {},
+    isFeedVideoMuted: Boolean? = null,
+    onToggleFeedVideoMute: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -302,6 +297,11 @@ fun HomeFeedScreen(
     var dismissedSuggestedPostIds by remember { mutableStateOf(emptySet<String>()) }
     var showFeedFilterMenu by remember { mutableStateOf(false) }
     var activeStoryIndex by remember { mutableStateOf<Int?>(null) }
+    var localFeedVideoMuted by rememberSaveable { mutableStateOf(true) }
+    val effectiveFeedVideoMuted = isFeedVideoMuted ?: localFeedVideoMuted
+    val handleToggleFeedVideoMute: () -> Unit = onToggleFeedVideoMute ?: {
+        localFeedVideoMuted = !localFeedVideoMuted
+    }
     val orderedStories = remember(stories, currentUserId) {
         orderStoriesGroupedByAuthor(stories = stories, currentUserId = currentUserId)
     }
@@ -396,38 +396,28 @@ fun HomeFeedScreen(
         (if (others.isNotEmpty()) others else validReels).take(15)
     }
 
-    val suggestionPrefs = remember(context, currentUserId) {
-        context.getSharedPreferences("kindred_suggestion_preferences", Context.MODE_PRIVATE)
-    }
-    var dismissedSuggestionIds by remember(currentUserId) {
-        mutableStateOf(
-            suggestionPrefs.getStringSet("dismissed_$currentUserId", emptySet())
-                .orEmpty().toSet()
-        )
-    }
     val peopleToKnow = remember(
-        suggestedProfiles, candidates, currentUserId, isFollowingUid, isFollowGraphLoaded,
-        pendingFollowRequestIds, blockedUserIds, dismissedSuggestionIds
+        suggestedProfiles,
+        candidates,
+        isFollowingUid,
+        currentUserId,
+        friendIds,
+        blockedUserIds
     ) {
-        if (!isFollowGraphLoaded) emptyList() else
-        (if (suggestedProfiles.isNotEmpty()) suggestedProfiles else candidates)
+        val base = if (suggestedProfiles.isNotEmpty()) suggestedProfiles else candidates
+        base
             .filter { candidate ->
-                val uid = candidate.profile.userId.trim()
+                val uid = candidate.profile.userId
                 uid.isNotBlank() &&
                     uid != currentUserId &&
                     !isFollowingUid(uid) &&
-                    uid !in pendingFollowRequestIds &&
+                    uid !in friendIds &&
                     uid !in blockedUserIds &&
-                    uid !in dismissedSuggestionIds
+                    candidate.profile.discoverable &&
+                    !candidate.profile.suspended
             }
             .distinctBy { it.profile.userId }
             .take(20)
-    }
-
-    LaunchedEffect(peopleToKnow.size, suggestedProfiles.size, candidates.size, hasMoreDiscoveryProfiles) {
-        if (isFollowGraphLoaded && peopleToKnow.size < 12 && hasMoreDiscoveryProfiles) {
-            onLoadMoreDiscoveryProfiles()
-        }
     }
 
     LaunchedEffect(displayedTimelineItems, stories, profilesByUid) {
@@ -579,31 +569,15 @@ fun HomeFeedScreen(
                             .padding(vertical = 2.dp)
                             .testTag("kindred_home_logo")
                     ) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_kindred_emblem),
+                            contentDescription = "Kindred logo",
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(
-                                            Color(0xFF5B00F5),
-                                            Color(0xFFF000B8),
-                                            Color(0xFFFF7A00)
-                                        )
-                                    )
-                                )
-                                .border(0.5.dp, HomeCardBorderSubtle, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                                contentDescription = "Kindred logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(2.dp)
-                            )
-                        }
+                                .border(0.5.dp, HomeCardBorderSubtle, CircleShape)
+                        )
                         Text(
                             text = "Kindred",
                             style = MaterialTheme.typography.headlineMedium.copy(
@@ -809,33 +783,12 @@ fun HomeFeedScreen(
                             onPostVideoStoryWithResult = onPostVideoStoryWithResult,
                             onOpenVideoFeed = onOpenVideoFeed,
                             onCreateStory = onCreateStory,
-                            onLoadMoreStories = onLoadMoreStories,
                             onStatusMessage = onLocationError
                         )
                         HorizontalDivider(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                         )
-                    }
-
-                    if (peopleToKnow.isNotEmpty()) {
-                        item(key = "people_you_may_know_section") {
-                            SuggestedPeopleStrip(
-                                peopleToKnow = peopleToKnow,
-                                activeOnlineCount = activeOnlineCount,
-                                isFollowingUid = isFollowingUid,
-                                onDismissSuggestion = { uid ->
-                                    val updatedDismissed = dismissedSuggestionIds + uid
-                                    dismissedSuggestionIds = updatedDismissed
-                                    suggestionPrefs.edit()
-                                        .putStringSet("dismissed_$currentUserId", updatedDismissed)
-                                        .apply()
-                                },
-                                onOpenActiveUsers = onOpenActiveUsers,
-                                onOpenUserProfile = onOpenUserProfile,
-                                onToggleFollow = onToggleFollow
-                            )
-                        }
                     }
 
                     // Timeline Posts & Reels Stream
@@ -897,6 +850,18 @@ fun HomeFeedScreen(
                             }
                         }
 
+                        if (peopleToKnow.isNotEmpty()) {
+                            item(key = "people_you_may_know_section_empty") {
+                                SuggestedPeopleStrip(
+                                    peopleToKnow = peopleToKnow,
+                                    activeOnlineCount = activeOnlineCount,
+                                    isFollowingUid = isFollowingUid,
+                                    onOpenActiveUsers = onOpenActiveUsers,
+                                    onOpenUserProfile = onOpenUserProfile,
+                                    onToggleFollow = onToggleFollow
+                                )
+                            }
+                        }
                         }
                     } else {
                         itemsIndexed(visibleTimelineItems, key = { _, item -> item.key }) { index, item ->
@@ -932,23 +897,6 @@ fun HomeFeedScreen(
                                         onOpenComments = { activeCommentsPost = post },
                                         onDeletePost = { onDeleteFeedPost(post.id.ifBlank { post.postId }) },
                                         onOpenAuthor = { onOpenUserProfileById(post.userId) },
-                                        hasUnviewedStory = orderedStories.any { story ->
-                                            story.userId == post.userId &&
-                                                !story.isExpiredAt() &&
-                                                currentUserId !in story.viewerUids
-                                        },
-                                        onOpenStory = {
-                                            val authorStoryIndex = orderedStories.indexOfFirst { story ->
-                                                story.userId == post.userId && !story.isExpiredAt()
-                                            }
-                                            if (authorStoryIndex >= 0) activeStoryIndex = authorStoryIndex
-                                            else onOpenUserProfileById(post.userId)
-                                        },
-                                        onOpenMention = { username ->
-                                            profilesByUid.values.firstOrNull {
-                                                it.username.equals(username, ignoreCase = true)
-                                            }?.userId?.let(onOpenUserProfileById)
-                                        },
                                         onReportPost = {
                                             val candidate = candidates.firstOrNull { it.profile.userId == post.userId }
                                             if (candidate != null) {
@@ -960,6 +908,8 @@ fun HomeFeedScreen(
                                             onModeratorDeleteFeedPost(post, reason, details)
                                         },
                                         isVisibleForAutoPlay = (item.key == autoPlayVideoKey),
+                                        isMuted = effectiveFeedVideoMuted,
+                                        onToggleMute = handleToggleFeedVideoMute,
                                         observeComments = observeFeedComments,
                                         onToggleCommentLike = onToggleCommentLike
                                     )
@@ -1005,7 +955,9 @@ fun HomeFeedScreen(
                                         onModeratorDeleteReel = { reason, details ->
                                             onModeratorDeleteVideoPost(reel, reason, details)
                                         },
-                                        isVisibleForAutoPlay = (item.key == autoPlayVideoKey)
+                                        isVisibleForAutoPlay = (item.key == autoPlayVideoKey),
+                                        isMuted = effectiveFeedVideoMuted,
+                                        onToggleMute = handleToggleFeedVideoMute
                                     )
                                 }
                             }
@@ -1018,6 +970,16 @@ fun HomeFeedScreen(
                                         onOpenReel = { reel -> onOpenReelInVideoFeed(reel.id) },
                                         onSeeAllReels = onOpenVideoFeed,
                                         onOpenAuthor = onOpenUserProfileById
+                                    )
+                                }
+                                if (peopleToKnow.isNotEmpty()) {
+                                    SuggestedPeopleStrip(
+                                        peopleToKnow = peopleToKnow,
+                                        activeOnlineCount = activeOnlineCount,
+                                        isFollowingUid = isFollowingUid,
+                                        onOpenActiveUsers = onOpenActiveUsers,
+                                        onOpenUserProfile = onOpenUserProfile,
+                                        onToggleFollow = onToggleFollow
                                     )
                                 }
                             }
@@ -1123,9 +1085,6 @@ fun HomeFeedScreen(
             onDeleteStory = onDeleteStory,
             onOpenAuthorProfile = onOpenUserProfileById,
             onReplyToStory = onReplyToStory,
-            onReplyToStoryWithReference = onReplyToStoryWithReference,
-            onToggleStoryLike = onToggleStoryLike,
-            onReportStory = onReportStory,
             isModerator = isModerator,
             onModeratorDeleteStory = onModeratorDeleteStory,
             onDismiss = { activeStoryIndex = null }
@@ -1195,7 +1154,6 @@ private fun SuggestedPeopleStrip(
     peopleToKnow: List<DiscoveryCandidate>,
     activeOnlineCount: Int,
     isFollowingUid: (String) -> Boolean,
-    onDismissSuggestion: (String) -> Unit,
     onOpenActiveUsers: () -> Unit,
     onOpenUserProfile: (PublicProfile) -> Unit,
     onToggleFollow: (PublicProfile) -> Unit
@@ -1237,6 +1195,7 @@ private fun SuggestedPeopleStrip(
             items(peopleToKnow, key = { it.profile.userId }) { candidate ->
                 val person = candidate.profile
                 val flag = person.flagEmoji()
+                val isFollowingPerson = isFollowingUid(person.userId)
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA)),
@@ -1277,31 +1236,15 @@ private fun SuggestedPeopleStrip(
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        val followBtnLabel = if (isFollowingPerson) "Following" else "Follow"
+                        FilledTonalButton(
+                            onClick = { onToggleFollow(person) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("feed_add_friend_${person.userId}")
                         ) {
-                            FilledTonalButton(
-                                onClick = { onToggleFollow(person) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("feed_add_friend_${person.userId}")
-                            ) {
-                                Text("Follow", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
-                            IconButton(
-                                onClick = { onDismissSuggestion(person.userId) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss suggestion",
-                                    tint = HomeCardSecondaryInk,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                            Text(followBtnLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }
@@ -1535,7 +1478,9 @@ private fun HomeReelPostCard(
     onReportReel: () -> Unit = {},
     isModerator: Boolean = false,
     onModeratorDeleteReel: ((reason: String, details: String) -> Unit)? = null,
-    isVisibleForAutoPlay: Boolean = false
+    isVisibleForAutoPlay: Boolean = false,
+    isMuted: Boolean? = null,
+    onToggleMute: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1621,7 +1566,9 @@ private fun HomeReelPostCard(
         reel.mediaDataUrl?.trim()?.takeIf { com.example.data.CloudMediaStorageService.isRemoteHttpUrl(it) }
     }
     var userPaused by remember(reel.id) { mutableStateOf(false) }
-    var isMuted by remember(reel.id) { mutableStateOf(false) }
+    var localMuted by remember(reel.id) { mutableStateOf(true) }
+    val effectiveMuted = isMuted ?: localMuted
+    val handleToggleMute: () -> Unit = onToggleMute ?: { localMuted = !localMuted }
     var resolvedVideoFile by remember(reel.id) { mutableStateOf<File?>(null) }
     var streamFallbackRequested by remember(reel.id) { mutableStateOf(false) }
     var loadingVideo by remember(reel.id) { mutableStateOf(false) }
@@ -1711,7 +1658,7 @@ private fun HomeReelPostCard(
                     videoFile = file,
                     streamUri = activeStreamUri,
                     shouldPlay = playVideo,
-                    isMuted = isMuted,
+                    isMuted = effectiveMuted,
                     isActiveInViewport = isVisibleForAutoPlay,
                     onFirstFrameRendered = { isFirstFrameRendered = true },
                     onPlaybackError = {
@@ -1826,20 +1773,27 @@ private fun HomeReelPostCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
-                        onClick = { isMuted = !isMuted },
+                        onClick = handleToggleMute,
                         modifier = Modifier
-                            .size(36.dp)
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                            .size(48.dp)
+                            .testTag("home_reel_mute_${reel.id}")
                     ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute audio" else "Mute audio",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (effectiveMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (effectiveMuted) "Unmute audio" else "Mute audio",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
                     Box {

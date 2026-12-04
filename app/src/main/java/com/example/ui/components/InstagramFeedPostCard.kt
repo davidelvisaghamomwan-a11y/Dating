@@ -38,6 +38,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
@@ -49,8 +51,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -151,6 +151,8 @@ fun InstagramFeedPostCard(
     isModerator: Boolean = false,
     onModeratorDeletePost: ((reason: String, details: String) -> Unit)? = null,
     isVisibleForAutoPlay: Boolean = false,
+    isMuted: Boolean? = null,
+    onToggleMute: (() -> Unit)? = null,
     observeComments: ((String) -> Flow<List<FeedComment>>)? = null,
     onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
@@ -234,9 +236,11 @@ fun InstagramFeedPostCard(
         }
     }
 
-    // Video State: Prefetch video file immediately so it starts playing automatically on scroll into view
+    // Video State: Prefetch video file immediately so it starts playing muted on scroll into view
     var userPaused by remember(post.id) { mutableStateOf(false) }
-    var isMuted by remember(post.id) { mutableStateOf(false) }
+    var localMuted by remember(post.id) { mutableStateOf(true) }
+    val effectiveMuted = isMuted ?: localMuted
+    val handleToggleMute: () -> Unit = onToggleMute ?: { localMuted = !localMuted }
     var resolvedVideoFile by remember(post.id) { mutableStateOf<File?>(null) }
     var loadingVideo by remember(post.id) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(post.id) { mutableStateOf(false) }
@@ -545,7 +549,7 @@ fun InstagramFeedPostCard(
                         LoopingVideoPlayer(
                             videoFile = file,
                             shouldPlay = playVideo,
-                            isMuted = isMuted,
+                            isMuted = effectiveMuted,
                             isActiveInViewport = isVisibleForAutoPlay,
                             fitVideoToBounds = true,
                             onVideoSizeChanged = { width, height ->
@@ -629,19 +633,26 @@ fun InstagramFeedPostCard(
 
                     // Mute/Unmute audio control
                     IconButton(
-                        onClick = { isMuted = !isMuted },
+                        onClick = handleToggleMute,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                            .size(34.dp)
+                            .padding(3.dp)
+                            .size(48.dp)
+                            .testTag("feed_post_mute_${post.id}")
                     ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute audio" else "Mute audio",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (effectiveMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (effectiveMuted) "Unmute audio" else "Mute audio",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 

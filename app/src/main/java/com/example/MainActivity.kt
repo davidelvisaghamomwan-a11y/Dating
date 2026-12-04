@@ -14,8 +14,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,11 +86,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -107,6 +103,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -125,6 +122,7 @@ import com.example.notifications.KindredBackgroundService
 import com.example.notifications.KindredNotificationHelper
 import com.example.security.configureAppCheck
 import com.example.service.GeoHashMatchingService
+import com.example.model.DiscoveryCandidate
 import com.example.model.KindredMediaItem
 import com.example.model.MediaPickerMode
 import com.example.ui.components.CreatePostComposerSheet
@@ -267,29 +265,6 @@ class MainActivity : ComponentActivity() {
         pendingDeepLinkMatchId = runCatching { extractMatchDeepLink(intent) }.getOrNull()
         setContent {
             KindredTheme {
-                var showStartupSplash by rememberSaveable { mutableStateOf(true) }
-                LaunchedEffect(Unit) {
-                    delay(1_200L)
-                    showStartupSplash = false
-                }
-                if (showStartupSplash) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.White)
-                            .testTag("kindred_fullscreen_startup_splash"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_kindred_emblem),
-                            contentDescription = "Kindred logo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(8.dp)
-                        )
-                    }
-                } else {
                 val firebaseAuth = remember {
                     runCatching {
                         if (FirebaseApp.getApps(this@MainActivity).isEmpty()) {
@@ -335,7 +310,6 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                }
                 }
             }
         }
@@ -425,10 +399,6 @@ private fun MainKindredApp(
     val allPresenceState by viewModel.allPresenceState.collectAsStateWithLifecycle()
     val allFollowsState by viewModel.allFollowsState.collectAsStateWithLifecycle()
     val followingIdsState by viewModel.followingIdsState.collectAsStateWithLifecycle()
-    val pendingFollowRequestIdsState by viewModel.pendingFollowRequestIdsState.collectAsStateWithLifecycle()
-    val blockedUserIdsState by viewModel.blockedUserIdsState.collectAsStateWithLifecycle()
-    val hasMoreDiscoveryProfiles by viewModel.hasMoreDiscoveryProfiles.collectAsStateWithLifecycle()
-    val isFollowGraphLoaded by viewModel.followGraphLoadedState.collectAsStateWithLifecycle()
     val followerIdsState by viewModel.followerIdsState.collectAsStateWithLifecycle()
     val suggestedProfilesState by viewModel.suggestedProfilesState.collectAsStateWithLifecycle()
     val socialActivityState by viewModel.socialActivityState.collectAsStateWithLifecycle()
@@ -443,17 +413,14 @@ private fun MainKindredApp(
     val feedErrorMessage by viewModel.feedErrorMessage.collectAsStateWithLifecycle()
     val hasMoreFeedPosts by viewModel.hasMoreFeedPosts.collectAsStateWithLifecycle()
     val isLoadingMoreFeedPosts by viewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
-    val myProfileFeedPosts by remember(user.uid) {
-        viewModel.observeUserProfileFeedPosts(user.uid)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myShowcaseVideos by remember(user.uid) {
-        viewModel.observeMyProfileVideos(user.uid)
+        viewModel.observeUserVideos(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myHighlights by remember(user.uid) {
-        viewModel.observeMyProfileHighlights(user.uid)
+        viewModel.observeUserHighlights(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myStoryArchive by remember(user.uid) {
-        viewModel.observeMyStoryArchive(user.uid)
+        viewModel.observeUserStoriesArchive(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var showCreateChooserSheet by remember { mutableStateOf(false) }
     var showGlobalCreatePostSheet by remember { mutableStateOf(false) }
@@ -483,6 +450,7 @@ private fun MainKindredApp(
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val latestLocation by viewModel.latestLocation.collectAsStateWithLifecycle()
     var showSearchSheet by remember { mutableStateOf(false) }
+    var isFeedVideoMuted by remember { mutableStateOf(true) }
 
     val context = LocalContext.current
     val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
@@ -601,10 +569,6 @@ private fun MainKindredApp(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
-
-    LaunchedEffect(currentRoute) {
-        viewModel.setActiveScreen(currentRoute)
-    }
 
     DisposableEffect(lifecycleOwner, currentRoute, selectedMatchId) {
         fun syncForegroundMatch() {
@@ -731,7 +695,13 @@ private fun MainKindredApp(
         if (route == ROUTE_HOME && currentRoute == ROUTE_HOME) {
             viewModel.refreshFeed()
         }
-        navController.navigateToTopLevel(route)
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
     }
 
     LaunchedEffect(pendingDeepLinkMatchId) {
@@ -1023,7 +993,6 @@ private fun MainKindredApp(
                                             }
                                         },
                                         stories = activeStoriesState,
-                                        onLoadMoreStories = { viewModel.loadMoreStories() },
                                         onPostPhotoStory = { photoUrl, caption, onDone ->
                                             viewModel.postPhotoStory(photoUrl, caption, onDone)
                                         },
@@ -1038,18 +1007,6 @@ private fun MainKindredApp(
                                         },
                                         onMarkStoryViewed = { storyId ->
                                             viewModel.markStoryViewed(storyId)
-                                        },
-                                        onToggleStoryLike = { storyId, currentlyLiked ->
-                                            viewModel.toggleStoryLike(storyId, currentlyLiked)
-                                        },
-                                        onReportStory = { story ->
-                                            viewModel.reportUser(
-                                                reportedUid = story.userId,
-                                                displayName = story.authorName,
-                                                reason = "Inappropriate story content",
-                                                details = "Story ID: ${story.id}",
-                                                sourceSurface = "STORY"
-                                            )
                                         },
                                         onDeleteStory = { storyId ->
                                             viewModel.deleteStory(storyId)
@@ -1067,12 +1024,18 @@ private fun MainKindredApp(
                                         onCreateStory = {
                                             activeMediaPickerMode = MediaPickerMode.STORY
                                         },
-                                        suggestedProfiles = data.searchableProfiles,
-                                        pendingFollowRequestIds = pendingFollowRequestIdsState,
-                                        blockedUserIds = blockedUserIdsState,
-                                        isFollowGraphLoaded = isFollowGraphLoaded,
-                                        hasMoreDiscoveryProfiles = hasMoreDiscoveryProfiles,
-                                        onLoadMoreDiscoveryProfiles = { viewModel.loadMoreDiscoveryProfiles() },
+                                        suggestedProfiles = remember(suggestedProfilesState) {
+                                            suggestedProfilesState.map {
+                                                DiscoveryCandidate(
+                                                    profile = it.profile,
+                                                    distanceKm = it.distanceKm,
+                                                    sharedInterests = it.sharedInterests
+                                                )
+                                            }
+                                        },
+                                        friendIds = remember(data.matches) {
+                                            data.matches.map { it.partnerId }.filter { it.isNotBlank() }.toSet()
+                                        },
                                         feedPosts = feedPostsState,
                                         videoPosts = videoFeedState,
                                         currentUserId = viewModel.currentUserId,
@@ -1177,15 +1140,14 @@ private fun MainKindredApp(
                                         onReplyToStory = { authorUid, replyText ->
                                             viewModel.replyToStory(authorUid, replyText)
                                         },
-                                        onReplyToStoryWithReference = { story, replyText ->
-                                            viewModel.replyToStory(story.userId, replyText, story)
-                                        },
                                         onOpenActivity = {
                                             navigateToTab(ROUTE_ACTIVITY)
                                         },
                                         onNavigateToInbox = {
                                             navigateToTab(ROUTE_MATCHES)
-                                        }
+                                        },
+                                        isFeedVideoMuted = isFeedVideoMuted,
+                                        onToggleFeedVideoMute = { isFeedVideoMuted = !isFeedVideoMuted }
                                     )
                                 }
 
@@ -1194,6 +1156,9 @@ private fun MainKindredApp(
                                         currentUserId = viewModel.currentUserId,
                                         myProfile = data.myProfile,
                                         searchableProfiles = data.searchableProfiles,
+                                        friendIds = remember(data.matches) {
+                                            data.matches.map { it.partnerId }.filter { it.isNotBlank() }.toSet()
+                                        },
                                         feedPosts = feedPostsState,
                                         videoPosts = videoFeedState,
                                         profilesByUid = profilesByUid,
@@ -1205,7 +1170,6 @@ private fun MainKindredApp(
                                                 launchSingleTop = true
                                             }
                                         },
-                                        onLoadMoreDiscovery = { viewModel.loadMoreDiscoveryProfiles() },
                                         isFollowingUid = { uid -> uid in followingIdsState },
                                         onToggleFollow = { target ->
                                             viewModel.toggleFollow(target.userId)
@@ -1466,11 +1430,11 @@ private fun MainKindredApp(
                                 }
 
                                 composable(ROUTE_PROFILE) {
+                                    val myFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
+                                        feedPostsState.filter { it.userId == viewModel.currentUserId }
+                                    }
                                     val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
-                                    }
-                                    val myReels = remember(videoFeedState, viewModel.currentUserId) {
-                                        videoFeedState.filter { it.userId == viewModel.currentUserId }
                                     }
                                     val savedReels = remember(videoFeedState, viewModel.currentUserId) {
                                         videoFeedState.filter { viewModel.currentUserId in it.savedByUids }
@@ -1483,12 +1447,11 @@ private fun MainKindredApp(
                                         userEmail = viewModel.userEmail,
                                         defaultDisplayName = viewModel.defaultDisplayName,
                                         myProfile = data.myProfile,
-                                        myPosts = myProfileFeedPosts,
+                                        myPosts = myFeedPosts,
                                         savedPosts = savedFeedPosts,
                                         savedReels = savedReels,
                                         profilesByUid = profilesByUid,
                                         myVideos = myShowcaseVideos,
-                                        myReels = myReels,
                                         highlights = myHighlights,
                                         archivedStories = myStoryArchive,
                                         myActiveStories = myActiveStories,
@@ -1522,8 +1485,7 @@ private fun MainKindredApp(
                                             }
                                         },
                                         onOpenActivity = {
-                                            // Push on top of Profile so Back returns here, not Home.
-                                            navController.openProfileDashboard()
+                                            navigateToTab(ROUTE_ACTIVITY)
                                         },
                                         onOpenAdminDashboard = {
                                             navController.navigate(ROUTE_ADMIN_DASHBOARD) {
@@ -1808,17 +1770,14 @@ private fun MainKindredApp(
                                     val targetHighlights by remember(targetUid) {
                                         viewModel.observeUserHighlights(targetUid)
                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
-                                    val targetFollows by remember(targetUid) {
-                                        viewModel.observeFollowsForProfile(targetUid)
-                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
-                                    val targetFollowerIds = remember(targetFollows, targetUid) {
-                                        targetFollows
+                                    val targetFollowerIds = remember(allFollowsState, targetUid) {
+                                        allFollowsState
                                             .filter { it.followingUid == targetUid }
                                             .map { it.followerUid }
                                             .toSet()
                                     }
-                                    val targetFollowingIds = remember(targetFollows, targetUid) {
-                                        targetFollows
+                                    val targetFollowingIds = remember(allFollowsState, targetUid) {
+                                        allFollowsState
                                             .filter { it.followerUid == targetUid }
                                             .map { it.followingUid }
                                             .toSet()
@@ -1840,9 +1799,9 @@ private fun MainKindredApp(
                                     val isBlocked = remember(data.blockedUsers, targetUid) {
                                         data.blockedUsers.any { it.blockedUid == targetUid }
                                     }
-                                    val targetUserPosts by remember(targetUid) {
-                                         viewModel.observeUserProfileFeedPosts(targetUid)
-                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                    val targetUserPosts = remember(feedPostsState, targetUid) {
+                                        feedPostsState.filter { it.userId == targetUid }
+                                    }
                                     val targetUserReels = remember(videoFeedState, targetUid) {
                                         videoFeedState.filter { it.userId == targetUid }
                                     }
@@ -1905,12 +1864,7 @@ private fun MainKindredApp(
                                         onBlockUser = {
                                             viewModel.blockUser(
                                                 targetUserId = targetUid,
-                                                displayName = targetProfile.displayName,
-                                                onBlocked = {
-                                                    // Pop this profile destination; keep the exact
-                                                    // feed entry and its LazyListState underneath.
-                                                    navController.popBackStack()
-                                                }
+                                                displayName = targetProfile.displayName
                                             )
                                         },
                                         onUnblockUser = {
@@ -1983,7 +1937,6 @@ private fun MainKindredApp(
                                         onStatusMessage = { msg ->
                                             viewModel.postStatusMessage(msg)
                                         },
-                                        onLoadMore = { viewModel.loadMoreVideoFeed() },
                                         isFollowingUid = { uid -> uid in followingIdsState },
                                         onToggleFollow = { uid ->
                                             viewModel.toggleFollow(uid)
@@ -2027,11 +1980,6 @@ private fun MainKindredApp(
                                         currentUserId = viewModel.currentUserId,
                                         followerIds = followerIdsState,
                                         followingIds = followingIdsState,
-                                        pendingFollowRequestIds = pendingFollowRequestIdsState,
-                                        blockedUserIds = blockedUserIdsState,
-                                        isFollowGraphLoaded = isFollowGraphLoaded,
-                                        hasMoreDiscoveryProfiles = hasMoreDiscoveryProfiles,
-                                        onLoadMoreDiscoveryProfiles = { viewModel.loadMoreDiscoveryProfiles() },
                                         suggestedProfiles = suggestedList,
                                         profilesByUid = profilesByUid,
                                         initialTab = initialTab,
