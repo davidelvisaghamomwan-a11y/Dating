@@ -518,30 +518,45 @@ fun CreatePostComposerSheet(
 
 
                 if (isPublishing) {
-                    val pct = ((uploadProgress ?: 0f).coerceIn(0f, 1f) * 100).toInt()
+                    val hasMediaToUpload = preparedVideo != null || photoUrls.isNotEmpty()
+                    val progressFraction = (uploadProgress ?: 0f).coerceIn(0f, 1f)
+                    val pct = (progressFraction * 100).toInt()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("create_post_upload_progress"),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (uploadProgress != null) {
+                        if (hasMediaToUpload) {
+                            // Videos and photos both use the real byte-transfer progress from Cloudflare.
                             LinearProgressIndicator(
-                                progress = { uploadProgress.coerceIn(0f, 1f) },
+                                progress = { progressFraction },
                                 color = CoralRose,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("create_post_upload_progress_bar")
+                            )
+                            Text(
+                                text = if (preparedVideo != null) {
+                                    "Uploading video... $pct%"
+                                } else {
+                                    "Uploading photo... $pct%"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("create_post_upload_progress_label")
                             )
                         } else {
                             LinearProgressIndicator(
                                 color = CoralRose,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Text(
+                                text = "Sharing post...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text(
-                            text = if (pct > 0) "Uploading post media... $pct%" else "Sharing post...",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
