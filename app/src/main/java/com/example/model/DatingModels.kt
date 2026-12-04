@@ -576,11 +576,23 @@ data class FeedPost(
     val savedByUids: List<String> = emptyList(),
     val commentCount: Long = 0L,
     val commentsCount: Long = 0L,
+    // Legacy location fields are retained only for backwards-compatible decoding.
     val location: String = "",
+    val status: String = "ACTIVE",
+    val archivedAt: Timestamp? = null,
+    val purgeAt: Timestamp? = null,
     @get:PropertyName("isTestAccount") @field:PropertyName("isTestAccount") val isTestAccount: Boolean = false,
     val testCommunityId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
+    fun isArchivedAt(nowMs: Long = System.currentTimeMillis()): Boolean =
+        status == "ARCHIVED" && (purgeAt?.toDate()?.time ?: Long.MAX_VALUE) > nowMs
+
+    fun archiveDaysRemaining(nowMs: Long = System.currentTimeMillis()): Long {
+        val expiry = purgeAt?.toDate()?.time ?: return 30L
+        return ((expiry - nowMs).coerceAtLeast(0L) + 86_399_999L) / 86_400_000L
+    }
+
     fun allPhotoUrls(): List<String> {
         val list = buildList {
             mediaUrls.forEach { url ->
