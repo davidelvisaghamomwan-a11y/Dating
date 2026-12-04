@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,6 +79,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -239,7 +242,7 @@ fun ProfileScreen(
     val pronouns = myProfile?.pronouns.orEmpty().trim()
     val profileLink = myProfile?.profileLink.orEmpty().trim()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Posts, 1 = Reels, 2 = Saved
+    var selectedTab by rememberSaveable(currentUserId) { mutableIntStateOf(0) } // 0 = Posts, 1 = Reels, 2 = Saved
     var showAccountQuickMenu by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
@@ -293,6 +296,14 @@ fun ProfileScreen(
     }
 
     val postsCount = allGridEntries.size
+    val profileListState = rememberLazyListState()
+
+    // Keep a single ordered source for the vertical post stream opened from any profile tile.
+    val profileFeedPosts = remember(myPosts, savedPosts) {
+        (myPosts + savedPosts)
+            .distinctBy { it.id.ifBlank { it.postId } }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }
 
     Box(
         modifier = Modifier
@@ -301,10 +312,12 @@ fun ProfileScreen(
             .testTag("profile_screen")
     ) {
         LazyColumn(
+            state = profileListState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
-                .align(Alignment.TopCenter),
+                .align(Alignment.TopCenter)
+                .testTag("profile_unified_scroll"),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             // 1. Instagram Top Profile Header Bar: handle v   [+]  [=]
@@ -732,8 +745,13 @@ fun ProfileScreen(
             }
 
             // 7. Three-Tab Selector Bar: Grid (Posts) | Reels | Saved
-            item(key = "ig_profile_tabs") {
-                Column(modifier = Modifier.fillMaxWidth()) {
+            stickyHeader(key = "ig_profile_tabs") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                        .testTag("profile_sticky_tabs")
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -840,7 +858,9 @@ fun ProfileScreen(
                 val rows = activeEntries.chunked(3)
                 items(
                     count = rows.size,
-                    key = { rowIdx -> "grid_row_${selectedTab}_$rowIdx" }
+                    key = { rowIdx ->
+                        "grid_row_${selectedTab}_${rows[rowIdx].firstOrNull()?.key ?: rowIdx}"
+                    }
                 ) { rowIdx ->
                     val rowItems = rows[rowIdx]
                     Row(
@@ -938,11 +958,16 @@ fun ProfileScreen(
         }
     }
 
-    // Full Post Detail Dialog when tapping a tile in Posts / Reels / Saved grid
+    // Profile post stream: one vertical LazyColumn owns the complete post sequence.
+    // Its initial index is the tile the user tapped; the same list can then scroll both ways.
     selectedFeedPost?.let { opened ->
-        val livePost = (myPosts + savedPosts).firstOrNull { it.id == opened.id } ?: opened
-        val authorProfile = profilesByUid[livePost.userId]
-            ?: if (livePost.userId == currentUserId) myProfile else null
+        val selectedId = opened.id.ifBlank { opened.postId }
+        val initialPostIndex = profileFeedPosts.indexOfFirst {
+            it.id.ifBlank { it.postId } == selectedId
+        }.coerceAtLeast(0)
+        val postStreamState = rememberLazyListState(
+            initialFirstVisibleItemIndex = initialPostIndex
+        )
         Dialog(
             onDismissRequest = { selectedFeedPost = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -950,7 +975,8 @@ fun ProfileScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .testTag("profile_post_stream"),
                 color = MaterialTheme.colorScheme.background
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -978,40 +1004,51 @@ fun ProfileScreen(
                             containerColor = MaterialTheme.colorScheme.background
                         )
                     )
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        item(key = livePost.id) {
+                    LazyColumn(
+                        state = postStreamState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("profile_post_stream_scroll"),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items(
+                            items = profileFeedPosts,
+                            key = { post -> "profile_stream_${post.id.ifBlank { post.postId }}" },
+                            contentType = { post -> if (post.mediaType == "VIDEO") "video_post" else "photo_post" }
+                        ) { post ->
+                            val authorProfile = profilesByUid[post.userId]
+                                ?: if (post.userId == currentUserId) myProfile else null
                             InstagramFeedPostCard(
-                                post = livePost,
+                                post = post,
                                 authorProfile = authorProfile,
                                 currentUserId = currentUserId,
-                                isFollowing = isFollowingUid(livePost.userId),
+                                isFollowing = isFollowingUid(post.userId),
                                 onToggleFollow = {
                                     authorProfile?.let { onToggleFollow(it) }
                                 },
                                 resolveVideoFile = resolveFeedPostVideoFile,
                                 onToggleLike = {
-                                    val resolvedPostId = livePost.id.ifBlank { livePost.postId }
+                                    val resolvedPostId = post.id.ifBlank { post.postId }
                                     onToggleFeedPostLike(
                                         resolvedPostId,
-                                        currentUserId in livePost.likedByUids
+                                        currentUserId in post.likedByUids
                                     )
                                 },
                                 onToggleSave = {
-                                    val resolvedPostId = livePost.id.ifBlank { livePost.postId }
+                                    val resolvedPostId = post.id.ifBlank { post.postId }
                                     onToggleFeedPostSave(
                                         resolvedPostId,
-                                        currentUserId in livePost.savedByUids
+                                        currentUserId in post.savedByUids
                                     )
                                 },
-                                onOpenComments = { activeCommentsPost = livePost },
+                                onOpenComments = { activeCommentsPost = post },
                                 onDeletePost = {
-                                    onDeleteFeedPost(livePost.id.ifBlank { livePost.postId })
-                                    selectedFeedPost = null
+                                    onDeleteFeedPost(post.id.ifBlank { post.postId })
                                 },
                                 onOpenAuthor = {
-                                    if (livePost.userId != currentUserId) {
+                                    if (post.userId != currentUserId) {
                                         selectedFeedPost = null
-                                        onOpenUserProfile(livePost.userId)
+                                        onOpenUserProfile(post.userId)
                                     }
                                 },
                                 isVisibleForAutoPlay = true,
