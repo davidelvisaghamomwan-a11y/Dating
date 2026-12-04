@@ -243,7 +243,7 @@ fun HomeFeedScreen(
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
     pendingFollowRequestIds: Set<String> = emptySet(),
     blockedUserIds: Set<String> = emptySet(),
-    isFollowGraphLoaded: Boolean = false,
+    isFollowGraphLoaded: Boolean = true,
     hasMoreDiscoveryProfiles: Boolean = false,
     onLoadMoreDiscoveryProfiles: () -> Unit = {},
     feedPosts: List<FeedPost> = emptyList(),
