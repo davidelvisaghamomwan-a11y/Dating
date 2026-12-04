@@ -38,6 +38,7 @@ class MessagingInboxAndChatUiTest {
         val partner1 = PublicProfile(
             userId = "partner_1",
             displayName = "Sienna Miller",
+            username = "siennamiller",
             age = 26,
             cityLabel = "London",
             country = "United Kingdom"
@@ -45,6 +46,7 @@ class MessagingInboxAndChatUiTest {
         val partner2 = PublicProfile(
             userId = "partner_2",
             displayName = "Marcus Vance",
+            username = "marcusvance",
             age = 28,
             cityLabel = "Paris",
             country = "France"
@@ -94,7 +96,8 @@ class MessagingInboxAndChatUiTest {
 
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("inbox_filter_unread").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_active_now").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_username_partner_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("match_card_match_2").assertIsDisplayed()
 
