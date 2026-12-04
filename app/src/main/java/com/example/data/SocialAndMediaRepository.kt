@@ -547,18 +547,26 @@ class SocialAndMediaRepository(
 
     fun observeAllFollows(viewerUid: String): Flow<List<FollowRecord>> {
         if (viewerUid.isBlank()) return flowOf(emptyList())
-        return flow {
-            emitAll(
-                db.collection("follows")
-                    .snapshots()
-                    .map { snap ->
-                        FirestoreReadMonitor.recordSnapshot("follows", snap)
-                        snap.toObjectsSafe<FollowRecord>()
-                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                    }
-                    .catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
-            )
-        }
+        // The app only needs the signed-in user's incoming and outgoing edges. Listening to the
+        // entire social graph made every client download unrelated users' follow records.
+        val outgoing = db.collection("follows")
+            .whereEqualTo("followerUid", viewerUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("follows_outgoing", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        val incoming = db.collection("follows")
+            .whereEqualTo("followingUid", viewerUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("follows_incoming", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        return combine(outgoing, incoming) { sent, received ->
+            (sent + received).distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }.catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
     }
 
     suspend fun followUser(
