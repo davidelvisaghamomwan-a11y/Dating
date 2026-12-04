@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.CoralRose
 import com.example.util.MediaImageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -208,6 +209,7 @@ object KindredPhotoFilterProcessor {
     }
 }
 
+@OptIn(kotlin.ExperimentalStdlibApi::class)
 @Composable
 fun KindredPhotoEditor(
     photos: List<String>,
