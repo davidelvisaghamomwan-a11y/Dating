@@ -465,6 +465,7 @@ fun StoryViewerDialog(
         mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex))
     }
     val safeActiveIndex = activeIndex.coerceIn(0, stories.lastIndex)
+    var mutedStoryAuthorIds by remember { mutableStateOf(emptySet<String>()) }
     val story = stories[safeActiveIndex]
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
     val isStoryLiked = currentUserId in story.likedByUids
@@ -494,7 +495,7 @@ fun StoryViewerDialog(
 
     var isHeldPaused by remember { mutableStateOf(false) }
     var showStoryOptions by remember(story.id) { mutableStateOf(false) }
-    var isStoryMutedForSession by remember { mutableStateOf(false) }
+    val isStoryMutedForSession = story.userId in mutedStoryAuthorIds
     var isReplyFocused by remember(story.id) { mutableStateOf(false) }
     var showDeleteConfirm by remember(story.id) { mutableStateOf(false) }
     var showModeratorDeleteDialog by remember(story.id) { mutableStateOf(false) }
@@ -518,6 +519,13 @@ fun StoryViewerDialog(
     val scope = rememberCoroutineScope()
     var floatingReactions by remember { mutableStateOf<List<FloatingStoryReaction>>(emptyList()) }
     val quickReactionEmojis = remember { listOf("❤️", "🔥", "😂", "😮", "😢", "👏") }
+
+    LaunchedEffect(safeActiveIndex, mutedStoryAuthorIds) {
+        if (story.userId in mutedStoryAuthorIds) {
+            val nextIndex = (authorBlockEnd + 1..stories.lastIndex).firstOrNull { stories[it].userId !in mutedStoryAuthorIds }
+            if (nextIndex != null) activeIndex = nextIndex else onDismiss()
+        }
+    }
 
     LaunchedEffect(feedbackPillMessage) {
         if (feedbackPillMessage != null) {
@@ -741,9 +749,9 @@ fun StoryViewerDialog(
                                     })
                                     DropdownMenuItem(text = { Text(if (isStoryMutedForSession) "Unmute stories" else "Mute stories") }, onClick = {
                                         showStoryOptions = false
-                                        isStoryMutedForSession = !isStoryMutedForSession
-                                        feedbackPillMessage = if (isStoryMutedForSession) "Stories muted for this session" else "Stories unmuted"
-                                        if (isStoryMutedForSession && authorBlockEnd < stories.lastIndex) activeIndex = authorBlockEnd + 1
+                                        mutedStoryAuthorIds = if (isStoryMutedForSession) mutedStoryAuthorIds - story.userId else mutedStoryAuthorIds + story.userId
+                                        feedbackPillMessage = if (!isStoryMutedForSession) "Stories muted for this session" else "Stories unmuted"
+                                        if (!isStoryMutedForSession && authorBlockEnd < stories.lastIndex) activeIndex = authorBlockEnd + 1
                                     })
                                     DropdownMenuItem(text = { Text("Copy story ID") }, onClick = {
                                         showStoryOptions = false
