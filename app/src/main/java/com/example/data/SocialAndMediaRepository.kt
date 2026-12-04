@@ -2609,6 +2609,7 @@ class SocialAndMediaRepository(
             }
             val restoredData = (archiveSnap.data() ?: emptyMap()).toMutableMap()
             restoredData.remove("status")
+            restoredData.remove("postId")
             restoredData.remove("archivedAt")
             restoredData.remove("purgeAt")
             val postRef = db.collection("feedPosts").document(id)
