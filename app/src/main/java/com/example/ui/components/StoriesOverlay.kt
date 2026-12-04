@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -74,6 +75,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -214,6 +216,7 @@ fun StoriesTrayRow(
      * stays reachable so the tray works on its own (e.g. in previews and tests).
      */
     onCreateStory: (() -> Unit)? = null,
+    onLoadMoreStories: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showCreateStoryStudio by remember { mutableStateOf(false) }
@@ -257,7 +260,19 @@ fun StoriesTrayRow(
         }.sortedBy { it.allViewed }
     }
 
+    val storiesListState = rememberLazyListState()
+    LaunchedEffect(storiesListState, otherStoryAuthors.size) {
+        snapshotFlow {
+            val lastVisible = storiesListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = storiesListState.layoutInfo.totalItemsCount
+            lastVisible to total
+        }.collect { (lastVisible, total) ->
+            if (total > 1 && lastVisible >= total - 3) onLoadMoreStories()
+        }
+    }
+
     LazyRow(
+        state = storiesListState,
         modifier = modifier
             .fillMaxWidth()
             .testTag("stories_tray_row"),
