@@ -916,6 +916,21 @@ class KindredViewModel(
 
     // --- 24h Stories & Video Feed ---
 
+    val hasMoreStories: StateFlow<Boolean> = socialRepo.hasMoreStories
+    val isLoadingMoreStories: StateFlow<Boolean> = socialRepo.isLoadingMoreStories
+    val hasMoreVideoFeed: StateFlow<Boolean> = socialRepo.hasMoreVideoFeed
+    val isLoadingMoreVideoFeed: StateFlow<Boolean> = socialRepo.isLoadingMoreVideoFeed
+
+    fun loadMoreStories() {
+        if (currentUserId.isBlank() || !hasMoreStories.value || isLoadingMoreStories.value) return
+        viewModelScope.launch { socialRepo.loadMoreActiveStories(currentUserId) }
+    }
+
+    fun loadMoreVideoFeed() {
+        if (currentUserId.isBlank() || !hasMoreVideoFeed.value || isLoadingMoreVideoFeed.value) return
+        viewModelScope.launch { socialRepo.loadMoreVideoFeed(currentUserId) }
+    }
+
     private val _pendingDeletedStoryIds = MutableStateFlow<Set<String>>(emptySet())
     private val _pendingDeletedVideoPostIds = MutableStateFlow<Set<String>>(emptySet())
     private val _pendingDeletedProfileVideoIds = MutableStateFlow<Set<String>>(emptySet())
