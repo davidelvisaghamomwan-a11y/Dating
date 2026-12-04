@@ -64,6 +64,8 @@ fun FriendsHubScreen(
     followingIds: Set<String>,
     pendingFollowRequestIds: Set<String> = emptySet(),
     blockedUserIds: Set<String> = emptySet(),
+    hasMoreDiscoveryProfiles: Boolean = false,
+    onLoadMoreDiscoveryProfiles: () -> Unit = {},
     suggestedProfiles: List<PublicProfile>,
     profilesByUid: Map<String, PublicProfile>,
     initialTab: Int = 0,
@@ -108,6 +110,14 @@ fun FriendsHubScreen(
                 uid !in followingIds && uid !in pendingFollowRequestIds &&
                 uid !in blockedUserIds && uid !in dismissedSuggestionIds
         }.distinctBy { it.userId }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(
+        selectedTab, filteredSuggested.size, suggestedProfiles.size, hasMoreDiscoveryProfiles
+    ) {
+        if (selectedTab == 2 && filteredSuggested.size < 12 && hasMoreDiscoveryProfiles) {
+            onLoadMoreDiscoveryProfiles()
+        }
     }
 
     Scaffold(
