@@ -412,13 +412,13 @@ private fun MainKindredApp(
     val hasMoreFeedPosts by viewModel.hasMoreFeedPosts.collectAsStateWithLifecycle()
     val isLoadingMoreFeedPosts by viewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
     val myShowcaseVideos by remember(user.uid) {
-        viewModel.observeUserVideos(user.uid)
+        viewModel.observeMyProfileVideos(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myHighlights by remember(user.uid) {
-        viewModel.observeUserHighlights(user.uid)
+        viewModel.observeMyProfileHighlights(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myStoryArchive by remember(user.uid) {
-        viewModel.observeUserStoriesArchive(user.uid)
+        viewModel.observeMyStoryArchive(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var showCreateChooserSheet by remember { mutableStateOf(false) }
     var showGlobalCreatePostSheet by remember { mutableStateOf(false) }
