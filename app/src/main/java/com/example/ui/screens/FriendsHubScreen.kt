@@ -243,9 +243,10 @@ fun FriendsHubScreen(
                                         onMessageProfile = { onMessageProfile(person) },
                                         onPrimaryAction = { onToggleFollow(person.userId) },
                                         onSecondaryRemove = {
-                                            dismissedSuggestionIds = dismissedSuggestionIds + person.userId
+                                            val updatedDismissed = dismissedSuggestionIds + person.userId
+                                            dismissedSuggestionIds = updatedDismissed
                                             suggestionPrefs.edit()
-                                                .putStringSet("dismissed_$currentUserId", dismissedSuggestionIds)
+                                                .putStringSet("dismissed_$currentUserId", updatedDismissed)
                                                 .apply()
                                         },
                                         primaryTestTag = "suggested_follow_btn_${person.userId}"
