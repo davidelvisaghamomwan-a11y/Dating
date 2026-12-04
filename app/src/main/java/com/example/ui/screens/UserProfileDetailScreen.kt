@@ -339,7 +339,7 @@ fun UserProfileDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (profile.isVerified) {
+                        if (profile.isVerified || profile.verifiedTier == "MODERATOR_VERIFIED") {
                             VerifiedBadgeIcon(
                                 size = 18.dp,
                                 modifier = Modifier.testTag("user_detail_header_verified_badge")
@@ -461,7 +461,7 @@ fun UserProfileDetailScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
-                            if (profile.isVerified) {
+                            if (profile.isVerified || profile.verifiedTier == "MODERATOR_VERIFIED") {
                                 VerifiedBadgeIcon(
                                     size = 16.dp,
                                     modifier = Modifier.testTag("user_detail_name_verified_badge")
