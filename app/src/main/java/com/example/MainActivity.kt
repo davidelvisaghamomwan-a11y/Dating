@@ -1823,6 +1823,8 @@ private fun MainKindredApp(
                                     UserProfileDetailScreen(
                                         profile = targetProfile,
                                         currentUserId = viewModel.currentUserId,
+                                        myProfile = data.myProfile,
+                                        profilesByUid = profilesByUid,
                                         videos = targetVideos,
                                         followerIds = targetFollowerIds,
                                         followingIds = targetFollowingIds,
@@ -1894,6 +1896,39 @@ private fun MainKindredApp(
                                         userPosts = targetUserPosts,
                                         userReels = targetUserReels,
                                         isModerator = isAdminUser,
+                                        onOpenReelInVideoFeed = { reelId ->
+                                            initialReelIdForVideoFeed = reelId
+                                            navController.navigate(ROUTE_VIDEO_FEED) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenUserProfile = { uid ->
+                                            openUserProfileRoute(uid)
+                                        },
+                                        onToggleFeedPostLike = { postId, currentlyLiked ->
+                                            viewModel.toggleFeedPostLike(postId, currentlyLiked)
+                                        },
+                                        onToggleFeedPostSave = { postId, currentlySaved ->
+                                            viewModel.toggleFeedPostSave(postId, currentlySaved)
+                                        },
+                                        observeFeedComments = { postId ->
+                                            viewModel.observeFeedComments(postId)
+                                        },
+                                        onAddFeedPostComment = { postId, text, replyTo, onDone ->
+                                            viewModel.addFeedPostComment(postId, text, replyTo, onDone)
+                                        },
+                                        onDeleteFeedPostComment = { postId, commentId ->
+                                            viewModel.deleteFeedPostComment(postId, commentId)
+                                        },
+                                        onToggleCommentLike = { postId, commentId, currentlyLiked ->
+                                            viewModel.toggleCommentLike(postId, commentId, currentlyLiked)
+                                        },
+                                        onDeleteFeedPost = { postId ->
+                                            viewModel.deleteFeedPost(postId)
+                                        },
+                                        resolveFeedPostVideoFile = { post ->
+                                            viewModel.resolveFeedPostVideoFile(context, post)
+                                        },
                                         onStatusMessage = { msg -> viewModel.postStatusMessage(msg) }
                                     )
                                 }

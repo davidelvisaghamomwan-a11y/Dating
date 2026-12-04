@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import com.example.model.FeedComment
 import com.example.model.FeedPost
 import com.example.model.ProfileVideoItem
 import com.example.model.PublicProfile
@@ -107,14 +109,19 @@ import com.example.model.VisibilityLevel
 import com.example.ui.components.HighlightViewerDialog
 import com.example.ui.components.PartnerPhotoGalleryDialog
 import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.ProfilePostStreamDialog
 import com.example.ui.components.ReportUserDialog
+import com.example.ui.components.ShowcaseVideoPlayerDialog
 import com.example.ui.components.VerifiedBadgeIcon
+import com.example.ui.components.WarmProfileGridThumbnailsEffect
 import com.example.ui.theme.CoralRose
 import com.example.util.CountryFlagHelper
 import com.example.util.PresenceUtils
 import com.example.util.ProfileCompletionUtils
 import com.example.util.MediaImageHelper
 import com.example.util.VideoClipHelper
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 
 private val KindredActionBlue = Color(0xFF0095F6)
@@ -125,11 +132,13 @@ private val StoryRingColors = listOf(
     Color(0xFFFBAA47)
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun UserProfileDetailScreen(
     profile: PublicProfile,
     currentUserId: String,
+    myProfile: PublicProfile? = null,
+    profilesByUid: Map<String, PublicProfile> = emptyMap(),
     videos: List<ProfileVideoItem> = emptyList(),
     followerIds: Set<String> = emptySet(),
     followingIds: Set<String> = emptySet(),
@@ -158,6 +167,16 @@ fun UserProfileDetailScreen(
     userPosts: List<FeedPost> = emptyList(),
     userReels: List<VideoPost> = emptyList(),
     isModerator: Boolean = false,
+    onOpenReelInVideoFeed: (String) -> Unit = {},
+    onOpenUserProfile: (String) -> Unit = { _ -> },
+    onToggleFeedPostLike: (postId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
+    onToggleFeedPostSave: (postId: String, currentlySaved: Boolean) -> Unit = { _, _ -> },
+    observeFeedComments: (postId: String) -> Flow<List<FeedComment>> = { flowOf(emptyList()) },
+    onAddFeedPostComment: (postId: String, text: String, replyTo: FeedComment?, onDone: () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onDeleteFeedPostComment: (postId: String, commentId: String) -> Unit = { _, _ -> },
+    onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
+    onDeleteFeedPost: (postId: String) -> Unit = {},
+    resolveFeedPostVideoFile: suspend (FeedPost) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     onStatusMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -202,11 +221,28 @@ fun UserProfileDetailScreen(
     val profileListState = rememberLazyListState()
     var selectedTabIndex by remember(profile.userId) { mutableIntStateOf(0) }
     var galleryInitialIndex by remember(profile.userId) { mutableStateOf<Int?>(null) }
+    var selectedFeedPost by remember(profile.userId) { mutableStateOf<FeedPost?>(null) }
+    var selectedShowcaseVideo by remember(profile.userId) { mutableStateOf<ProfileVideoItem?>(null) }
 
     LaunchedEffect(profile.userId) {
         profileListState.scrollToItem(0)
         selectedTabIndex = 0
         galleryInitialIndex = null
+        selectedFeedPost = null
+        selectedShowcaseVideo = null
+    }
+    LaunchedEffect(userPosts, selectedFeedPost?.id) {
+        val opened = selectedFeedPost ?: return@LaunchedEffect
+        val openedId = opened.id.ifBlank { opened.postId }
+        if (userPosts.none { it.id.ifBlank { it.postId } == openedId }) {
+            selectedFeedPost = null
+        }
+    }
+    LaunchedEffect(visibleVideos, selectedShowcaseVideo?.id) {
+        val openedId = selectedShowcaseVideo?.id ?: return@LaunchedEffect
+        if (visibleVideos.none { it.id == openedId }) {
+            selectedShowcaseVideo = null
+        }
     }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
 
@@ -228,27 +264,77 @@ fun UserProfileDetailScreen(
 
     val displayHighlights = remember(highlights) { highlights }
 
-    // Grid items for Tab 0 (Posts & showcase videos only — never legacy profile-photo arrays)
-    val gridItems = remember(userPosts, visibleVideos) {
-        if (userPosts.isNotEmpty()) {
-            userPosts.map { ProfileGridEntry.PostEntry(it) }
+    // Grid items for Tab 0 matching ProfileScreen: newest-first combined Posts & showcase videos.
+    val gridItems = remember(userPosts, visibleVideos, canSeePhotos, canSeeVideos) {
+        buildList {
+            if (canSeePhotos) {
+                addAll(
+                    userPosts
+                        .filter { it.mediaType != "VIDEO" || canSeeVideos }
+                        .map { ProfileGridEntry.PostEntry(it) }
+                )
+            }
+            if (canSeeVideos) {
+                addAll(visibleVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) })
+            }
+        }
+            .distinctBy { it.key }
+            .sortedByDescending { it.sortTimestamp }
+    }
+
+    // Grid items for Tab 1 (Reels) sorted newest-first like ProfileScreen.
+    val reelItems = remember(userPosts, userReels, visibleVideos, canSeeVideos) {
+        if (!canSeeVideos) {
+            emptyList()
         } else {
-            visibleVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) }
+            (userPosts.filter { it.mediaType == "VIDEO" }.map { ProfileGridEntry.PostEntry(it) } +
+                visibleVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) } +
+                userReels.map { ProfileGridEntry.ReelEntry(it) })
+                .distinctBy { it.key }
+                .sortedByDescending { it.sortTimestamp }
         }
     }
 
-    // Grid items for Tab 1 (Reels)
-    val reelItems = remember(userReels, visibleVideos) {
-        if (userReels.isNotEmpty()) {
-            userReels.map { ProfileGridEntry.ReelEntry(it) }
+    // Grid items for Tab 2 (Photo posts only) sorted newest-first.
+    val taggedPhotoItems = remember(userPosts, canSeePhotos) {
+        if (!canSeePhotos) {
+            emptyList()
         } else {
-            visibleVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) }
+            userPosts
+                .filter { it.mediaType != "VIDEO" }
+                .map { ProfileGridEntry.PostEntry(it) }
+                .distinctBy { it.key }
+                .sortedByDescending { it.sortTimestamp }
         }
     }
 
-    val totalPostsCount = remember(userPosts, reelItems) {
-        userPosts.size + reelItems.size
+    val currentItems = when (selectedTabIndex) {
+        1 -> reelItems
+        2 -> taggedPhotoItems
+        else -> gridItems
     }
+
+    // Ordered post sequence for vertical post stream when tapping any photo/video post tile.
+    val userAlbumFeedPosts = remember(userPosts, selectedTabIndex, canSeePhotos, canSeeVideos) {
+        userPosts
+            .filter { post ->
+                when (selectedTabIndex) {
+                    1 -> canSeeVideos && post.mediaType == "VIDEO"
+                    2 -> canSeePhotos && post.mediaType != "VIDEO"
+                    else -> canSeePhotos && (post.mediaType != "VIDEO" || canSeeVideos)
+                }
+            }
+            .distinctBy { it.id.ifBlank { it.postId } }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }
+
+    WarmProfileGridThumbnailsEffect(
+        activeEntries = currentItems,
+        listState = profileListState,
+        headerItemCount = if (displayHighlights.isNotEmpty()) 3 else 2
+    )
+
+    val totalPostsCount = gridItems.size
 
     val followersDisplay = remember(followerIds) {
         val count = followerIds.size
@@ -353,15 +439,21 @@ fun UserProfileDetailScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
-            state = profileListState,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .navigationBarsPadding()
-                .testTag("user_profile_detail_screen"),
-            contentPadding = PaddingValues(bottom = 32.dp)
         ) {
+            LazyColumn(
+                state = profileListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp)
+                    .align(Alignment.TopCenter)
+                    .testTag("user_profile_detail_screen"),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
             // Profile Header Row (Avatar + 3 Stat Columns)
             item {
                 Column(
@@ -674,70 +766,55 @@ fun UserProfileDetailScreen(
                 }
             }
 
-            // Tabs: Posts (Grid), Reels, Tagged (Screenshot 1)
-            item {
-                TabRow(
-                    selectedTabIndex = selectedTabIndex,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.onBackground,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTabIndex]),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            height = 1.5.dp
+            // Sticky Tabs: Posts (Grid) | Reels | Photos (matching ProfileScreen)
+            stickyHeader(key = "user_detail_profile_tabs") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                        .testTag("user_detail_sticky_tabs")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfileGridTabItem(
+                            selected = selectedTabIndex == 0,
+                            icon = if (selectedTabIndex == 0) Icons.Filled.GridOn else Icons.Outlined.GridOn,
+                            contentDescription = "Posts",
+                            onClick = { selectedTabIndex = 0 },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("user_detail_tab_posts")
                         )
-                    },
-                    divider = {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 0.5.dp
+                        ProfileGridTabItem(
+                            selected = selectedTabIndex == 1,
+                            icon = if (selectedTabIndex == 1) Icons.Filled.Movie else Icons.Outlined.Movie,
+                            contentDescription = "Reels",
+                            onClick = { selectedTabIndex = 1 },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("user_detail_tab_reels")
+                        )
+                        ProfileGridTabItem(
+                            selected = selectedTabIndex == 2,
+                            icon = if (selectedTabIndex == 2) Icons.Filled.AccountBox else Icons.Outlined.AccountBox,
+                            contentDescription = "Tagged",
+                            onClick = { selectedTabIndex = 2 },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("user_detail_tab_tagged")
                         )
                     }
-                ) {
-                    Tab(
-                        selected = selectedTabIndex == 0,
-                        onClick = { selectedTabIndex = 0 },
-                        icon = {
-                            Icon(
-                                imageVector = if (selectedTabIndex == 0) Icons.Filled.GridOn else Icons.Outlined.GridOn,
-                                contentDescription = "Posts",
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTabIndex == 1,
-                        onClick = { selectedTabIndex = 1 },
-                        icon = {
-                            Icon(
-                                imageVector = if (selectedTabIndex == 1) Icons.Filled.Movie else Icons.Outlined.Movie,
-                                contentDescription = "Reels",
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTabIndex == 2,
-                        onClick = { selectedTabIndex = 2 },
-                        icon = {
-                            Icon(
-                                imageVector = if (selectedTabIndex == 2) Icons.Filled.AccountBox else Icons.Outlined.AccountBox,
-                                contentDescription = "Tagged",
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
                 }
             }
 
-            // 3-Column Grid content
-            val currentItems = when (selectedTabIndex) {
-                0 -> gridItems
-                1 -> reelItems
-                else -> gridItems.filter { it !is ProfileGridEntry.PostEntry || it.post.mediaType != "VIDEO" }
-            }
-
-            if (!canSeePhotos && selectedTabIndex == 0) {
+            // 3-Column Grid content (matching ProfileScreen arrangement & vertical post stream)
+            if (!canSeePhotos && (selectedTabIndex == 0 || selectedTabIndex == 2)) {
                 item {
                     Box(modifier = Modifier.padding(24.dp)) {
                         PrivateSectionNotice(level = profile.photosVisibility, label = "Photos")
@@ -784,6 +861,7 @@ fun UserProfileDetailScreen(
                 val chunkedRows = currentItems.chunked(3)
                 items(
                     count = chunkedRows.size,
+                    contentType = { "profile_grid_row" },
                     key = { rowIndex ->
                         "user_profile_grid_${profile.userId}_${selectedTabIndex}_${chunkedRows[rowIndex].firstOrNull()?.key ?: rowIndex}"
                     }
@@ -808,22 +886,11 @@ fun UserProfileDetailScreen(
                                     entry = item,
                                     aspectRatio = if (selectedTabIndex == 1) 9f / 16f else 1f,
                                     onClick = {
-                                        val totalMedia = galleryPhotos.size + visibleVideos.size
-                                        if (totalMedia > 0) {
-                                            val clickedIdx = when (item) {
-                                                is ProfileGridEntry.PostEntry -> {
-                                                    val firstUrl = item.post.allPhotoUrls().firstOrNull()
-                                                    val postIndex = if (firstUrl != null) galleryPhotos.indexOf(firstUrl) else -1
-                                                    if (postIndex >= 0) postIndex else (rIdx * 3 + colIdx)
-                                                }
-                                                is ProfileGridEntry.ShowcaseVideoEntry -> {
-                                                    val videoIndex = visibleVideos.indexOfFirst { it.id == item.video.id }.coerceAtLeast(0)
-                                                    galleryPhotos.size + videoIndex
-                                                }
-                                                is ProfileGridEntry.ReelEntry,
-                                                is ProfileGridEntry.SavedReelEntry -> rIdx * 3 + colIdx
-                                            }
-                                            galleryInitialIndex = clickedIdx.coerceIn(0, totalMedia - 1)
+                                        when (item) {
+                                            is ProfileGridEntry.PostEntry -> selectedFeedPost = item.post
+                                            is ProfileGridEntry.ShowcaseVideoEntry -> selectedShowcaseVideo = item.video
+                                            is ProfileGridEntry.ReelEntry -> onOpenReelInVideoFeed(item.reel.id)
+                                            is ProfileGridEntry.SavedReelEntry -> onOpenReelInVideoFeed(item.reel.id)
                                         }
                                     },
                                     modifier = Modifier
@@ -835,6 +902,7 @@ fun UserProfileDetailScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -1086,7 +1154,55 @@ fun UserProfileDetailScreen(
         }
     }
 
-    // Photo Gallery Dialog when photo/video is tapped
+    // Vertical post stream matching own-profile album scroll & card interactions.
+    selectedFeedPost?.let { opened ->
+        ProfilePostStreamDialog(
+            title = when (selectedTabIndex) {
+                1 -> "Reels"
+                2 -> "Photos"
+                else -> "Posts"
+            },
+            openedPost = opened,
+            posts = userAlbumFeedPosts,
+            currentUserId = currentUserId,
+            myProfile = myProfile,
+            profilesByUid = profilesByUid,
+            fallbackAuthorProfile = profile,
+            isFollowingUid = { uid -> uid == profile.userId && isFollowing },
+            onToggleFollow = { target ->
+                if (target.userId == profile.userId) {
+                    onToggleFollow()
+                }
+            },
+            resolveFeedPostVideoFile = resolveFeedPostVideoFile,
+            onToggleLike = onToggleFeedPostLike,
+            onToggleSave = onToggleFeedPostSave,
+            observeComments = observeFeedComments,
+            onAddComment = onAddFeedPostComment,
+            onDeleteComment = onDeleteFeedPostComment,
+            onToggleCommentLike = onToggleCommentLike,
+            onDeletePost = onDeleteFeedPost,
+            onOpenAuthor = { uid ->
+                if (uid != currentUserId && uid != profile.userId) {
+                    selectedFeedPost = null
+                    onOpenUserProfile(uid)
+                }
+            },
+            onDismiss = { selectedFeedPost = null }
+        )
+    }
+
+    selectedShowcaseVideo?.let { video ->
+        ShowcaseVideoPlayerDialog(
+            video = video,
+            resolveProfileVideoFile = resolveVideoFile
+                ?: { Result.failure(IllegalStateException("Unavailable")) },
+            canDelete = false,
+            onDismiss = { selectedShowcaseVideo = null }
+        )
+    }
+
+    // Photo Gallery Dialog when tapping the user's profile avatar
     val startGalleryIdx = galleryInitialIndex
     if (startGalleryIdx != null && (galleryPhotos.isNotEmpty() || visibleVideos.isNotEmpty())) {
         PartnerPhotoGalleryDialog(

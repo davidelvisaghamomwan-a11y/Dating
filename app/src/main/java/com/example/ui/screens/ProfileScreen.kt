@@ -118,20 +118,19 @@ import com.example.model.StoryItem
 import com.example.model.VideoPost
 import com.example.ui.components.CreateHighlightDialog
 import com.example.ui.components.HighlightViewerDialog
-import com.example.ui.components.InstagramFeedPostCard
-import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.ProfilePostStreamDialog
+import com.example.ui.components.ShowcaseVideoPlayerDialog
 import com.example.ui.components.StoryHighlightsSection
 import com.example.ui.components.StoryViewerDialog
 import com.example.ui.components.VerifiedBadgeIcon
+import com.example.ui.components.WarmProfileGridThumbnailsEffect
 import com.example.ui.components.orderStoriesGroupedByAuthor
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.EmeraldMint
 import com.example.util.MediaImageHelper
-import com.example.util.VideoClipHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 
 private val KindredActionBlue = Color(0xFF0095F6)
@@ -258,7 +257,6 @@ fun ProfileScreen(
         orderStoriesGroupedByAuthor(stories = myActiveStories, currentUserId = currentUserId)
     }
     var selectedFeedPost by remember { mutableStateOf<FeedPost?>(null) }
-    var activeCommentsPost by remember { mutableStateOf<FeedPost?>(null) }
     var selectedShowcaseVideo by remember { mutableStateOf<ProfileVideoItem?>(null) }
 
     LaunchedEffect(myPosts, savedPosts, selectedFeedPost?.id) {
@@ -266,7 +264,6 @@ fun ProfileScreen(
         val openedId = opened.id.ifBlank { opened.postId }
         if ((myPosts + savedPosts).none { it.id.ifBlank { it.postId } == openedId }) {
             selectedFeedPost = null
-            activeCommentsPost = null
         }
     }
 
@@ -306,55 +303,12 @@ fun ProfileScreen(
 
     // Warm thumbnails for the next six grid rows before they enter the viewport.
     // Inline images use Kindred's shared bitmap cache; remote images use Coil's cache.
-    LaunchedEffect(activeEntries, profileListState) {
-        snapshotFlow {
-            profileListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 7
-        }.distinctUntilChanged().collect { lastVisibleItemIndex ->
-            // Header items are 0-5 and the sticky tab row is item 6.
-            val firstGridRow = (lastVisibleItemIndex - 7).coerceAtLeast(0)
-            val firstEntryIndex = firstGridRow * 3
-            val urlsToWarm = buildList {
-                activeEntries.drop(firstEntryIndex).take(18).forEach { entry ->
-                    when (entry) {
-                        is ProfileGridEntry.PostEntry -> {
-                            val post = entry.post
-                            addAll(post.allPhotoUrls().take(2))
-                            post.thumbnailDataUrl?.let(::add)
-                            post.authorPhoto?.let(::add)
-                        }
-                        is ProfileGridEntry.ShowcaseVideoEntry -> {
-                            entry.video.thumbnailDataUrl?.let(::add)
-                        }
-                        is ProfileGridEntry.ReelEntry -> {
-                            entry.reel.thumbnailDataUrl?.let(::add)
-                            entry.reel.authorPhoto?.let(::add)
-                        }
-                        is ProfileGridEntry.SavedReelEntry -> {
-                            entry.reel.thumbnailDataUrl?.let(::add)
-                            entry.reel.authorPhoto?.let(::add)
-                        }
-                    }
-                }
-            }
-            MediaImageHelper.prefetchDataUrls(urlsToWarm)
-            urlsToWarm.asSequence()
-                .filter { it.startsWith("https://") || it.startsWith("http://") }
-                .distinct()
-                .take(12)
-                .forEach { rawUrl ->
-                    val imageModel = com.example.data.KindredMediaConfig.optimizedImageModel(
-                        rawUrl,
-                        maxWidth = 480
-                    ) ?: rawUrl
-                    context.imageLoader.enqueue(
-                        ImageRequest.Builder(context)
-                            .data(imageModel)
-                            .size(480, 480)
-                            .build()
-                    )
-                }
-        }
-    }
+    // Header items are 0-5 and the sticky tab row is item 6.
+    WarmProfileGridThumbnailsEffect(
+        activeEntries = activeEntries,
+        listState = profileListState,
+        headerItemCount = 7
+    )
 
     // Keep a single ordered source for the vertical post stream opened from any profile tile.
     val profileFeedPosts = remember(myPosts, savedPosts, selectedTab) {
@@ -1020,136 +974,34 @@ fun ProfileScreen(
     // Profile post stream: one vertical LazyColumn owns the complete post sequence.
     // Its initial index is the tile the user tapped; the same list can then scroll both ways.
     selectedFeedPost?.let { opened ->
-        val selectedId = opened.id.ifBlank { opened.postId }
-        val initialPostIndex = profileFeedPosts.indexOfFirst {
-            it.id.ifBlank { it.postId } == selectedId
-        }.coerceAtLeast(0)
-        val postStreamState = rememberLazyListState(
-            initialFirstVisibleItemIndex = initialPostIndex
-        )
-        val activePostId by remember(profileFeedPosts, postStreamState) {
-            derivedStateOf {
-                profileFeedPosts.getOrNull(postStreamState.firstVisibleItemIndex)
-                    ?.let { visiblePost -> visiblePost.id.ifBlank { visiblePost.postId } }
-            }
-        }
-        Dialog(
-            onDismissRequest = { selectedFeedPost = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .testTag("profile_post_stream"),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = when (selectedTab) {
-                                    1 -> "Reels"
-                                    2 -> "Saved"
-                                    else -> "Posts"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = { selectedFeedPost = null }) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back"
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
-                        )
-                    )
-                    LazyColumn(
-                        state = postStreamState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("profile_post_stream_scroll"),
-                        contentPadding = PaddingValues(bottom = 24.dp)
-                    ) {
-                        items(
-                            items = profileFeedPosts,
-                            key = { post -> "profile_stream_${post.id.ifBlank { post.postId }}" },
-                            contentType = { post -> if (post.mediaType == "VIDEO") "video_post" else "photo_post" }
-                        ) { post ->
-                            val authorProfile = profilesByUid[post.userId]
-                                ?: if (post.userId == currentUserId) myProfile else null
-                            InstagramFeedPostCard(
-                                post = post,
-                                authorProfile = authorProfile,
-                                currentUserId = currentUserId,
-                                isFollowing = isFollowingUid(post.userId),
-                                onToggleFollow = {
-                                    authorProfile?.let { onToggleFollow(it) }
-                                },
-                                resolveVideoFile = resolveFeedPostVideoFile,
-                                onToggleLike = {
-                                    val resolvedPostId = post.id.ifBlank { post.postId }
-                                    onToggleFeedPostLike(
-                                        resolvedPostId,
-                                        currentUserId in post.likedByUids
-                                    )
-                                },
-                                onToggleSave = {
-                                    val resolvedPostId = post.id.ifBlank { post.postId }
-                                    onToggleFeedPostSave(
-                                        resolvedPostId,
-                                        currentUserId in post.savedByUids
-                                    )
-                                },
-                                onOpenComments = { activeCommentsPost = post },
-                                onDeletePost = {
-                                    onDeleteFeedPost(post.id.ifBlank { post.postId })
-                                },
-                                onOpenAuthor = {
-                                    if (post.userId != currentUserId) {
-                                        selectedFeedPost = null
-                                        onOpenUserProfile(post.userId)
-                                    }
-                                },
-                                isVisibleForAutoPlay = activePostId == post.id,
-                                observeComments = observeFeedComments,
-                                onToggleCommentLike = onToggleCommentLike
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Comments Sheet when tapping comment inside Post Detail Dialog
-    activeCommentsPost?.let { postForComments ->
-        val resolvedPostId = postForComments.id.ifBlank { postForComments.postId }
-        val livePost = (myPosts + savedPosts).firstOrNull {
-            it.id.ifBlank { it.postId } == resolvedPostId
-        } ?: postForComments
-        PostCommentsSheet(
-            post = livePost,
+        ProfilePostStreamDialog(
+            title = when (selectedTab) {
+                1 -> "Reels"
+                2 -> "Saved"
+                else -> "Posts"
+            },
+            openedPost = opened,
+            posts = profileFeedPosts,
             currentUserId = currentUserId,
             myProfile = myProfile,
             profilesByUid = profilesByUid,
+            isFollowingUid = isFollowingUid,
+            onToggleFollow = onToggleFollow,
+            resolveFeedPostVideoFile = resolveFeedPostVideoFile,
+            onToggleLike = onToggleFeedPostLike,
+            onToggleSave = onToggleFeedPostSave,
             observeComments = observeFeedComments,
             onAddComment = onAddFeedPostComment,
             onDeleteComment = onDeleteFeedPostComment,
             onToggleCommentLike = onToggleCommentLike,
-            onOpenProfile = { uid ->
-                activeCommentsPost = null
-                selectedFeedPost = null
+            onDeletePost = onDeleteFeedPost,
+            onOpenAuthor = { uid ->
                 if (uid != currentUserId) {
+                    selectedFeedPost = null
                     onOpenUserProfile(uid)
                 }
             },
-            onDismiss = { activeCommentsPost = null }
+            onDismiss = { selectedFeedPost = null }
         )
     }
 
@@ -1158,6 +1010,7 @@ fun ProfileScreen(
         ShowcaseVideoPlayerDialog(
             video = video,
             resolveProfileVideoFile = resolveProfileVideoFile,
+            canDelete = true,
             onDelete = {
                 onDeleteVideo(video.id)
                 selectedShowcaseVideo = null
@@ -1273,7 +1126,7 @@ private fun InstagramProfileActionButton(
 }
 
 @Composable
-private fun ProfileGridTabItem(
+internal fun ProfileGridTabItem(
     selected: Boolean,
     icon: ImageVector,
     contentDescription: String,
@@ -1463,149 +1316,6 @@ private fun CreateMenuOptionRow(
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun ShowcaseVideoPlayerDialog(
-    video: ProfileVideoItem,
-    resolveProfileVideoFile: suspend (ProfileVideoItem) -> Result<File>,
-    onDelete: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var resolvedFile by remember(video.id) { mutableStateOf<File?>(null) }
-    var loadingError by remember(video.id) { mutableStateOf<String?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
-
-    LaunchedEffect(video.id) {
-        resolveProfileVideoFile(video)
-            .onSuccess { resolvedFile = it }
-            .onFailure { loadingError = it.localizedMessage ?: "Unable to play video" }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-            val file = resolvedFile
-            when {
-                file != null -> {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                setVideoURI(Uri.fromFile(file))
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    start()
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                loadingError != null -> {
-                    Text(
-                        text = loadingError ?: "Unable to play video",
-                        color = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp)
-                    )
-                }
-
-                else -> {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close video",
-                        tint = Color.White
-                    )
-                }
-                IconButton(onClick = { confirmDelete = true }) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete video",
-                        tint = Color.White
-                    )
-                }
-            }
-
-            if (video.caption.isNotBlank() || video.mediaDurationSec > 0L) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomStart)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (video.mediaDurationSec > 0L) {
-                        Text(
-                            text = VideoClipHelper.formatDurationLabel(video.mediaDurationSec),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
-                    }
-                    if (video.caption.isNotBlank()) {
-                        Text(
-                            text = video.caption,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete Video?") },
-            text = { Text("Remove this showcase video from your Kindred profile?") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text("Cancel")
-                }
-            }
         )
     }
 }
