@@ -360,7 +360,7 @@ fun InstagramFeedPostCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (authorProfile?.isVerified == true) {
+                        if (authorProfile?.isVerified == true || authorProfile?.verifiedTier == "MODERATOR_VERIFIED") {
                             VerifiedBadgeIcon(size = 14.dp)
                         }
                         TestBadgePill(
