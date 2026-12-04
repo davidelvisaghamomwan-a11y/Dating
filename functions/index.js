@@ -8,7 +8,7 @@ initializeApp();
 
 /**
  * Permanently removes archived feed posts after their fixed 30-day retention window.
- * Runs daily; Storage paths are deleted before the Firestore parent is removed.
+ * Runs hourly; media objects are deleted before the Firestore parent is removed.
  */
 exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => {
   const db = getFirestore();
