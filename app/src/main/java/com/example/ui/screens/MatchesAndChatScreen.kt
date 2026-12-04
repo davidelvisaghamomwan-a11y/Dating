@@ -175,6 +175,7 @@ fun MatchesAndChatScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 InboxListPane(
                     currentUserId = currentUserId,
+                    myProfile = myProfile,
                     matches = matches,
                     selectedMatchId = selectedMatchId,
                     followingProfiles = followingProfiles,
@@ -290,6 +291,7 @@ fun MatchesAndChatScreen(
             } else {
                 InboxListPane(
                     currentUserId = currentUserId,
+                    myProfile = myProfile,
                     matches = matches,
                     selectedMatchId = null,
                     followingProfiles = followingProfiles,
@@ -307,6 +309,7 @@ fun MatchesAndChatScreen(
 @Composable
 private fun InboxListPane(
     currentUserId: String,
+    myProfile: PublicProfile?,
     matches: List<MatchThreadItem>,
     selectedMatchId: String?,
     followingProfiles: List<PublicProfile>,
@@ -316,40 +319,25 @@ private fun InboxListPane(
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var filterQuery by remember { mutableStateOf("") }
-    var activeFilterTab by remember { mutableStateOf(InboxFilterTab.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val unreadCount = remember(matches, currentUserId) {
-        matches.count { it.match.isUnreadFor(currentUserId) }
-    }
-    val followingIds = remember(followingProfiles) {
-        followingProfiles.map { it.userId }.toSet()
-    }
-
-    val filteredMatches = remember(matches, filterQuery, activeFilterTab, currentUserId, followingIds, onlineUserIds) {
-        val q = filterQuery.trim()
-        matches.filter { item ->
-            val tabOk = when (activeFilterTab) {
-                InboxFilterTab.ALL -> true
-                InboxFilterTab.UNREAD -> item.match.isUnreadFor(currentUserId)
-                InboxFilterTab.FOLLOWING -> item.partnerId in followingIds
-                InboxFilterTab.ONLINE -> item.partnerId in onlineUserIds
-            }
-            val partner = item.partnerProfile
-            val queryOk = if (q.isBlank()) {
-                true
-            } else {
-                (partner?.displayName?.contains(q, ignoreCase = true) == true) ||
-                    (partner?.cityLabel?.contains(q, ignoreCase = true) == true) ||
-                    (partner?.country?.contains(q, ignoreCase = true) == true) ||
-                    (item.match.lastMessageText?.contains(q, ignoreCase = true) == true)
-            }
-            tabOk && queryOk
+    val filteredMatches = remember(matches, searchQuery, currentUserId) {
+        val query = searchQuery.trim()
+        if (query.isBlank()) matches else matches.filter { item ->
+            val profile = item.partnerProfile
+            profile?.username?.contains(query.removePrefix("@"), ignoreCase = true) == true ||
+                profile?.displayName?.contains(query, ignoreCase = true) == true ||
+                item.match.lastMessageText?.contains(query, ignoreCase = true) == true
         }
+    }
+    val activeProfiles = remember(followingProfiles, onlineUserIds) {
+        followingProfiles.filter { it.userId in onlineUserIds }
     }
 
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -358,438 +346,301 @@ private fun InboxListPane(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.matches_title),
-                    style = MaterialTheme.typography.displaySmall
+                    text = myProfile?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Kindred",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = buildString {
-                        append("${matches.size} ${if (matches.size == 1) "conversation" else "conversations"}")
-                        if (unreadCount > 0) {
-                            append(" • $unreadCount unread")
-                        }
-                    },
+                    text = "Messages",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (unreadCount > 0) CoralRose else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(48.dp)
-            ) {
-                IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("inbox_search_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = stringResource(R.string.inbox_search_cd),
-                        tint = CoralRose
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (matches.isNotEmpty()) {
-            OutlinedTextField(
-                value = filterQuery,
-                onValueChange = { if (it.length <= 60) filterQuery = it },
-                placeholder = { Text("Filter inbox by name or message...") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                trailingIcon = {
-                    if (filterQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { filterQuery = "" },
-                            modifier = Modifier.testTag("clear_inbox_filter_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear filter"
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("inbox_filter_input")
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                InboxFilterTab.entries.forEach { tab ->
-                    val label = if (tab == InboxFilterTab.UNREAD && unreadCount > 0) {
-                        "${tab.label} ($unreadCount)"
-                    } else {
-                        tab.label
-                    }
-                    FilterChip(
-                        selected = activeFilterTab == tab,
-                        onClick = { activeFilterTab = tab },
-                        label = { Text(label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CoralRose.copy(alpha = 0.2f),
-                            selectedLabelColor = CoralRose
-                        ),
-                        modifier = Modifier.testTag(tab.tag)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-
-        if (followingProfiles.isNotEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Following • Direct Message",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.testTag("inbox_following_dm_strip")
-                ) {
-                    items(followingProfiles, key = { "dm_follow_${it.userId}" }) { person ->
-                        val isOnline = person.userId in onlineUserIds
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .width(64.dp)
-                                .clickable { onMessageProfile(person) }
-                                .testTag("inbox_following_dm_${person.userId}")
-                        ) {
-                            Box {
-                                ProfileAvatarImage(
-                                    photoDataUrl = person.photoDataUrl,
-                                    displayName = person.displayName,
-                                    seed = person.avatarSeed,
-                                    modifier = Modifier.size(52.dp),
-                                    initialsFontSizeSp = 18
-                                )
-                                if (isOnline) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(13.dp)
-                                            .align(Alignment.BottomEnd)
-                                            .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
-                                            .clip(CircleShape)
-                                            .background(EmeraldMint)
-                                    )
-                                }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = person.displayName.ifBlank { "Member" },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (person.isVerified) {
-                                    VerifiedBadgeIcon(size = 11.dp)
-                                }
-                            }
+            }
+            IconButton(
+                onClick = onOpenSearch,
+                modifier = Modifier.testTag("inbox_search_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = stringResource(R.string.inbox_search_cd),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { if (it.length <= 60) searchQuery = it },
+            placeholder = { Text("Search") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier.testTag("clear_inbox_filter_button")
+                    ) {
+                        Icon(imageVector = Icons.Filled.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("inbox_filter_input")
+        )
+
+        if (activeProfiles.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = "Active now",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.testTag("inbox_active_now")
+            ) {
+                items(activeProfiles, key = { "active_dm_${it.userId}" }) { person ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .width(66.dp)
+                            .clickable { onMessageProfile(person) }
+                            .testTag("inbox_active_user_${person.userId}")
+                    ) {
+                        Box {
+                            ProfileAvatarImage(
+                                photoDataUrl = person.photoDataUrl,
+                                displayName = person.displayName,
+                                seed = person.avatarSeed,
+                                modifier = Modifier.size(58.dp),
+                                initialsFontSizeSp = 20
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(EmeraldMint)
+                            )
                         }
+                        Text(
+                            text = person.username.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                ?: person.displayName.ifBlank { "Member" },
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
         }
 
+        Spacer(modifier = Modifier.height(18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Messages",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            if (filteredMatches.isNotEmpty()) {
+                Text(
+                    text = " ${filteredMatches.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+
         if (matches.isEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Column(
+                Image(
+                    painter = painterResource(id = R.drawable.img_match_celebration),
+                    contentDescription = stringResource(R.string.cd_match_art),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .size(112.dp)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Your messages will appear here",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Find people and start a conversation.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = onOpenSearch,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CoralRose,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("inbox_empty_search_button")
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_match_celebration),
-                        contentDescription = stringResource(R.string.cd_match_art),
-                        modifier = Modifier
-                            .size(128.dp)
-                            .clip(RoundedCornerShape(20.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Your Inbox Is Quiet",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Follow creators in Explore or search anyone by name to send a direct message.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
-                    Button(
-                        onClick = onOpenSearch,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CoralRose,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("inbox_empty_search_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Search People by Name")
-                    }
+                    Text("Find people")
                 }
             }
         } else if (filteredMatches.isEmpty()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "No conversations in this view",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Switch filter tabs or clear your search text to see all threads.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                Text(
+                    text = "No results found",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                modifier = Modifier.testTag("inbox_thread_list")
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("inbox_thread_list"),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 items(filteredMatches, key = { it.match.id }) { item ->
                     val partner = item.partnerProfile
-                    val isSelected = item.match.id == selectedMatchId
                     val isUnread = item.match.isUnreadFor(currentUserId)
-                    val isPartnerOnline = item.partnerId in onlineUserIds
-                    val timestampLabel = formatInboxTimestamp(
+                    val isOnline = item.partnerId in onlineUserIds
+                    val timestamp = formatInboxTimestamp(
                         item.match.lastMessageAt ?: item.match.updatedAt ?: item.match.createdAt
                     )
-                    val previewText = when {
-                        item.match.lastMessageText.isNullOrBlank() -> "Start a conversation • Say hello."
-                        item.match.lastMessageSenderId == currentUserId -> {
+                    val username = partner?.username
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "@$it" }
+                        ?: partner?.displayName?.ifBlank { null }
+                        ?: "Kindred member"
+                    val preview = when {
+                        item.match.lastMessageText.isNullOrBlank() -> "Say hello 👋"
+                        item.match.lastMessageSenderId == currentUserId ->
                             "You: ${item.match.lastMessageText}"
-                        }
-                        else -> item.match.lastMessageText
+                        else -> item.match.lastMessageText.orEmpty()
                     }
 
-                    Card(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(20.dp))
                             .clickable { onSelectMatch(item.match.id) }
-                            .testTag("match_card_${item.match.id}"),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = when {
-                                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
-                                isUnread -> CoralRose.copy(alpha = 0.08f)
-                                else -> MaterialTheme.colorScheme.surfaceContainer
-                            }
-                        ),
-                        border = when {
-                            isSelected -> BorderStroke(1.5.dp, CoralRose)
-                            isUnread -> BorderStroke(1.dp, CoralRose.copy(alpha = 0.35f))
-                            else -> null
-                        }
+                            .testTag("match_card_${item.match.id}")
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box {
-                                ProfileAvatarImage(
-                                    photoDataUrl = partner?.photoDataUrl,
-                                    displayName = partner?.displayName ?: "Member",
-                                    seed = partner?.avatarSeed ?: item.partnerId,
-                                    modifier = Modifier.size(58.dp),
-                                    initialsFontSizeSp = 22
+                        Box {
+                            ProfileAvatarImage(
+                                photoDataUrl = partner?.photoDataUrl,
+                                displayName = partner?.displayName ?: "Member",
+                                seed = partner?.avatarSeed ?: item.partnerId,
+                                modifier = Modifier.size(58.dp),
+                                initialsFontSizeSp = 21
+                            )
+                            if (isOnline) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(EmeraldMint)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = username,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("inbox_username_${item.partnerId}")
+                                )
+                                if (partner?.isVerified == true) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    VerifiedBadgeIcon(size = 14.dp)
+                                }
+                                if (timestamp.isNotBlank()) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = timestamp,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = preview,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isUnread) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 if (isUnread) {
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Box(
                                         modifier = Modifier
-                                            .size(14.dp)
-                                            .align(Alignment.TopEnd)
+                                            .size(9.dp)
                                             .clip(CircleShape)
                                             .background(CoralRose)
                                             .testTag("unread_dot_${item.match.id}")
                                     )
-                                } else if (isPartnerOnline) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .align(Alignment.BottomEnd)
-                                            .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
-                                            .clip(CircleShape)
-                                            .background(EmeraldMint)
-                                    )
-                                }
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        val partnerFlag = partner?.flagEmoji().orEmpty()
-                                        Text(
-                                            text = if (partner != null) {
-                                                if (partnerFlag.isNotBlank()) "${partner.displayName}, ${partner.age} $partnerFlag"
-                                                else "${partner.displayName}, ${partner.age}"
-                                            } else {
-                                                "Kindred Member"
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (partner?.isVerified == true) {
-                                            VerifiedBadgeIcon(size = 15.dp)
-                                        }
-                                    }
-
-                                    if (timestampLabel.isNotBlank()) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = timestampLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isUnread) CoralRose else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (item.match.disappearingTtlSeconds > 0L) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Timer,
-                                            contentDescription = stringResource(R.string.chat_timer_cd),
-                                            tint = ChampagneGold,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = previewText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = when {
-                                            item.match.lastMessageText.isNullOrBlank() -> CoralRose
-                                            isUnread -> MaterialTheme.colorScheme.onSurface
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = buildString {
-                                            if (partner != null) {
-                                                append(partner.formattedLocation())
-                                            }
-                                            if (item.distanceKm != null) {
-                                                if (isNotEmpty()) append(" • ")
-                                                append(LocationAndGeoHelper.formatDistanceLabel(item.distanceKm))
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (isUnread) {
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = CoralRose
-                                        ) {
-                                            Text(
-                                                text = "New",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 }
             }
         }
