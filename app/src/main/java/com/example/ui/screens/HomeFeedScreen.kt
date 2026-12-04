@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
@@ -878,9 +879,10 @@ fun HomeFeedScreen(
                                     activeOnlineCount = activeOnlineCount,
                                     isFollowingUid = isFollowingUid,
                                     onDismissSuggestion = { uid ->
-                                        dismissedSuggestionIds = dismissedSuggestionIds + uid
+                                        val updatedDismissed = dismissedSuggestionIds + uid
+                                        dismissedSuggestionIds = updatedDismissed
                                         suggestionPrefs.edit()
-                                            .putStringSet("dismissed_$currentUserId", dismissedSuggestionIds)
+                                            .putStringSet("dismissed_$currentUserId", updatedDismissed)
                                             .apply()
                                     },
                                     onOpenActiveUsers = onOpenActiveUsers,
@@ -1236,7 +1238,6 @@ private fun SuggestedPeopleStrip(
             items(peopleToKnow, key = { it.profile.userId }) { candidate ->
                 val person = candidate.profile
                 val flag = person.flagEmoji()
-                val isFollowingPerson = isFollowingUid(person.userId)
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA)),
