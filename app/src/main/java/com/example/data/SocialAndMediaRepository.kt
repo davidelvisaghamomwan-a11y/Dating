@@ -523,7 +523,10 @@ class SocialAndMediaRepository(
             emitAll(
                 db.collection("presence")
                     .snapshots()
-                    .map { snap -> snap.toObjectsSafe<UserPresence>() }
+                    .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("presence", snap)
+                        snap.toObjectsSafe<UserPresence>()
+                    }
                     .catch { handleStreamError(it, OperationType.LIST, "presence", viewerUid) }
             )
         }
@@ -538,6 +541,7 @@ class SocialAndMediaRepository(
                 db.collection("follows")
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("follows", snap)
                         snap.toObjectsSafe<FollowRecord>()
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
@@ -1115,6 +1119,7 @@ class SocialAndMediaRepository(
                 db.collection("stories")
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("stories", snap)
                         val now = System.currentTimeMillis()
                         snap.documents.mapNotNull { it.toStoryItemSafe() }
                             .filter { !it.isExpiredAt(now) }
@@ -1655,6 +1660,7 @@ class SocialAndMediaRepository(
                 db.collection("videoPosts")
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("videoPosts", snap)
                         System.nanoTime() to snap.documents.mapNotNull { it.toVideoPostSafe() }
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
@@ -1874,6 +1880,7 @@ class SocialAndMediaRepository(
                         .limit(limit)
                         .snapshots()
                         .map { snap ->
+                            FirestoreReadMonitor.recordSnapshot("feedPosts", snap)
                             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
                             System.nanoTime() to snap.documents.mapNotNull { it.toFeedPostSafe() }
                                 .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
