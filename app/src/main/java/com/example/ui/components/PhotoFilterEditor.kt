@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -207,6 +208,7 @@ fun KindredPhotoEditor(
     onSettingsChange: (Int, PhotoEditSettings) -> Unit,
     onApplyToAll: () -> Unit,
     onReset: () -> Unit,
+    onRemovePhoto: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (photos.isEmpty()) return
@@ -298,6 +300,21 @@ fun KindredPhotoEditor(
                                     KindredPhotoFilterProcessor.composeColorMatrix(thumbSettings)
                                 ),
                                 modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(20.dp)
+                                .background(Color.Black.copy(alpha = 0.72f), CircleShape)
+                                .clickable { onRemovePhoto(photoIndex) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.material3.Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Remove photo ${photoIndex + 1}",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
