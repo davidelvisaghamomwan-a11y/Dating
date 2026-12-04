@@ -741,7 +741,11 @@ class KindredViewModel(
 
     // --- Live Presence Directory (Online Now & Recently Left) ---
 
-    val allPresenceState: StateFlow<List<UserPresence>> = socialRepo.observeAllPresence(currentUserId)
+    val allPresenceState: StateFlow<List<UserPresence>> = _activeScreenRoute
+        .flatMapLatest { route ->
+            if (route in setOf("home", "search", "active_users")) socialRepo.observeAllPresence(currentUserId)
+            else flowOf(emptyList())
+        }
         .catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
