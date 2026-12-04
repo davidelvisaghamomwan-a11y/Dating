@@ -791,7 +791,10 @@ class KindredRepository(
             db.collection("publicProfiles")
                 .whereEqualTo("discoverable", true)
                 .snapshots()
-                .map { snap -> snap.toObjectsSafe<PublicProfile>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("publicProfiles", snap)
+                    snap.toObjectsSafe<PublicProfile>()
+                }
                 .catch { handleStreamError(it, OperationType.LIST, path, userId) }
         )
     }
