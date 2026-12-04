@@ -2663,7 +2663,8 @@ class SocialAndMediaRepository(
             return true
         }
         return runCatching {
-            db.collection("admins").document(uid).get().await().exists()
+            db.collection("admins").document(uid).get().await().exists() ||
+                db.collection("moderators").document(uid).get().await().exists()
         }.getOrDefault(false)
     }
 
