@@ -1417,6 +1417,9 @@ private fun MainKindredApp(
                                     val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
                                     }
+                                    val myReels = remember(videoFeedState, viewModel.currentUserId) {
+                                        videoFeedState.filter { it.userId == viewModel.currentUserId }
+                                    }
                                     val savedReels = remember(videoFeedState, viewModel.currentUserId) {
                                         videoFeedState.filter { viewModel.currentUserId in it.savedByUids }
                                     }
@@ -1433,6 +1436,7 @@ private fun MainKindredApp(
                                         savedReels = savedReels,
                                         profilesByUid = profilesByUid,
                                         myVideos = myShowcaseVideos,
+                                        myReels = myReels,
                                         highlights = myHighlights,
                                         archivedStories = myStoryArchive,
                                         myActiveStories = myActiveStories,
