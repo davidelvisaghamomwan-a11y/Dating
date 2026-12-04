@@ -113,16 +113,18 @@ object ProfilePhotoPersistence {
         if (path.isNotBlank() && !KindredMediaConfig.isValidStoragePath(path)) {
             throw IllegalArgumentException("Profile photo storage path is not a media path.")
         }
-        val urls = (listOf(permanent) + galleryUrls.orEmpty().mapNotNull(::permanentOrNull))
-            .distinct()
-            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
-        val paths = urls.mapIndexed { index, url ->
-            when {
-                url == permanent -> path
-                else -> galleryStoragePaths?.getOrNull(index)?.trim()?.trimStart('/')
+        val galleryEntries = galleryUrls.orEmpty().mapIndexedNotNull { index, rawUrl ->
+            permanentOrNull(rawUrl)?.let { url ->
+                val galleryPath = galleryStoragePaths?.getOrNull(index)?.trim()?.trimStart('/')
                     ?.takeIf { it.isNotBlank() && KindredMediaConfig.isValidStoragePath(it) }.orEmpty()
+                url to galleryPath
             }
         }
+        val entries = (listOf(permanent to path) + galleryEntries)
+            .distinctBy { it.first }
+            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
+        val urls = entries.map { it.first }
+        val paths = entries.map { it.second }
         return buildMap {
             put(FIELD_PHOTO_URL, permanent)
             put(FIELD_PROFILE_PHOTOS, urls)
