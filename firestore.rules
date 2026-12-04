@@ -680,22 +680,6 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(videoId);
 
-        match /viewers/{viewerId} {
-        allow get: if isSignedIn() &&
-                      (request.auth.uid == viewerId ||
-                       isOwner(get(/databases/$(database)/documents/stories/$(storyId)).data.userId) ||
-                       isAdmin());
-        allow list: if isSignedIn() &&
-                       (isOwner(get(/databases/$(database)/documents/stories/$(storyId)).data.userId) || isAdmin());
-        allow create, update: if isSignedIn() &&
-                                request.auth.uid == viewerId &&
-                                incoming().viewerId == request.auth.uid &&
-                                incoming().keys().hasOnly(['viewerId', 'viewedAt', 'liked']) &&
-                                incoming().keys().hasAll(['viewerId', 'viewedAt', 'liked']) &&
-                                incoming().liked is bool;
-        allow delete: if false;
-      }
-
       match /mediaChunks/{chunkId} {
           allow get, list: if isSignedIn() && isValidId(userId) && isValidId(videoId) && canViewProfileVideos(userId);
           allow create: if isOwner(userId) &&
@@ -1391,6 +1375,22 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && isValidId(storyId) && (isOwner(existing().userId) || isAdmin());
+
+      match /viewers/{viewerId} {
+        allow get: if isSignedIn() &&
+                      (request.auth.uid == viewerId ||
+                       isOwner(get(/databases/$(database)/documents/stories/$(storyId)).data.userId) ||
+                       isAdmin());
+        allow list: if isSignedIn() &&
+                       (isOwner(get(/databases/$(database)/documents/stories/$(storyId)).data.userId) || isAdmin());
+        allow create, update: if isSignedIn() &&
+                                request.auth.uid == viewerId &&
+                                incoming().viewerId == request.auth.uid &&
+                                incoming().keys().hasOnly(['viewerId', 'viewedAt', 'liked']) &&
+                                incoming().keys().hasAll(['viewerId', 'viewedAt', 'liked']) &&
+                                incoming().liked is bool;
+        allow delete: if false;
+      }
 
       match /mediaChunks/{chunkId} {
         allow get, list: if isSignedIn() && isValidId(storyId);
