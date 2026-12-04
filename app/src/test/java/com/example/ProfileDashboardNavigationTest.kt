@@ -17,7 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,6 +30,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.model.PublicProfile
+import com.example.ui.screens.ActivityNotificationsScreen
 import com.example.ui.screens.ProfileScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -152,8 +153,8 @@ class ProfileDashboardNavigationTest {
         node("activity_back_button").performClick()
 
         node("profile_screen").assertIsDisplayed()
-        node("home_screen").assertDoesNotExist()
-        node("activity_screen").assertDoesNotExist()
+        composeTestRule.onAllNodesWithTag("home_screen", useUnmergedTree = true).assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("activity_screen", useUnmergedTree = true).assertCountEquals(0)
         assertEquals(ROUTE_PROFILE, navController.currentDestination?.route)
     }
 
@@ -166,8 +167,8 @@ class ProfileDashboardNavigationTest {
         pressSystemBack()
 
         node("profile_screen").assertIsDisplayed()
-        node("home_screen").assertDoesNotExist()
-        node("activity_screen").assertDoesNotExist()
+        composeTestRule.onAllNodesWithTag("home_screen", useUnmergedTree = true).assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("activity_screen", useUnmergedTree = true).assertCountEquals(0)
         assertEquals(ROUTE_PROFILE, navController.currentDestination?.route)
     }
 
@@ -213,7 +214,7 @@ class ProfileDashboardNavigationTest {
         pressSystemBack()
 
         node("profile_screen").assertIsDisplayed()
-        node("activity_screen").assertDoesNotExist()
+        composeTestRule.onAllNodesWithTag("activity_screen", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
