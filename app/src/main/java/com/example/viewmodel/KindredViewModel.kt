@@ -2861,13 +2861,11 @@ class KindredViewModel(
             }
             result.onSuccess {
                 _actionStatusMessage.value = if (desiredFollowing) "Following" else "Unfollowed"
-                withTimeoutOrNull(5_000L) {
-                    allFollowsState.first { follows ->
-                        val serverHasFollow = follows.any {
-                            it.followerUid == currentUserId && it.followingUid == targetUid
-                        }
-                        serverHasFollow == desiredFollowing
+                allFollowsState.first { follows ->
+                    val serverHasFollow = follows.any {
+                        it.followerUid == currentUserId && it.followingUid == targetUid
                     }
+                    serverHasFollow == desiredFollowing
                 }
                 optimisticFollowOverrides.update { it - targetUid }
                 if (!desiredFollowing) {
