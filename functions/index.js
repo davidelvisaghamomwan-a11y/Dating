@@ -1,5 +1,6 @@
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
 const { getFirestore, FieldPath, FieldValue } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
 
@@ -28,8 +29,30 @@ exports.purgeExpiredArchivedFeedPosts = onSchedule("every 1 hours", async () => 
     ].filter((p) => typeof p === "string" && p.startsWith("users/")));
 
     for (const path of paths) {
-      try { await bucket.file(path).delete({ ignoreNotFound: true }); }
-      catch (error) { console.error("Archive media cleanup failed", postDoc.id, path, error); }
+      // The media Worker owns R2/Cloudinary objects. Authenticate as the post owner
+      // using a short-lived Firebase ID token so its existing ownership check remains active.
+      const apiKey = process.env.FIREBASE_WEB_API_KEY;
+      const workerUrl = process.env.KINDRED_MEDIA_API_BASE_URL;
+      if (!apiKey || !workerUrl) {
+        throw new Error("FIREBASE_WEB_API_KEY and KINDRED_MEDIA_API_BASE_URL must be configured before media cleanup.");
+      }
+      const customToken = await getAuth().createCustomToken(data.userId);
+      const tokenResponse = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: customToken, returnSecureToken: true }),
+      });
+      if (!tokenResponse.ok) throw new Error(`Firebase token exchange failed: ${tokenResponse.status}`);
+      const tokenBody = await tokenResponse.json();
+      const deleteUrl = new URL("/media/object", workerUrl);
+      deleteUrl.searchParams.set("key", path);
+      const workerResponse = await fetch(deleteUrl, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${tokenBody.idToken}` },
+      });
+      if (!workerResponse.ok) throw new Error(`Media Worker deletion failed: ${workerResponse.status}`);
+      // Also remove any legacy Firebase Storage fallback copy with the same object key.
+      await bucket.file(path).delete({ ignoreNotFound: true });
     }
 
     for (const childName of ["comments", "mediaChunks"]) {
