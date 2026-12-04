@@ -183,9 +183,6 @@ fun InstagramFeedPostCard(
     val displayAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
         ?: post.authorName.ifBlank { "Kindred Member" }
     val displayAuthorPhoto = authorProfile?.activeProfilePhotoUrl() ?: post.authorPhoto
-    val displayCountry = authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
-    val displayCity = post.authorCity?.takeIf { it.isNotBlank() } ?: authorProfile?.cityLabel.orEmpty()
-    val flag = CountryFlagHelper.flagEmojiForCountry(displayCountry)
 
     val timeLabel = remember(post.createdAt) {
         post.createdAt?.toDate()?.let { date ->
@@ -370,9 +367,6 @@ fun InstagramFeedPostCard(
                             isTestAccount = post.isTestAccount || authorProfile?.isTestAccount == true,
                             isModerator = isModerator
                         )
-                        if (flag.isNotBlank()) {
-                            Text(text = flag, fontSize = 12.sp)
-                        }
                         Text(
                             text = "• $timeLabel",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
@@ -381,19 +375,10 @@ fun InstagramFeedPostCard(
                         )
                     }
 
-                    val subtitleLabel = buildString {
-                        if (post.mediaType == "VIDEO") {
-                            append(displayAuthorName)
-                            append(" • Original audio")
-                        } else if (displayCity.isNotBlank()) {
-                            append(displayCity)
-                        } else if (!authorProfile?.username.isNullOrBlank()) {
-                            append(displayAuthorName)
-                        }
-                    }
-                    if (subtitleLabel.isNotBlank()) {
+                    // User city and country are intentionally hidden on feed-post headers.
+                    if (post.mediaType == "VIDEO") {
                         Text(
-                            text = subtitleLabel,
+                            text = "$displayAuthorName • Original audio",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 12.sp,
                                 lineHeight = 15.sp
