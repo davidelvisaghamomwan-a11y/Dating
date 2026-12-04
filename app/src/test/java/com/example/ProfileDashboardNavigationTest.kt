@@ -190,7 +190,11 @@ class ProfileDashboardNavigationTest {
         val scrollBefore = profileListState?.firstVisibleItemIndex ?: -1
         assertTrue("Profile list should have scrolled before opening the dashboard", scrollBefore > 0)
 
-        node("open_dashboard").performClick()
+        // The dashboard button lives in the first LazyColumn item and is off-screen after the
+        // scroll assertion above. Navigate through the same route helper directly so this test
+        // measures saved-state restoration rather than trying to tap an off-screen node.
+        composeTestRule.runOnUiThread { navController.openProfileDashboard() }
+        composeTestRule.waitForIdle()
         node("activity_screen").assertIsDisplayed()
         pressSystemBack()
 
