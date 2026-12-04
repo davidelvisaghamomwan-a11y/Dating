@@ -447,6 +447,7 @@ fun StoryViewerDialog(
     onDeleteStory: (String) -> Unit,
     onOpenAuthorProfile: (String) -> Unit,
     onReplyToStory: ((authorUid: String, replyText: String) -> Unit)? = null,
+    onReplyToStoryWithReference: ((story: StoryItem, replyText: String) -> Unit)? = null,
     onToggleStoryLike: (storyId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
     isModerator: Boolean = false,
     onModeratorDeleteStory: ((story: StoryItem, reason: String, details: String) -> Unit)? = null,
@@ -525,7 +526,7 @@ fun StoryViewerDialog(
         }
         selectedReactionEmoji = emoji
         feedbackPillMessage = "Reacted $emoji"
-        onReplyToStory?.invoke(story.userId, emoji)
+        if (onReplyToStoryWithReference != null) onReplyToStoryWithReference.invoke(story, emoji) else onReplyToStory?.invoke(story.userId, emoji)
         val newParticles = (0 until 8).map { index ->
             FloatingStoryReaction(
                 id = System.nanoTime() + index + Random.nextInt(1000),
@@ -1132,7 +1133,7 @@ fun StoryViewerDialog(
                                         }
                                         isSendingReply = true
                                         try {
-                                            onReplyToStory?.invoke(story.userId, text)
+                                            if (onReplyToStoryWithReference != null) onReplyToStoryWithReference.invoke(story, text) else onReplyToStory?.invoke(story.userId, text)
                                             replyDraft = ""
                                             feedbackPillMessage = "Reply sent"
                                         } catch (e: Exception) {
