@@ -680,7 +680,23 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(videoId);
 
-        match /mediaChunks/{chunkId} {
+        match /viewers/{viewerId} {
+        allow get: if isSignedIn() &&
+                      (request.auth.uid == viewerId ||
+                       isOwner(get(/databases/$(database)/documents/stories/$(storyId)).data.userId) ||
+                       isAdmin());
+        allow list: if isSignedIn() &&
+                       (isOwner(get(/databases/$(database)/documents/stories/$(storyId)).data.userId) || isAdmin());
+        allow create, update: if isSignedIn() &&
+                                request.auth.uid == viewerId &&
+                                incoming().viewerId == request.auth.uid &&
+                                incoming().keys().hasOnly(['viewerId', 'viewedAt', 'liked']) &&
+                                incoming().keys().hasAll(['viewerId', 'viewedAt', 'liked']) &&
+                                incoming().liked is bool;
+        allow delete: if false;
+      }
+
+      match /mediaChunks/{chunkId} {
           allow get, list: if isSignedIn() && isValidId(userId) && isValidId(videoId) && canViewProfileVideos(userId);
           allow create: if isOwner(userId) &&
                            isValidId(userId) &&
@@ -1345,7 +1361,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        isValidStory(incoming()) &&
                        incoming().keys().hasAll(['userId', 'authorName', 'mediaType', 'expiresAtMs', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'caption', 'mediaDurationSec', 'chunkCount', 'viewerUids', 'expiresAt', 'expiresAtMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'authorPhoto', 'authorCountry', 'mediaType', 'mediaDataUrl', 'mediaStoragePath', 'thumbnailDataUrl', 'thumbnailStoragePath', 'caption', 'mediaDurationSec', 'chunkCount', 'viewerUids', 'likedByUids', 'expiresAt', 'expiresAtMs', 'createdAt']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
@@ -1357,9 +1373,20 @@ service cloud.firestore {
                          isOwner(existing().userId) ||
                          isAdmin() ||
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids']) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids', 'likedByUids']) &&
                            request.auth.uid in incoming().viewerUids &&
                            incoming().viewerUids.hasAll(existing().get('viewerUids', []))
+                         ) ||
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']) &&
+                           (
+                             incoming().get('likedByUids', []).hasAll(existing().get('likedByUids', [])) ||
+                             existing().get('likedByUids', []).hasAll(incoming().get('likedByUids', []))
+                           ) &&
+                           (
+                             request.auth.uid in incoming().get('likedByUids', []) ||
+                             request.auth.uid in existing().get('likedByUids', [])
+                           )
                          )
                        );
 
