@@ -228,7 +228,7 @@ class KindredViewModel(
         .onStart { emit(null) }
     private val discoveryActiveRoutes = setOf(
         "home", "search", "active_users", "activity", "matches",
-        "profile", "friends_hub", "video_feed"
+        "profile", "friends_hub", "video_feed", "user_profile/{uid}"
     )
     private val allProfilesFlow = _activeScreenRoute
         .flatMapLatest { route ->
