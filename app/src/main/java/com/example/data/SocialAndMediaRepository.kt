@@ -2025,7 +2025,7 @@ class SocialAndMediaRepository(
                         .map { snap ->
                             FirestoreReadMonitor.recordSnapshot("feedPosts", snap)
                             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
-                            System.nanoTime() to snap.documents.mapNotNull { it.toFeedPostSafe() }
+                            System.nanoTime() to snap.documents.mapNotNull { it.toFeedPostSafe() }.filter { it.status != "ARCHIVED" }
                                 .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                         }
                         .catch { handleStreamError(it, OperationType.LIST, "feedPosts", viewerUid) }
@@ -2084,7 +2084,7 @@ class SocialAndMediaRepository(
             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
             FirestoreReadMonitor.recordSnapshot("feedPosts_refresh", snap)
             val deleted = deletedFeedPostIdsFlow.value
-            val list = snap.documents.mapNotNull { it.toFeedPostSafe() }
+            val list = snap.documents.mapNotNull { it.toFeedPostSafe() }.filter { it.status != "ARCHIVED" }
                 .filter {
                     val resolvedId = it.id.ifBlank { it.postId }
                     resolvedId !in deleted
@@ -2277,12 +2277,6 @@ class SocialAndMediaRepository(
                 val authorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull()
                 if (!authorPhoto.isNullOrBlank() && authorPhoto.length <= 180_000) {
                     payload["authorPhoto"] = authorPhoto
-                }
-                authorProfile?.country?.trim()?.takeIf { it.isNotBlank() }?.let {
-                    payload["authorCountry"] = it.take(80)
-                }
-                authorProfile?.cityLabel?.trim()?.takeIf { it.isNotBlank() }?.let {
-                    payload["authorCity"] = it.take(80)
                 }
                 if (preparedVideo != null) {
                     val resolvedVideo = resolveVideoForFirestoreOrCloud(
