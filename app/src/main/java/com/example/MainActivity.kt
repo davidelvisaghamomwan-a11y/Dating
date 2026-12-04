@@ -412,13 +412,13 @@ private fun MainKindredApp(
     val hasMoreFeedPosts by viewModel.hasMoreFeedPosts.collectAsStateWithLifecycle()
     val isLoadingMoreFeedPosts by viewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
     val myShowcaseVideos by remember(user.uid) {
-        viewModel.observeUserVideos(user.uid)
+        viewModel.observeMyProfileVideos(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myHighlights by remember(user.uid) {
-        viewModel.observeUserHighlights(user.uid)
+        viewModel.observeMyProfileHighlights(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myStoryArchive by remember(user.uid) {
-        viewModel.observeUserStoriesArchive(user.uid)
+        viewModel.observeMyStoryArchive(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var showCreateChooserSheet by remember { mutableStateOf(false) }
     var showGlobalCreatePostSheet by remember { mutableStateOf(false) }
@@ -566,6 +566,10 @@ private fun MainKindredApp(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
+
+    LaunchedEffect(currentRoute) {
+        viewModel.setActiveScreen(currentRoute)
+    }
 
     DisposableEffect(lifecycleOwner, currentRoute, selectedMatchId) {
         fun syncForegroundMatch() {
@@ -984,6 +988,7 @@ private fun MainKindredApp(
                                             }
                                         },
                                         stories = activeStoriesState,
+                                        onLoadMoreStories = { viewModel.loadMoreStories() },
                                         onPostPhotoStory = { photoUrl, caption, onDone ->
                                             viewModel.postPhotoStory(photoUrl, caption, onDone)
                                         },
@@ -1145,6 +1150,7 @@ private fun MainKindredApp(
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onLoadMoreDiscovery = { viewModel.loadMoreDiscoveryProfiles() },
                                         isFollowingUid = { uid -> uid in followingIdsState },
                                         onToggleFollow = { target ->
                                             viewModel.toggleFollow(target.userId)
@@ -1746,14 +1752,17 @@ private fun MainKindredApp(
                                     val targetHighlights by remember(targetUid) {
                                         viewModel.observeUserHighlights(targetUid)
                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
-                                    val targetFollowerIds = remember(allFollowsState, targetUid) {
-                                        allFollowsState
+                                    val targetFollows by remember(targetUid) {
+                                        viewModel.observeFollowsForProfile(targetUid)
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                    val targetFollowerIds = remember(targetFollows, targetUid) {
+                                        targetFollows
                                             .filter { it.followingUid == targetUid }
                                             .map { it.followerUid }
                                             .toSet()
                                     }
-                                    val targetFollowingIds = remember(allFollowsState, targetUid) {
-                                        allFollowsState
+                                    val targetFollowingIds = remember(targetFollows, targetUid) {
+                                        targetFollows
                                             .filter { it.followerUid == targetUid }
                                             .map { it.followingUid }
                                             .toSet()
@@ -1913,6 +1922,7 @@ private fun MainKindredApp(
                                         onStatusMessage = { msg ->
                                             viewModel.postStatusMessage(msg)
                                         },
+                                        onLoadMore = { viewModel.loadMoreVideoFeed() },
                                         isFollowingUid = { uid -> uid in followingIdsState },
                                         onToggleFollow = { uid ->
                                             viewModel.toggleFollow(uid)

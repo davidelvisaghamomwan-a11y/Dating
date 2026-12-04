@@ -17,10 +17,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -30,6 +31,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.model.PublicProfile
+import com.example.ui.screens.ActivityNotificationsScreen
 import com.example.ui.screens.ProfileScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -152,8 +154,8 @@ class ProfileDashboardNavigationTest {
         node("activity_back_button").performClick()
 
         node("profile_screen").assertIsDisplayed()
-        node("home_screen").assertDoesNotExist()
-        node("activity_screen").assertDoesNotExist()
+        composeTestRule.onAllNodesWithTag("home_screen", useUnmergedTree = true).assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("activity_screen", useUnmergedTree = true).assertCountEquals(0)
         assertEquals(ROUTE_PROFILE, navController.currentDestination?.route)
     }
 
@@ -166,8 +168,8 @@ class ProfileDashboardNavigationTest {
         pressSystemBack()
 
         node("profile_screen").assertIsDisplayed()
-        node("home_screen").assertDoesNotExist()
-        node("activity_screen").assertDoesNotExist()
+        composeTestRule.onAllNodesWithTag("home_screen", useUnmergedTree = true).assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("activity_screen", useUnmergedTree = true).assertCountEquals(0)
         assertEquals(ROUTE_PROFILE, navController.currentDestination?.route)
     }
 
@@ -188,13 +190,22 @@ class ProfileDashboardNavigationTest {
         val scrollBefore = profileListState?.firstVisibleItemIndex ?: -1
         assertTrue("Profile list should have scrolled before opening the dashboard", scrollBefore > 0)
 
-        node("open_dashboard").performClick()
+        // The dashboard button lives in the first LazyColumn item and is off-screen after the
+        // scroll assertion above. Navigate through the same route helper directly so this test
+        // measures saved-state restoration rather than trying to tap an off-screen node.
+        composeTestRule.runOnUiThread { navController.openProfileDashboard() }
+        composeTestRule.waitForIdle()
         node("activity_screen").assertIsDisplayed()
         pressSystemBack()
 
-        composeTestRule.onNodeWithText("Count 1", useUnmergedTree = true).assertIsDisplayed()
+        // Check the restored list position before scrolling back to the counter at the top.
+        // The counter is in the first LazyColumn item and is correctly not displayed at item 120.
         // profileListState is re-captured on the restored composition, so this reads the live state.
         assertEquals(scrollBefore, profileListState?.firstVisibleItemIndex)
+
+        node("profile_list").performScrollToIndex(0)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Count 1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -213,7 +224,7 @@ class ProfileDashboardNavigationTest {
         pressSystemBack()
 
         node("profile_screen").assertIsDisplayed()
-        node("activity_screen").assertDoesNotExist()
+        composeTestRule.onAllNodesWithTag("activity_screen", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
@@ -248,6 +259,10 @@ private fun ProfileStub(
     onListState: (LazyListState) -> Unit
 ) {
     val listState = rememberLazyListState()
+    // Keep screen state at the destination level. A LazyColumn item can leave composition when
+    // scrolled off-screen, so state owned by a child inside that item is not a reliable
+    // representation of profile state across navigation.
+    var count by rememberSaveable { mutableStateOf(0) }
     SideEffect { onListState(listState) }
 
     LazyColumn(
@@ -261,22 +276,16 @@ private fun ProfileStub(
                 Button(onClick = onOpenDashboard, modifier = Modifier.testTag("open_dashboard")) {
                     Text("Professional dashboard")
                 }
-                CounterButton()
+                Button(
+                    onClick = { count++ },
+                    modifier = Modifier.testTag("bump_counter")
+                ) {
+                    Text("Count $count")
+                }
             }
         }
         items(200) { index ->
             Text("Post $index")
         }
-    }
-}
-
-@Composable
-private fun CounterButton() {
-    var count by rememberSaveable { mutableStateOf(0) }
-    Button(
-        onClick = { count++ },
-        modifier = Modifier.testTag("bump_counter")
-    ) {
-        Text("Count $count")
     }
 }

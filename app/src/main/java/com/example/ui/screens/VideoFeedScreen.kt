@@ -146,7 +146,8 @@ fun VideoFeedScreen(
     isModerator: Boolean = false,
     onModeratorDeletePost: ((post: VideoPost, reason: String, details: String) -> Unit)? = null,
     initialPostId: String? = null,
-    uploadProgress: Float? = null
+    uploadProgress: Float? = null,
+    onLoadMore: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
@@ -265,6 +266,11 @@ fun VideoFeedScreen(
                     initialPage = targetIndex,
                     pageCount = { videoPosts.size }
                 )
+                LaunchedEffect(pagerState.currentPage, videoPosts.size) {
+                    if (videoPosts.isNotEmpty() && pagerState.currentPage >= videoPosts.size - 4) {
+                        onLoadMore()
+                    }
+                }
                 LaunchedEffect(initialPostId, videoPosts.size) {
                     if (!initialPostId.isNullOrBlank()) {
                         val idx = videoPosts.indexOfFirst { it.id == initialPostId }

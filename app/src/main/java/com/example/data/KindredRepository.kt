@@ -47,6 +47,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -87,6 +88,12 @@ class KindredRepository(
 ) {
     val socialRepository: SocialAndMediaRepository
         get() = socialRepo
+
+    private val extraDiscoverableProfiles = kotlinx.coroutines.flow.MutableStateFlow<List<PublicProfile>>(emptyList())
+    private var discoverableProfilesCursor: DocumentSnapshot? = null
+    private val _hasMoreDiscoverableProfiles = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val hasMoreDiscoverableProfiles: kotlinx.coroutines.flow.StateFlow<Boolean> = _hasMoreDiscoverableProfiles.asStateFlow()
+    private val isLoadingMoreDiscoverableProfiles = java.util.concurrent.atomic.AtomicBoolean(false)
 
     constructor(context: Context) : this(
         runCatching {
@@ -785,15 +792,64 @@ class KindredRepository(
         )
     }
 
-    fun observeDiscoverableProfiles(userId: String): Flow<List<PublicProfile>> = flow {
-        val path = "publicProfiles"
-        emitAll(
-            db.collection("publicProfiles")
+    fun observeDiscoverableProfiles(userId: String): Flow<List<PublicProfile>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        val firstPage = flow {
+            val path = "publicProfiles"
+            emitAll(
+                db.collection("publicProfiles")
+                    .whereEqualTo("discoverable", true)
+                    .limit(DISCOVERY_PAGE_SIZE)
+                    .snapshots()
+                    .map { snap ->
+                        if (extraDiscoverableProfiles.value.isEmpty()) {
+                            discoverableProfilesCursor = snap.documents.lastOrNull()
+                        }
+                        _hasMoreDiscoverableProfiles.value = snap.documents.size.toLong() >= DISCOVERY_PAGE_SIZE
+                        FirestoreReadMonitor.recordSnapshot("publicProfiles", snap)
+                        snap.toObjectsSafe<PublicProfile>()
+                    }
+                    .catch { handleStreamError(it, OperationType.LIST, path, userId) }
+            )
+        }
+        return kotlinx.coroutines.flow.combine(firstPage, extraDiscoverableProfiles) { first, extra ->
+            (first + extra).distinctBy { it.userId }
+        }
+    }
+
+    suspend fun loadMoreDiscoverableProfiles(userId: String): Result<Unit> {
+        if (userId.isBlank() || !_hasMoreDiscoverableProfiles.value ||
+            !isLoadingMoreDiscoverableProfiles.compareAndSet(false, true)
+        ) return Result.success(Unit)
+        val cursor = discoverableProfilesCursor ?: run {
+            isLoadingMoreDiscoverableProfiles.set(false)
+            return Result.success(Unit)
+        }
+        return try {
+            val query = db.collection("publicProfiles")
                 .whereEqualTo("discoverable", true)
-                .snapshots()
-                .map { snap -> snap.toObjectsSafe<PublicProfile>() }
-                .catch { handleStreamError(it, OperationType.LIST, path, userId) }
-        )
+                .startAfter(cursor)
+                .limit(DISCOVERY_PAGE_SIZE)
+            val snap = try { query.get(com.google.firebase.firestore.Source.SERVER).await() }
+            catch (_: Exception) { query.get(com.google.firebase.firestore.Source.DEFAULT).await() }
+            discoverableProfilesCursor = snap.documents.lastOrNull() ?: cursor
+            _hasMoreDiscoverableProfiles.value = snap.documents.size.toLong() >= DISCOVERY_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("publicProfiles_page", snap)
+            extraDiscoverableProfiles.value = (extraDiscoverableProfiles.value + snap.toObjectsSafe<PublicProfile>())
+                .distinctBy { it.userId }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "publicProfiles")
+            Result.failure(e)
+        } finally {
+            isLoadingMoreDiscoverableProfiles.set(false)
+        }
+    }
+
+    companion object {
+        private const val DISCOVERY_PAGE_SIZE = 60L
     }
 
     fun observeMyOutgoingSwipes(userId: String): Flow<List<SwipeRecord>> = flow {

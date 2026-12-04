@@ -238,6 +238,7 @@ fun HomeFeedScreen(
     onReplyToStory: (authorUid: String, replyText: String) -> Unit = { _, _ -> },
     onOpenVideoFeed: () -> Unit = {},
     onCreateStory: (() -> Unit)? = null,
+    onLoadMoreStories: () -> Unit = {},
     suggestedProfiles: List<DiscoveryCandidate> = emptyList(),
     feedPosts: List<FeedPost> = emptyList(),
     videoPosts: List<VideoPost> = emptyList(),
@@ -756,6 +757,7 @@ fun HomeFeedScreen(
                             onPostVideoStoryWithResult = onPostVideoStoryWithResult,
                             onOpenVideoFeed = onOpenVideoFeed,
                             onCreateStory = onCreateStory,
+                            onLoadMoreStories = onLoadMoreStories,
                             onStatusMessage = onLocationError
                         )
                         HorizontalDivider(

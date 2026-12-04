@@ -88,6 +88,17 @@ class SocialAndMediaRepository(
     private val _isLoadingMoreFeedPosts = MutableStateFlow(false)
     val isLoadingMoreFeedPosts: StateFlow<Boolean> = _isLoadingMoreFeedPosts.asStateFlow()
 
+    private var storiesCursor: DocumentSnapshot? = null
+    private var videoFeedCursor: DocumentSnapshot? = null
+    private val _hasMoreStories = MutableStateFlow(false)
+    val hasMoreStories: StateFlow<Boolean> = _hasMoreStories.asStateFlow()
+    private val _isLoadingMoreStories = MutableStateFlow(false)
+    val isLoadingMoreStories: StateFlow<Boolean> = _isLoadingMoreStories.asStateFlow()
+    private val _hasMoreVideoFeed = MutableStateFlow(false)
+    val hasMoreVideoFeed: StateFlow<Boolean> = _hasMoreVideoFeed.asStateFlow()
+    private val _isLoadingMoreVideoFeed = MutableStateFlow(false)
+    val isLoadingMoreVideoFeed: StateFlow<Boolean> = _isLoadingMoreVideoFeed.asStateFlow()
+
     private val deletedFeedPostIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val deletedVideoPostIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val deletedProfileVideoIdsFlow = MutableStateFlow<Set<String>>(emptySet())
@@ -523,7 +534,10 @@ class SocialAndMediaRepository(
             emitAll(
                 db.collection("presence")
                     .snapshots()
-                    .map { snap -> snap.toObjectsSafe<UserPresence>() }
+                    .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("presence", snap)
+                        snap.toObjectsSafe<UserPresence>()
+                    }
                     .catch { handleStreamError(it, OperationType.LIST, "presence", viewerUid) }
             )
         }
@@ -533,17 +547,48 @@ class SocialAndMediaRepository(
 
     fun observeAllFollows(viewerUid: String): Flow<List<FollowRecord>> {
         if (viewerUid.isBlank()) return flowOf(emptyList())
-        return flow {
-            emitAll(
-                db.collection("follows")
-                    .snapshots()
-                    .map { snap ->
-                        snap.toObjectsSafe<FollowRecord>()
-                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                    }
-                    .catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
-            )
-        }
+        // The app only needs the signed-in user's incoming and outgoing edges. Listening to the
+        // entire social graph made every client download unrelated users' follow records.
+        val outgoing = db.collection("follows")
+            .whereEqualTo("followerUid", viewerUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("follows_outgoing", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        val incoming = db.collection("follows")
+            .whereEqualTo("followingUid", viewerUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("follows_incoming", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        return combine(outgoing, incoming) { sent, received ->
+            (sent + received).distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }.catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
+    }
+
+    fun observeFollowsForProfile(profileUid: String, viewerUid: String): Flow<List<FollowRecord>> {
+        if (profileUid.isBlank() || viewerUid.isBlank()) return flowOf(emptyList())
+        val followers = db.collection("follows")
+            .whereEqualTo("followingUid", profileUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("profile_followers", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        val following = db.collection("follows")
+            .whereEqualTo("followerUid", profileUid)
+            .snapshots()
+            .map { snap ->
+                FirestoreReadMonitor.recordSnapshot("profile_following", snap)
+                snap.toObjectsSafe<FollowRecord>()
+            }
+        return combine(followers, following) { incoming, outgoing ->
+            (incoming + outgoing).distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }.catch { handleStreamError(it, OperationType.LIST, "follows", viewerUid) }
     }
 
     suspend fun followUser(
@@ -1113,8 +1158,13 @@ class SocialAndMediaRepository(
         val liveFlow = flow {
             emitAll(
                 db.collection("stories")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(STORY_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
+                        storiesCursor = snap.documents.lastOrNull()
+                        _hasMoreStories.value = snap.documents.size.toLong() >= STORY_PAGE_SIZE
+                        FirestoreReadMonitor.recordSnapshot("stories", snap)
                         val now = System.currentTimeMillis()
                         snap.documents.mapNotNull { it.toStoryItemSafe() }
                             .filter { !it.isExpiredAt(now) }
@@ -1152,11 +1202,17 @@ class SocialAndMediaRepository(
     suspend fun fetchLatestActiveStories(viewerUid: String): Result<List<StoryItem>> {
         if (viewerUid.isBlank()) return Result.success(emptyList())
         return try {
+            val storiesQuery = db.collection("stories")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(STORY_PAGE_SIZE)
             val snap = try {
-                db.collection("stories").get(Source.SERVER).await()
+                storiesQuery.get(Source.SERVER).await()
             } catch (_: Exception) {
-                db.collection("stories").get(Source.DEFAULT).await()
+                storiesQuery.get(Source.DEFAULT).await()
             }
+            storiesCursor = snap.documents.lastOrNull()
+            _hasMoreStories.value = snap.documents.size.toLong() >= STORY_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("stories_refresh", snap)
             val now = System.currentTimeMillis()
             val deleted = deletedStoryIdsFlow.value
             val allStories = snap.documents.mapNotNull { it.toStoryItemSafe() }
@@ -1183,6 +1239,36 @@ class SocialAndMediaRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "stories")
             Result.failure(e)
+        }
+    }
+
+    suspend fun loadMoreActiveStories(viewerUid: String): Result<Unit> {
+        if (viewerUid.isBlank() || !_hasMoreStories.value || _isLoadingMoreStories.value) return Result.success(Unit)
+        val cursor = storiesCursor ?: return Result.success(Unit)
+        _isLoadingMoreStories.value = true
+        return try {
+            val query = db.collection("stories")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(cursor)
+                .limit(STORY_PAGE_SIZE)
+            val snap = try { query.get(Source.SERVER).await() } catch (_: Exception) { query.get(Source.DEFAULT).await() }
+            storiesCursor = snap.documents.lastOrNull() ?: cursor
+            _hasMoreStories.value = snap.documents.size.toLong() >= STORY_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("stories_page", snap)
+            val now = System.currentTimeMillis()
+            val older = snap.documents.mapNotNull { it.toStoryItemSafe() }.filter { !it.isExpiredAt(now) }
+            val combined = (refreshedStoriesFlow.replayCache.firstOrNull().orEmpty() + older)
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            refreshedStoriesFlow.tryEmit(combined)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "stories")
+            Result.failure(e)
+        } finally {
+            _isLoadingMoreStories.value = false
         }
     }
 
@@ -1653,8 +1739,13 @@ class SocialAndMediaRepository(
         val liveFlow = flow {
             emitAll(
                 db.collection("videoPosts")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(VIDEO_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
+                        videoFeedCursor = snap.documents.lastOrNull()
+                        _hasMoreVideoFeed.value = snap.documents.size.toLong() >= VIDEO_PAGE_SIZE
+                        FirestoreReadMonitor.recordSnapshot("videoPosts", snap)
                         System.nanoTime() to snap.documents.mapNotNull { it.toVideoPostSafe() }
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
@@ -1686,11 +1777,17 @@ class SocialAndMediaRepository(
     suspend fun fetchLatestVideoFeed(viewerUid: String): Result<List<VideoPost>> {
         if (viewerUid.isBlank()) return Result.success(emptyList())
         return try {
+            val videoQuery = db.collection("videoPosts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(VIDEO_PAGE_SIZE)
             val snap = try {
-                db.collection("videoPosts").get(Source.SERVER).await()
+                videoQuery.get(Source.SERVER).await()
             } catch (_: Exception) {
-                db.collection("videoPosts").get(Source.DEFAULT).await()
+                videoQuery.get(Source.DEFAULT).await()
             }
+            videoFeedCursor = snap.documents.lastOrNull()
+            _hasMoreVideoFeed.value = snap.documents.size.toLong() >= VIDEO_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("videoPosts_refresh", snap)
             val deleted = deletedVideoPostIdsFlow.value
             val list = snap.documents.mapNotNull { it.toVideoPostSafe() }
                 .filter { it.id !in deleted }
@@ -1702,6 +1799,36 @@ class SocialAndMediaRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "videoPosts")
             Result.failure(e)
+        }
+    }
+
+    suspend fun loadMoreVideoFeed(viewerUid: String): Result<Unit> {
+        if (viewerUid.isBlank() || !_hasMoreVideoFeed.value || _isLoadingMoreVideoFeed.value) return Result.success(Unit)
+        val cursor = videoFeedCursor ?: return Result.success(Unit)
+        _isLoadingMoreVideoFeed.value = true
+        return try {
+            val query = db.collection("videoPosts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(cursor)
+                .limit(VIDEO_PAGE_SIZE)
+            val snap = try { query.get(Source.SERVER).await() } catch (_: Exception) { query.get(Source.DEFAULT).await() }
+            videoFeedCursor = snap.documents.lastOrNull() ?: cursor
+            _hasMoreVideoFeed.value = snap.documents.size.toLong() >= VIDEO_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("videoPosts_page", snap)
+            val deleted = deletedVideoPostIdsFlow.value
+            val older = snap.documents.mapNotNull { it.toVideoPostSafe() }.filter { it.id !in deleted }
+            val previous = refreshedVideoFeedFlow.replayCache.firstOrNull()?.second.orEmpty()
+            val combined = (previous + older).distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            refreshedVideoFeedFlow.tryEmit(System.nanoTime() to combined)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "videoPosts")
+            Result.failure(e)
+        } finally {
+            _isLoadingMoreVideoFeed.value = false
         }
     }
 
@@ -1874,6 +2001,7 @@ class SocialAndMediaRepository(
                         .limit(limit)
                         .snapshots()
                         .map { snap ->
+                            FirestoreReadMonitor.recordSnapshot("feedPosts", snap)
                             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
                             System.nanoTime() to snap.documents.mapNotNull { it.toFeedPostSafe() }
                                 .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
@@ -1932,6 +2060,7 @@ class SocialAndMediaRepository(
                 query.get(Source.DEFAULT).await()
             }
             _hasMoreFeedPosts.value = snap.documents.size >= limit && limit < MAX_FEED_PAGE_SIZE
+            FirestoreReadMonitor.recordSnapshot("feedPosts_refresh", snap)
             val deleted = deletedFeedPostIdsFlow.value
             val list = snap.documents.mapNotNull { it.toFeedPostSafe() }
                 .filter {
@@ -3505,5 +3634,7 @@ class SocialAndMediaRepository(
     companion object {
         private const val FEED_PAGE_SIZE = 15L
         private const val MAX_FEED_PAGE_SIZE = 150L
+        private const val STORY_PAGE_SIZE = 30L
+        private const val VIDEO_PAGE_SIZE = 15L
     }
 }
