@@ -935,7 +935,7 @@ fun StoryViewerDialog(
                                     isHeldPaused = true
                                 },
                                 onTap = { offset ->
-                                    if (offset.x < size.width * 0.35f) {
+                                    if (offset.x < size.width * 0.30f) {
                                         if (safeActiveIndex > 0) activeIndex = safeActiveIndex - 1
                                     } else {
                                         if (safeActiveIndex < stories.lastIndex) activeIndex = safeActiveIndex + 1 else onDismiss()
@@ -1128,7 +1128,7 @@ fun StoryViewerDialog(
                                 onValueChange = { replyDraft = it },
                                 placeholder = {
                                     Text(
-                                        "Reply to story...",
+                                        "Send message",
                                         color = Color.White.copy(alpha = 0.7f)
                                     )
                                 },
