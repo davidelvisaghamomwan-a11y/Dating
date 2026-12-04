@@ -1009,7 +1009,7 @@ class KindredViewModel(
 
     val videoFeedState: StateFlow<List<VideoPost>> = combine(
         _activeScreenRoute.flatMapLatest { route ->
-            if (route in setOf("home", "search", "profile", "video_feed", "activity")) {
+            if (route in setOf("home", "search", "profile", "video_feed", "activity", "user_profile/{uid}")) {
                 socialRepo.observeVideoFeed(currentUserId)
             } else flowOf(emptyList())
         }.catch { emit(emptyList()) },
@@ -1093,7 +1093,7 @@ class KindredViewModel(
 
     val feedPostsState: StateFlow<List<FeedPost>> = combine(
         _activeScreenRoute.flatMapLatest { route ->
-            if (route in setOf("home", "search", "profile", "activity")) {
+            if (route in setOf("home", "search", "profile", "activity", "user_profile/{uid}")) {
                 socialRepo.observeFeedPosts(currentUserId)
             } else flowOf(emptyList())
         }.catch { emit(emptyList()) },
