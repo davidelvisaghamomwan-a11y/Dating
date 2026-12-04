@@ -386,39 +386,12 @@ fun CreatePostComposerSheet(
                 OutlinedTextField(
                     value = caption,
                     onValueChange = { if (it.length <= 1000) caption = it },
-                    placeholder = { Text("What's on your mind? Share updates, thoughts, or tag #vibes #kindred...") },
+                    placeholder = { Text("What's on your mind?") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(130.dp)
                         .testTag("composer_caption_input")
                 )
-
-                // Hashtag Quick Suggestions
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    listOf("#kindred", "#connect", "#lifestyle", "#travel", "#vibes").forEach { tag ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.clickable {
-                                if (!caption.contains(tag)) {
-                                    caption = if (caption.isBlank()) tag else "$caption $tag"
-                                }
-                            }
-                        ) {
-                            Text(
-                                text = tag,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CoralRose,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-
 
                 // Loading media
                 if (isPreparingMedia) {
