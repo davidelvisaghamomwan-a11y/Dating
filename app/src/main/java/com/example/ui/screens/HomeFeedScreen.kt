@@ -813,6 +813,26 @@ fun HomeFeedScreen(
                         )
                     }
 
+                    if (peopleToKnow.isNotEmpty()) {
+                        item(key = "people_you_may_know_section") {
+                            SuggestedPeopleStrip(
+                                peopleToKnow = peopleToKnow,
+                                activeOnlineCount = activeOnlineCount,
+                                isFollowingUid = isFollowingUid,
+                                onDismissSuggestion = { uid ->
+                                    val updatedDismissed = dismissedSuggestionIds + uid
+                                    dismissedSuggestionIds = updatedDismissed
+                                    suggestionPrefs.edit()
+                                        .putStringSet("dismissed_$currentUserId", updatedDismissed)
+                                        .apply()
+                                },
+                                onOpenActiveUsers = onOpenActiveUsers,
+                                onOpenUserProfile = onOpenUserProfile,
+                                onToggleFollow = onToggleFollow
+                            )
+                        }
+                    }
+
                     // Timeline Posts & Reels Stream
                     if (visibleTimelineItems.isEmpty()) {
                         if (isFeedRefreshing && feedErrorMessage == null) {
@@ -872,25 +892,6 @@ fun HomeFeedScreen(
                             }
                         }
 
-                        if (peopleToKnow.isNotEmpty()) {
-                            item(key = "people_you_may_know_section_empty") {
-                                SuggestedPeopleStrip(
-                                    peopleToKnow = peopleToKnow,
-                                    activeOnlineCount = activeOnlineCount,
-                                    isFollowingUid = isFollowingUid,
-                                    onDismissSuggestion = { uid ->
-                                        val updatedDismissed = dismissedSuggestionIds + uid
-                                        dismissedSuggestionIds = updatedDismissed
-                                        suggestionPrefs.edit()
-                                            .putStringSet("dismissed_$currentUserId", updatedDismissed)
-                                            .apply()
-                                    },
-                                    onOpenActiveUsers = onOpenActiveUsers,
-                                    onOpenUserProfile = onOpenUserProfile,
-                                    onToggleFollow = onToggleFollow
-                                )
-                            }
-                        }
                         }
                     } else {
                         itemsIndexed(visibleTimelineItems, key = { _, item -> item.key }) { index, item ->
