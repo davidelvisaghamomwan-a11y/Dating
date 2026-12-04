@@ -116,7 +116,7 @@ fun FriendsHubScreen(
     androidx.compose.runtime.LaunchedEffect(
         selectedTab, filteredSuggested.size, suggestedProfiles.size, hasMoreDiscoveryProfiles
     ) {
-        if (selectedTab == 2 && filteredSuggested.size < 12 && hasMoreDiscoveryProfiles) {
+        if (isFollowGraphLoaded && selectedTab == 2 && filteredSuggested.size < 12 && hasMoreDiscoveryProfiles) {
             onLoadMoreDiscoveryProfiles()
         }
     }
