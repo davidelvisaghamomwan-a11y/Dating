@@ -240,7 +240,7 @@ fun StoriesTrayRow(
     val trayContext = LocalContext.current
     val mutedStoryAuthorIds = remember(stories, currentUserId) {
         trayContext.getSharedPreferences("kindred_story_preferences", android.content.Context.MODE_PRIVATE)
-            .getStringSet("muted_authors_$currentUserId", emptySet()).orEmpty().toSet()
+            .getStringSet("muted_authors_$currentUserId", mutableSetOf<String>()).orEmpty().toSet()
     }
     val myTargetStoryIndex = remember(stories, currentUserId) {
         val unviewedMine = stories.indexOfFirst { it.userId == currentUserId && currentUserId !in it.viewerUids }
@@ -471,6 +471,7 @@ fun StoryViewerDialog(
         mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex))
     }
     val safeActiveIndex = activeIndex.coerceIn(0, stories.lastIndex)
+    val context = LocalContext.current
     var previousStoryIndex by remember(initialIndex) { mutableIntStateOf(safeActiveIndex) }
     val storySlideOffset = remember { Animatable(0f) }
     LaunchedEffect(safeActiveIndex) {
@@ -484,7 +485,7 @@ fun StoryViewerDialog(
     var mutedStoryAuthorIds by remember(currentUserId) {
         mutableStateOf(
             context.getSharedPreferences("kindred_story_preferences", android.content.Context.MODE_PRIVATE)
-                .getStringSet("muted_authors_$currentUserId", emptySet()).orEmpty().toSet()
+                .getStringSet("muted_authors_$currentUserId", mutableSetOf<String>()).orEmpty().toSet()
         )
     }
     val story = stories[safeActiveIndex]
@@ -505,7 +506,6 @@ fun StoryViewerDialog(
             storyLikeScale.animateTo(1f, tween(220))
         }
     }
-    val context = LocalContext.current
 
     // Determine contiguous author story block for clean Instagram-style segmented progress bars
     var authorBlockStart = safeActiveIndex
