@@ -1,0 +1,93 @@
+name: Emulator UI tests
+
+on:
+  push:
+    branches:
+      - 'feature/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  photo-viewer-emulator:
+    name: Photo viewer on Android emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable KVM for hardware-accelerated emulation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Same config preparation as the APK build. Without it the debug build cannot compile.
+      - name: Prepare debug keystore, Firebase config, and env file
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON" ] && printf '%s' "$GOOGLE_SERVICES_JSON" | python3 -m json.tool >/dev/null 2>&1; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            for target_dir in app/src/debug/res/values app/src/release/res/values; do
+              mkdir -p "$target_dir"
+              printf '%s\n' \
+                '<?xml version="1.0" encoding="utf-8"?>' \
+                '<resources>' \
+                '    <string name="default_web_client_id" translatable="false"></string>' \
+                '</resources>' > "$target_dir/ci_google_services_fallback.xml"
+            done
+          fi
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Run photo viewer tests on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 6G
+          heap-size: 2G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: >
+            ./gradlew connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.example.ui.components.PhotoViewerInstrumentedTest
+
+      - name: Pull screenshots from the emulator
+        if: always()
+        run: |
+          mkdir -p screenshots
+          adb pull /sdcard/Android/data/com.aistudio.kindred.vkqmrx/files/screens screenshots/ || echo "No screenshots were written."
+
+      - name: Upload screenshots and test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: photo-viewer-emulator-results
+          path: |
+            screenshots/
+            app/build/reports/androidTests/
+          if-no-files-found: ignore

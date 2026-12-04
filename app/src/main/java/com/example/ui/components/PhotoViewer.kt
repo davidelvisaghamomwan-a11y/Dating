@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -49,6 +50,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** Test tag on the viewer's root, used by UI tests to drive gestures and read positions. */
+const val PHOTO_VIEWER_ROOT_TAG = "photo_viewer_root"
+
+/** Test tag on one photo page, keyed by the item's key. */
+fun photoViewerPageTag(key: String): String = "photo_viewer_page_$key"
 
 /** One photo the viewer can show. [key] matches the grid tile's key; [imageSource] is a URL or data URL. */
 data class PhotoViewerItem(val key: String, val imageSource: String)
@@ -184,7 +191,7 @@ private fun PhotoViewerContent(
     val dragY = remember { Animatable(0f) }
     val pageFade = remember { Animatable(1f) } // reduced motion: cross-fade between photos
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().testTag(PHOTO_VIEWER_ROOT_TAG)) {
         val screenW = with(density) { maxWidth.toPx() }
         val screenH = with(density) { maxHeight.toPx() }
         val flickPx = with(density) { 600.dp.toPx() }
@@ -362,6 +369,7 @@ private fun PhotoViewerContent(
                                     1f
                                 }
                             }
+                            .testTag(photoViewerPageTag(item.key))
                     )
                 }
             }
