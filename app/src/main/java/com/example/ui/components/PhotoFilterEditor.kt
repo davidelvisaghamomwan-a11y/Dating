@@ -34,10 +34,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,7 +76,8 @@ data class PhotoEditSettings(
     val brightness: Float = 0f,
     val contrast: Float = 1f,
     val saturation: Float = 1f,
-    val warmth: Float = 0f
+    val warmth: Float = 0f,
+    val cropAspectRatio: Float = 4f / 5f
 ) {
     fun reset() = PhotoEditSettings()
 }
@@ -108,13 +112,23 @@ object KindredPhotoFilterProcessor {
     suspend fun exportJpegDataUrl(sourceDataUrl: String, settings: PhotoEditSettings): String? =
         withContext(Dispatchers.Default) {
             val source = MediaImageHelper.decodeBitmapFromDataUrl(sourceDataUrl) ?: return@withContext null
-            val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            val targetRatio = settings.cropAspectRatio.coerceIn(0.5f, 1.5f)
+            val sourceRatio = source.width.toFloat() / source.height.coerceAtLeast(1)
+            val cropped = if (sourceRatio > targetRatio) {
+                val cropWidth = (source.height * targetRatio).toInt().coerceIn(1, source.width)
+                Bitmap.createBitmap(source, (source.width - cropWidth) / 2, 0, cropWidth, source.height)
+            } else {
+                val cropHeight = (source.width / targetRatio).toInt().coerceIn(1, source.height)
+                Bitmap.createBitmap(source, 0, (source.height - cropHeight) / 2, source.width, cropHeight)
+            }
+            val output = Bitmap.createBitmap(cropped.width, cropped.height, Bitmap.Config.ARGB_8888)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 colorFilter = ColorMatrixColorFilter(
                     android.graphics.ColorMatrix(composeColorMatrix(settings).values)
                 )
             }
-            AndroidCanvas(output).drawBitmap(source, 0f, 0f, paint)
+            AndroidCanvas(output).drawBitmap(cropped, 0f, 0f, paint)
+            if (cropped !== source) cropped.recycle()
             ByteArrayOutputStream().use { stream ->
                 if (!output.compress(Bitmap.CompressFormat.JPEG, 92, stream)) {
                     output.recycle()
@@ -251,7 +265,7 @@ fun KindredPhotoEditor(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(4f / 5f)
+                .aspectRatio(current.cropAspectRatio)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF17131B))
                 .testTag("photo_filter_live_preview"),
@@ -261,7 +275,7 @@ fun KindredPhotoEditor(
                 Image(
                     bitmap = bitmap!!,
                     contentDescription = "Edited photo preview",
-                    contentScale = ContentScale.Fit,
+                    contentScale = ContentScale.Crop,
                     colorFilter = ColorFilter.colorMatrix(colorMatrix),
                     modifier = Modifier.fillMaxSize()
                 )
@@ -319,6 +333,21 @@ fun KindredPhotoEditor(
                         }
                     }
                 }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Crop ratio", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { onSettingsChange(index, current.copy(cropAspectRatio = 4f / 5f)) }) {
+                Text("4:5", color = if (current.cropAspectRatio < 0.9f) CoralRose else MaterialTheme.colorScheme.onSurface)
+            }
+            TextButton(onClick = { onSettingsChange(index, current.copy(cropAspectRatio = 1f)) }) {
+                Text("1:1", color = if (current.cropAspectRatio >= 0.9f) CoralRose else MaterialTheme.colorScheme.onSurface)
             }
         }
 
