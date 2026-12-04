@@ -988,6 +988,7 @@ private fun MainKindredApp(
                                             }
                                         },
                                         stories = activeStoriesState,
+                                        onLoadMoreStories = { viewModel.loadMoreStories() },
                                         onPostPhotoStory = { photoUrl, caption, onDone ->
                                             viewModel.postPhotoStory(photoUrl, caption, onDone)
                                         },
