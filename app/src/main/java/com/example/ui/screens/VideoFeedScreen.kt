@@ -114,12 +114,12 @@ import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
 import com.example.util.VideoClipHelper
 import com.example.video.ReelsPlaybackEngine
+import com.example.video.ReelPlaybackPolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -313,7 +313,7 @@ fun VideoFeedScreen(
                 ) { page ->
                     val post = videoPosts[page]
                     val isCurrentActive = pagerState.currentPage == page
-                    val shouldPreload = abs(page - pagerState.currentPage) <= 1
+                    val shouldPreload = ReelPlaybackPolicy.shouldCreatePlayer(page, pagerState.currentPage)
                     ReelPageItem(
                         post = post,
                         authorProfile = profilesByUid[post.userId],
