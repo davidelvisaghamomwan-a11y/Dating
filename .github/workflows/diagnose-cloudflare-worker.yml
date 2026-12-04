@@ -1,6 +1,7 @@
 name: Diagnose Cloudflare Worker Build
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - fix/firestore-read-monitoring
@@ -23,17 +24,29 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          BUILD_ID: 9bc8cb4d-7a82-4ea1-ab6d-3d372f16a9df
+          BUILD_ID: 1ad6dd62-b846-4e5d-bfa0-3f74f51ff24e
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
           BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/builds/builds/$BUILD_ID"
-          curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE" -o cloudflare-build.json
-          curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE/logs" -o cloudflare-build-logs.json
-          node -e "const b=require('./cloudflare-build.json'); const r=b.result||{}; console.log(JSON.stringify({success:b.success,errors:b.errors,build:{id:r.build_uuid,outcome:r.build_outcome,status:r.status,commit:r.commit_hash,branch:r.build_trigger_metadata?.branch,rootDirectory:r.trigger?.root_directory,buildCommand:r.build_trigger_metadata?.build_command,deployCommand:r.build_trigger_metadata?.deploy_command}},null,2))"
-          node -e "const x=require('./cloudflare-build-logs.json'); const lines=x.result?.lines||x.lines||[]; require('node:fs').writeFileSync('cloudflare-build-logs.txt',lines.map(v=>Array.isArray(v)?v.join(' '):String(v)).join('\n')); console.log('Retrieved log lines:',lines.length,'truncated:',x.result?.truncated??x.truncated??false)"
-          grep -Ein "error|failed|fatal|exception|denied|not found|wrangler" cloudflare-build-logs.txt | tail -n 100 || true
+          for endpoint in "$BASE" "$BASE/logs"; do
+            name=cloudflare-build.json
+            [[ "$endpoint" == */logs ]] && name=cloudflare-build-logs.json
+            status=$(curl --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -w '%{http_code}' "$endpoint" -o "$name")
+            echo "Cloudflare API endpoint $endpoint returned HTTP $status"
+            if [[ "$status" != "200" ]]; then
+              echo "Cloudflare build details are unavailable through this token/endpoint; continuing with local Worker validation."
+              printf '{"httpStatus":%s,"unavailable":true}\n' "$status" > "$name"
+            fi
+          done
+          if node -e "const b=require('./cloudflare-build.json'); process.exit(b.result ? 0 : 1)"; then
+            node -e "const b=require('./cloudflare-build.json'); const r=b.result||{}; console.log(JSON.stringify({success:b.success,errors:b.errors,build:{id:r.build_uuid,outcome:r.build_outcome,status:r.status,commit:r.commit_hash,branch:r.build_trigger_metadata?.branch,rootDirectory:r.trigger?.root_directory,buildCommand:r.build_trigger_metadata?.build_command,deployCommand:r.build_trigger_metadata?.deploy_command}},null,2))"
+          fi
+          if node -e "const x=require('./cloudflare-build-logs.json'); process.exit(Array.isArray(x.result?.lines)||Array.isArray(x.lines) ? 0 : 1)"; then
+            node -e "const x=require('./cloudflare-build-logs.json'); const lines=x.result?.lines||x.lines||[]; require('node:fs').writeFileSync('cloudflare-build-logs.txt',lines.map(v=>Array.isArray(v)?v.join(' '):String(v)).join('\\n')); console.log('Retrieved log lines:',lines.length,'truncated:',x.result?.truncated??x.truncated??false)"
+            grep -Ein "error|failed|fatal|exception|denied|not found|wrangler" cloudflare-build-logs.txt | tail -n 100 || true
+          fi
       - name: Install Worker dependencies
         working-directory: worker
         run: npm ci
