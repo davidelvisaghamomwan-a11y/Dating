@@ -1445,18 +1445,22 @@ class SocialAndMediaRepository(
         return try {
             val uid = requireUserId()
             val storyRef = db.collection("stories").document(cleanStoryId)
-            val batch = db.batch()
-            batch.update(storyRef, "viewerUids", FieldValue.arrayUnion(uid))
-            batch.set(
-                storyRef.collection("viewers").document(uid),
-                mapOf(
-                    "viewerId" to uid,
-                    "viewedAt" to FieldValue.serverTimestamp(),
-                    "liked" to false
-                ),
-                com.google.firebase.firestore.SetOptions.merge()
-            )
-            batch.commit().await()
+            val viewerRef = storyRef.collection("viewers").document(uid)
+            db.runTransaction { transaction ->
+                val viewerSnapshot = transaction.get(viewerRef)
+                val existingLiked = viewerSnapshot.getBoolean("liked") ?: false
+                transaction.update(storyRef, "viewerUids", FieldValue.arrayUnion(uid))
+                transaction.set(
+                    viewerRef,
+                    mapOf(
+                        "viewerId" to uid,
+                        "viewedAt" to FieldValue.serverTimestamp(),
+                        "liked" to existingLiked
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+                null
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
