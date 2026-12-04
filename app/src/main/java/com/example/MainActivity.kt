@@ -1168,6 +1168,9 @@ private fun MainKindredApp(
                                         onReplyToStory = { authorUid, replyText ->
                                             viewModel.replyToStory(authorUid, replyText)
                                         },
+                                        onReplyToStoryWithReference = { story, replyText ->
+                                            viewModel.replyToStory(story.userId, replyText, story)
+                                        },
                                         onOpenActivity = {
                                             navigateToTab(ROUTE_ACTIVITY)
                                         },
