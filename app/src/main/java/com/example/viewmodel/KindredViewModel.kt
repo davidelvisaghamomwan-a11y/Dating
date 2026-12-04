@@ -3257,6 +3257,13 @@ class KindredViewModel(
         viewModelScope.launch { socialRepo.markStoryViewed(storyId) }
     }
 
+    fun toggleStoryLike(storyId: String, currentlyLiked: Boolean) {
+        viewModelScope.launch {
+            socialRepo.toggleStoryLike(storyId, currentlyLiked)
+                .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Unable to update story like" }
+        }
+    }
+
     fun deleteStory(storyId: String) {
         val cleanStoryId = storyId.trim()
         if (cleanStoryId.isBlank()) return
