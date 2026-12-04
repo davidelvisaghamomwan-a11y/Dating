@@ -64,6 +64,7 @@ fun FriendsHubScreen(
     followingIds: Set<String>,
     pendingFollowRequestIds: Set<String> = emptySet(),
     blockedUserIds: Set<String> = emptySet(),
+    isFollowGraphLoaded: Boolean = false,
     hasMoreDiscoveryProfiles: Boolean = false,
     onLoadMoreDiscoveryProfiles: () -> Unit = {},
     suggestedProfiles: List<PublicProfile>,
@@ -102,9 +103,9 @@ fun FriendsHubScreen(
     }
     val filteredSuggested = remember(
         suggestedProfiles, followingIds, pendingFollowRequestIds,
-        blockedUserIds, currentUserId, dismissedSuggestionIds
+        blockedUserIds, currentUserId, dismissedSuggestionIds, isFollowGraphLoaded
     ) {
-        suggestedProfiles.filter { profile ->
+        if (!isFollowGraphLoaded) emptyList() else suggestedProfiles.filter { profile ->
             val uid = profile.userId.trim()
             uid.isNotBlank() && uid != currentUserId &&
                 uid !in followingIds && uid !in pendingFollowRequestIds &&
