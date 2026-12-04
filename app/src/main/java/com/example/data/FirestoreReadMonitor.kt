@@ -2,8 +2,6 @@ package com.example.data
 
 import android.util.Log
 import com.google.firebase.firestore.QuerySnapshot
-import java.time.LocalDate
-import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -19,7 +17,7 @@ object FirestoreReadMonitor {
     private val total = AtomicLong(0L)
     @Volatile private var dayKey: String = currentUtcDay()
 
-    private fun currentUtcDay(): String = LocalDate.now(ZoneOffset.UTC).toString()
+    private fun currentUtcDay(): String = (System.currentTimeMillis() / 86_400_000L).toString()
 
     @Synchronized
     private fun resetIfNewDay() {
