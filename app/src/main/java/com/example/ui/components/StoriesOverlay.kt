@@ -561,7 +561,7 @@ fun StoryViewerDialog(
     LaunchedEffect(story.id, safeActiveIndex) {
         elapsedMs = 0L
         videoProgress = 0f
-        if (story.id.isNotBlank() && currentUserId.isNotBlank() && currentUserId !in story.viewerUids) {
+        if (story.id.isNotBlank() && currentUserId.isNotBlank() && currentUserId != story.userId) {
             onMarkViewed(story.id)
         }
         if (story.mediaType == "VIDEO") {
