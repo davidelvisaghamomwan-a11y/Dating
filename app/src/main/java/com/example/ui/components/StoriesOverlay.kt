@@ -449,6 +449,7 @@ fun StoryViewerDialog(
     onReplyToStory: ((authorUid: String, replyText: String) -> Unit)? = null,
     onReplyToStoryWithReference: ((story: StoryItem, replyText: String) -> Unit)? = null,
     onToggleStoryLike: (storyId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
+    onReportStory: (StoryItem) -> Unit = {},
     isModerator: Boolean = false,
     onModeratorDeleteStory: ((story: StoryItem, reason: String, details: String) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -763,7 +764,8 @@ fun StoryViewerDialog(
                                 DropdownMenu(expanded = showStoryOptions, onDismissRequest = { showStoryOptions = false }) {
                                     DropdownMenuItem(text = { Text("Report story") }, onClick = {
                                         showStoryOptions = false
-                                        feedbackPillMessage = "Report flow is not connected yet"
+                                        onReportStory(story)
+                                        feedbackPillMessage = "Story report submitted"
                                     })
                                     DropdownMenuItem(text = { Text(if (isStoryMutedForSession) "Unmute stories" else "Mute stories") }, onClick = {
                                         showStoryOptions = false
