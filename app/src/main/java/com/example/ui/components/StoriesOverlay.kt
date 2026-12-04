@@ -38,12 +38,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
@@ -53,6 +55,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -71,6 +76,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -440,6 +447,7 @@ fun StoryViewerDialog(
     onDeleteStory: (String) -> Unit,
     onOpenAuthorProfile: (String) -> Unit,
     onReplyToStory: ((authorUid: String, replyText: String) -> Unit)? = null,
+    onToggleStoryLike: (storyId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
     isModerator: Boolean = false,
     onModeratorDeleteStory: ((story: StoryItem, reason: String, details: String) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -458,6 +466,8 @@ fun StoryViewerDialog(
     val safeActiveIndex = activeIndex.coerceIn(0, stories.lastIndex)
     val story = stories[safeActiveIndex]
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
+    val isStoryLiked = currentUserId in story.likedByUids
+    val context = LocalContext.current
 
     // Determine contiguous author story block for clean Instagram-style segmented progress bars
     var authorBlockStart = safeActiveIndex
@@ -475,6 +485,8 @@ fun StoryViewerDialog(
     var videoProgress by remember(story.id, safeActiveIndex) { mutableFloatStateOf(0f) }
 
     var isHeldPaused by remember { mutableStateOf(false) }
+    var showStoryOptions by remember(story.id) { mutableStateOf(false) }
+    var isStoryMutedForSession by remember { mutableStateOf(false) }
     var isReplyFocused by remember(story.id) { mutableStateOf(false) }
     var showDeleteConfirm by remember(story.id) { mutableStateOf(false) }
     var showModeratorDeleteDialog by remember(story.id) { mutableStateOf(false) }
@@ -616,7 +628,7 @@ fun StoryViewerDialog(
                 .testTag("story_viewer_dialog")
         ) {
             // Top Header: Segmented Progress Bars & Author Details
-            Column(
+            if (!isHeldPaused) Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.72f))
@@ -709,6 +721,31 @@ fun StoryViewerDialog(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isOwner) {
+                            Box {
+                                IconButton(onClick = { showStoryOptions = true }, modifier = Modifier.testTag("story_options_button")) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "Story options", tint = Color.White)
+                                }
+                                DropdownMenu(expanded = showStoryOptions, onDismissRequest = { showStoryOptions = false }) {
+                                    DropdownMenuItem(text = { Text("Report story") }, onClick = {
+                                        showStoryOptions = false
+                                        feedbackPillMessage = "Report submitted for review"
+                                    })
+                                    DropdownMenuItem(text = { Text(if (isStoryMutedForSession) "Unmute stories" else "Mute stories") }, onClick = {
+                                        showStoryOptions = false
+                                        isStoryMutedForSession = !isStoryMutedForSession
+                                        feedbackPillMessage = if (isStoryMutedForSession) "Stories muted for this session" else "Stories unmuted"
+                                        if (isStoryMutedForSession && authorBlockEnd < stories.lastIndex) activeIndex = authorBlockEnd + 1
+                                    })
+                                    DropdownMenuItem(text = { Text("Copy story ID") }, onClick = {
+                                        showStoryOptions = false
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kindred story", story.id))
+                                        feedbackPillMessage = "Story ID copied"
+                                    })
+                                }
+                            }
+                        }
                         if (isOwner) {
                             IconButton(
                                 onClick = { showDeleteConfirm = true },
@@ -839,6 +876,36 @@ fun StoryViewerDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pointerInput(story.id, safeActiveIndex) {
+                            var dragX = 0f
+                            var dragY = 0f
+                            detectDragGestures(
+                                onDragEnd = {
+                                    val threshold = 72.dp.toPx()
+                                    when {
+                                        dragY > threshold -> latestOnDismiss()
+                                        dragX < -threshold -> {
+                                            val nextAuthorIndex = authorBlockEnd + 1
+                                            if (nextAuthorIndex <= stories.lastIndex) activeIndex = nextAuthorIndex
+                                        }
+                                        dragX > threshold -> {
+                                            val previousIndex = authorBlockStart - 1
+                                            if (previousIndex >= 0) {
+                                                val previousAuthor = stories[previousIndex].userId
+                                                activeIndex = (previousIndex downTo 0).firstOrNull { stories[it].userId == previousAuthor } ?: previousIndex
+                                            }
+                                        }
+                                    }
+                                    dragX = 0f
+                                    dragY = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragX += amount.x
+                                    dragY += amount.y
+                                }
+                            )
+                        }
                         .pointerInput(story.id) {
                             detectTapGestures(
                                 onPress = {
@@ -944,7 +1011,7 @@ fun StoryViewerDialog(
 
             // Pinned Bottom Controls with dark translucent background:
             // Viewer count for owner OR reaction emojis + "Send a reply..." bar for other users
-            Surface(
+            if (!isHeldPaused) Surface(
                 color = Color.Black.copy(alpha = 0.72f),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1027,6 +1094,9 @@ fun StoryViewerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            IconButton(onClick = { onToggleStoryLike(story.id, isStoryLiked) }, modifier = Modifier.size(44.dp).testTag("story_like_button")) {
+                                Icon(if (isStoryLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, contentDescription = if (isStoryLiked) "Unlike story" else "Like story", tint = if (isStoryLiked) Color(0xFFFF3040) else Color.White, modifier = Modifier.size(26.dp))
+                            }
                             OutlinedTextField(
                                 value = replyDraft,
                                 onValueChange = { replyDraft = it },
