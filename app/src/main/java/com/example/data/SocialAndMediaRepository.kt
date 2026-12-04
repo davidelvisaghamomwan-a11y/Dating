@@ -2560,7 +2560,7 @@ class SocialAndMediaRepository(
             val now = System.currentTimeMillis()
             val archivedAt = Timestamp.now()
             val purgeAt = Timestamp((now + 30L * 24L * 60L * 60L * 1000L) / 1000L, 0)
-            val archivedData = (snap.data() ?: emptyMap<String, Any>()).toMutableMap()
+            val archivedData = (snap.data ?: emptyMap<String, Any>()).toMutableMap()
             listOf("authorCountry", "authorCity", "location", "locationLabel", "locationName", "locationTag", "locationTags", "locationId", "locationMetadata", "postLocation", "authorLocation", "latitude", "longitude", "lat", "lng", "gps", "gpsCoordinates", "gpsLatitude", "gpsLongitude", "coordinates", "locationCoordinates", "geo", "geoPoint", "geopoint", "geolocation", "geohash", "geoHash", "geohash3", "geohash4", "placeId", "placeName").forEach { archivedData.remove(it) }
             archivedData["postId"] = cleanPostId
             archivedData["status"] = "ARCHIVED"
@@ -2607,7 +2607,7 @@ class SocialAndMediaRepository(
             if (purgeAt <= System.currentTimeMillis()) {
                 return Result.failure(IllegalStateException("This post's 30-day archive period has expired."))
             }
-            val restoredData = (archiveSnap.data() ?: emptyMap<String, Any>()).toMutableMap()
+            val restoredData = (archiveSnap.data ?: emptyMap<String, Any>()).toMutableMap()
             restoredData.remove("status")
             restoredData.remove("postId")
             restoredData.remove("archivedAt")
