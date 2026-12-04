@@ -27,6 +27,7 @@
     <string name="edit_profile_back_cd">Back to profile</string>
     <string name="btn_sign_out">Sign Out</string>
     <string name="cd_app_logo">Kindred emblem</string>
+    <string name="cd_splash_screen">Kindred launch screen</string>
     <string name="cd_auth_hero">Twilight rooftop illustration</string>
     <string name="cd_match_art">Constellation match illustration</string>
     <string name="cd_profile_photo">Profile photo</string>

@@ -44,7 +44,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.Kindred.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

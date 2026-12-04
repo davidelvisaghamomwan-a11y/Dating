@@ -130,8 +130,10 @@ import com.example.ui.components.CreateStoryStudioDialog
 import com.example.ui.components.KindredMediaPicker
 import com.example.ui.components.FullscreenIncomingCallDialog
 import com.example.ui.components.InAppCallOverlay
+import com.example.ui.components.LaunchSplashOverlay
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.ProfileSearchSheet
+import com.example.ui.components.SPLASH_DISPLAY_DURATION_MS
 import com.example.ui.screens.ActiveUsersScreen
 import com.example.ui.screens.ActivityNotificationsScreen
 import com.example.ui.screens.AdminActivityLogScreen
@@ -257,14 +259,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_MyApplication)
         super.onCreate(savedInstanceState)
         runCatching { configureAppCheck(this, intent) }
         runCatching { MediaImageHelper.initImageCache(applicationContext) }
         runCatching { enableEdgeToEdge() }
         runCatching { KindredNotificationHelper.ensureChannels(this) }
         pendingDeepLinkMatchId = runCatching { extractMatchDeepLink(intent) }.getOrNull()
+        val showInitialSplash = savedInstanceState == null
         setContent {
             KindredTheme {
+                var showSplash by rememberSaveable { mutableStateOf(showInitialSplash) }
+                LaunchedEffect(showSplash) {
+                    if (showSplash) {
+                        delay(SPLASH_DISPLAY_DURATION_MS)
+                        showSplash = false
+                    }
+                }
                 val firebaseAuth = remember {
                     runCatching {
                         if (FirebaseApp.getApps(this@MainActivity).isEmpty()) {
@@ -277,39 +288,42 @@ class MainActivity : ComponentActivity() {
                         }
                     }.getOrNull()
                 }
-                if (firebaseAuth != null) {
-                    AppNavigation(
-                        auth = firebaseAuth,
-                        pendingDeepLinkMatchId = pendingDeepLinkMatchId,
-                        onConsumeDeepLink = { pendingDeepLinkMatchId = null }
-                    )
-                } else {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (firebaseAuth != null) {
+                        AppNavigation(
+                            auth = firebaseAuth,
+                            pendingDeepLinkMatchId = pendingDeepLinkMatchId,
+                            onConsumeDeepLink = { pendingDeepLinkMatchId = null }
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
                         ) {
-                            Text(
-                                text = "Firebase Configuration Missing",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Add app/google-services.json (or set the GOOGLE_SERVICES_JSON GitHub secret) and rebuild the APK to enable sign-in and live sync.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                textAlign = TextAlign.Center
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "Firebase Configuration Missing",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Add app/google-services.json (or set the GOOGLE_SERVICES_JSON GitHub secret) and rebuild the APK to enable sign-in and live sync.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
+                    LaunchSplashOverlay(visible = showSplash)
                 }
             }
         }
