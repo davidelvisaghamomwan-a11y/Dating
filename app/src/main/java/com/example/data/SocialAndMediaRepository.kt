@@ -2561,7 +2561,7 @@ class SocialAndMediaRepository(
             val archivedAt = Timestamp.now()
             val purgeAt = Timestamp((now + 30L * 24L * 60L * 60L * 1000L) / 1000L, 0)
             val archivedData = (snap.data() ?: emptyMap()).toMutableMap()
-            listOf("authorCountry", "authorCity", "location", "locationLabel", "locationName", "locationTag", "locationTags", "latitude", "longitude", "lat", "lng", "gps", "gpsCoordinates", "coordinates", "geohash", "geoHash", "geohash3", "geohash4").forEach { archivedData.remove(it) }
+            listOf("authorCountry", "authorCity", "location", "locationLabel", "locationName", "locationTag", "locationTags", "locationId", "locationMetadata", "postLocation", "authorLocation", "latitude", "longitude", "lat", "lng", "gps", "gpsCoordinates", "gpsLatitude", "gpsLongitude", "coordinates", "locationCoordinates", "geo", "geoPoint", "geopoint", "geolocation", "geohash", "geoHash", "geohash3", "geohash4", "placeId", "placeName").forEach { archivedData.remove(it) }
             archivedData["postId"] = cleanPostId
             archivedData["status"] = "ARCHIVED"
             archivedData["archivedAt"] = archivedAt
