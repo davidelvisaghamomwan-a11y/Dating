@@ -1,0 +1,56 @@
+name: Diagnose Cloudflare Worker Build
+
+on:
+  push:
+    branches:
+      - fix/firestore-read-monitoring
+    paths:
+      - '.github/workflows/diagnose-cloudflare-worker.yml'
+      - 'worker/**'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch failed Cloudflare build metadata and logs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BUILD_ID: 9bc8cb4d-7a82-4ea1-ab6d-3d372f16a9df
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/builds/builds/$BUILD_ID"
+          curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE" -o cloudflare-build.json
+          curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE/logs" -o cloudflare-build-logs.json
+          node -e "const b=require('./cloudflare-build.json'); const r=b.result||{}; console.log(JSON.stringify({success:b.success,errors:b.errors,build:{id:r.build_uuid,outcome:r.build_outcome,status:r.status,commit:r.commit_hash,branch:r.build_trigger_metadata?.branch,rootDirectory:r.trigger?.root_directory,buildCommand:r.build_trigger_metadata?.build_command,deployCommand:r.build_trigger_metadata?.deploy_command}},null,2))"
+          node -e "const x=require('./cloudflare-build-logs.json'); const lines=x.result?.lines||x.lines||[]; require('node:fs').writeFileSync('cloudflare-build-logs.txt',lines.map(v=>Array.isArray(v)?v.join(' '):String(v)).join('\n')); console.log('Retrieved log lines:',lines.length,'truncated:',x.result?.truncated??x.truncated??false)"
+          grep -Ein "error|failed|fatal|exception|denied|not found|wrangler" cloudflare-build-logs.txt | tail -n 100 || true
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm ci
+      - name: Type-check Worker
+        working-directory: worker
+        run: npm run typecheck
+      - name: Run Worker tests
+        working-directory: worker
+        run: npm test
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-worker-build-diagnostics
+          path: |
+            cloudflare-build.json
+            cloudflare-build-logs.json
+            cloudflare-build-logs.txt
+          if-no-files-found: warn
+          retention-days: 7
