@@ -479,6 +479,7 @@ data class StoryItem(
     val mediaDurationSec: Long = 0L,
     val chunkCount: Long = 0L,
     val viewerUids: List<String> = emptyList(),
+    val likedByUids: List<String> = emptyList(),
     val expiresAt: Timestamp? = null,
     val expiresAtMs: Long = 0L,
     @get:PropertyName("isTestAccount") @field:PropertyName("isTestAccount") val isTestAccount: Boolean = false,
