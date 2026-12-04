@@ -3281,7 +3281,7 @@ class KindredViewModel(
         }
     }
 
-    fun replyToStory(authorUid: String, replyText: String, onDone: (Boolean) -> Unit = {}) {
+    fun replyToStory(authorUid: String, replyText: String, story: StoryItem? = null, onDone: (Boolean) -> Unit = {}) {
         if (authorUid.isBlank() || replyText.isBlank() || authorUid == currentUserId) return
         viewModelScope.launch {
             val matchRes = repository.createOrOpenDirectMatch(authorUid)
@@ -3290,7 +3290,11 @@ class KindredViewModel(
                     matchId = matchId,
                     participantUids = listOf(currentUserId, authorUid).distinct(),
                     text = "Replied to story: $replyText",
-                    messageType = "TEXT"
+                    messageType = "TEXT",
+                    storyId = story?.id,
+                    storyAuthorUid = story?.userId ?: authorUid,
+                    storyPreviewUrl = story?.thumbnailDataUrl ?: story?.mediaDataUrl,
+                    storyPreviewCaption = story?.caption
                 )
                 _actionStatusMessage.value = "Reply sent to DM"
                 onDone(true)
