@@ -114,7 +114,10 @@ class ProfilePhotoPersistenceTest {
 
         assertEquals(listOf(replacement, canonicalUrl), photos)
         assertEquals(replacement, afterReplace.activeProfilePhotoUrl())
-        assertFalse(afterReplace.auditProfilePhotos().needsFirestoreCleanup)
+        val audit = afterReplace.auditProfilePhotos()
+        assertTrue(audit.needsFirestoreCleanup)
+        assertFalse(ProfilePhotoAudit.canSafelyNormalizePhotoReferences(audit))
+        assertEquals(listOf(canonicalUrl), audit.legacyExtraGalleryPhotos)
     }
 
     @Test
