@@ -816,15 +816,43 @@ class KindredViewModel(
         initialValue = emptyList()
     )
 
-    val followingIdsState: StateFlow<Set<String>> = allFollowsState
-        .map { list ->
-            list.filter { it.followerUid == currentUserId }.map { it.followingUid }.toSet()
-        }
+    private val optimisticFollowingIds = MutableStateFlow<Set<String>>(emptySet())
+    private val recentlyUnfollowedIds = MutableStateFlow<Set<String>>(emptySet())
+
+    val followingIdsState: StateFlow<Set<String>> = combine(
+        allFollowsState,
+        optimisticFollowingIds
+    ) { list, optimistic ->
+        list.filter { it.followerUid == currentUserId }.map { it.followingUid }.toSet() + optimistic
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptySet()
+    )
+
+    val blockedUserIdsState: StateFlow<Set<String>> = blockingStateFlow
+        .map { it.allBlockedIds }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = emptySet()
         )
+
+    val pendingFollowRequestIdsState: StateFlow<Set<String>> =
+        socialRepo.observeFriendRequestsForUser(currentUserId)
+            .map { requests ->
+                requests.asSequence()
+                    .filter { it.fromUid == currentUserId && it.status.equals("PENDING", true) }
+                    .map { it.toUid }
+                    .filter { it.isNotBlank() }
+                    .toSet()
+            }
+            .catch { emit(emptySet()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptySet()
+            )
 
     val followerIdsState: StateFlow<Set<String>> = allFollowsState
         .map { list ->
@@ -840,17 +868,22 @@ class KindredViewModel(
 
     val suggestedProfilesState: StateFlow<List<SuggestedFriendItem>> = combine(
         dashboardState,
-        followingIdsState
-    ) { dashUi, followingIds ->
+        followingIdsState,
+        pendingFollowRequestIdsState,
+        blockedUserIdsState,
+        recentlyUnfollowedIds
+    ) { dashUi, followingIds, pendingIds, blockedIds, recentlyUnfollowed ->
         val snap = (dashUi as? UiState.Success)?.data ?: return@combine emptyList()
+        val excludedIds = followingIds + pendingIds + blockedIds + recentlyUnfollowed + currentUserId
         val myProfile = snap.myProfile
         val myInterests = myProfile?.interests.orEmpty()
         val myCity = myProfile?.cityLabel.orEmpty()
         val myCountry = myProfile?.country.orEmpty()
 
         snap.searchableProfiles
-            .filter { c ->
-                c.profile.userId !in followingIds && c.profile.userId != currentUserId
+            .filter { candidate ->
+                val uid = candidate.profile.userId.trim()
+                uid.isNotBlank() && uid !in excludedIds
             }
             .map { candidate ->
                 val p = candidate.profile
@@ -2829,15 +2862,40 @@ class KindredViewModel(
         if (targetUid.isBlank() || targetUid == currentUserId) return
         val snap = (dashboardState.value as? UiState.Success)?.data
         val currentlyFollowing = targetUid in followingIdsState.value
+        val wasOptimisticallyFollowing = targetUid in optimisticFollowingIds.value
+        if (currentlyFollowing) {
+            optimisticFollowingIds.update { it - targetUid }
+            recentlyUnfollowedIds.update { it + targetUid }
+        } else {
+            optimisticFollowingIds.update { it + targetUid }
+            recentlyUnfollowedIds.update { it - targetUid }
+        }
         viewModelScope.launch {
-            if (currentlyFollowing) {
+            val result = if (currentlyFollowing) {
                 socialRepo.unfollowUser(targetUid)
-                    .onSuccess { _actionStatusMessage.value = "Unfollowed" }
-                    .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not unfollow" }
             } else {
                 socialRepo.followUser(targetUid, snap?.myProfile, defaultDisplayName)
-                    .onSuccess { _actionStatusMessage.value = "Following" }
-                    .onFailure { _actionStatusMessage.value = it.localizedMessage ?: "Could not follow user" }
+            }
+            result.onSuccess {
+                if (currentlyFollowing) {
+                    _actionStatusMessage.value = "Unfollowed"
+                    delay(24 * 60 * 60 * 1000L)
+                    recentlyUnfollowedIds.update { it - targetUid }
+                } else {
+                    _actionStatusMessage.value = "Following"
+                }
+            }.onFailure { error ->
+                if (currentlyFollowing) {
+                    recentlyUnfollowedIds.update { it - targetUid }
+                    if (wasOptimisticallyFollowing) optimisticFollowingIds.update { it + targetUid }
+                } else {
+                    optimisticFollowingIds.update { it - targetUid }
+                }
+                _actionStatusMessage.value = error.localizedMessage ?: if (currentlyFollowing) {
+                    "Could not unfollow"
+                } else {
+                    "Could not follow user"
+                }
             }
         }
     }
