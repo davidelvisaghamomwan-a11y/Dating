@@ -922,13 +922,11 @@ class KindredViewModel(
     private val _pendingDeletedFeedPostIds = MutableStateFlow<Set<String>>(emptySet())
     private val _storyExpiryTickMs = MutableStateFlow(System.currentTimeMillis())
 
-    val activeStoriesState: StateFlow<List<StoryItem>> = _activeScreenRoute
-        .flatMapLatest { route ->
+    val activeStoriesState: StateFlow<List<StoryItem>> = combine(
+        _activeScreenRoute.flatMapLatest { route ->
             if (route in setOf("home", "profile")) socialRepo.observeActiveStories(currentUserId)
             else flowOf(emptyList())
-        }.catch { emit(emptyList()) }
-        .let { storiesFlow -> combine(
-        storiesFlow,
+        }.catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedStoryIds,
         _storyExpiryTickMs
