@@ -816,14 +816,16 @@ class KindredViewModel(
         initialValue = emptyList()
     )
 
-    private val optimisticFollowingIds = MutableStateFlow<Set<String>>(emptySet())
+    private val optimisticFollowOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val recentlyUnfollowedIds = MutableStateFlow<Set<String>>(emptySet())
 
     val followingIdsState: StateFlow<Set<String>> = combine(
         allFollowsState,
-        optimisticFollowingIds
-    ) { list, optimistic ->
-        list.filter { it.followerUid == currentUserId }.map { it.followingUid }.toSet() + optimistic
+        optimisticFollowOverrides
+    ) { list, overrides ->
+        val serverFollowing = list.filter { it.followerUid == currentUserId }
+            .map { it.followingUid }.toSet()
+        (serverFollowing + overrides.filterValues { it }.keys) - overrides.filterValues { !it }.keys
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -2862,12 +2864,11 @@ class KindredViewModel(
         if (targetUid.isBlank() || targetUid == currentUserId) return
         val snap = (dashboardState.value as? UiState.Success)?.data
         val currentlyFollowing = targetUid in followingIdsState.value
-        val wasOptimisticallyFollowing = targetUid in optimisticFollowingIds.value
+        val desiredFollowing = !currentlyFollowing
+        optimisticFollowOverrides.update { it + (targetUid to desiredFollowing) }
         if (currentlyFollowing) {
-            optimisticFollowingIds.update { it - targetUid }
             recentlyUnfollowedIds.update { it + targetUid }
         } else {
-            optimisticFollowingIds.update { it + targetUid }
             recentlyUnfollowedIds.update { it - targetUid }
         }
         viewModelScope.launch {
@@ -2877,20 +2878,25 @@ class KindredViewModel(
                 socialRepo.followUser(targetUid, snap?.myProfile, defaultDisplayName)
             }
             result.onSuccess {
-                if (currentlyFollowing) {
-                    _actionStatusMessage.value = "Unfollowed"
-                    delay(24 * 60 * 60 * 1000L)
-                    recentlyUnfollowedIds.update { it - targetUid }
-                } else {
-                    _actionStatusMessage.value = "Following"
+                _actionStatusMessage.value = if (desiredFollowing) "Following" else "Unfollowed"
+                withTimeoutOrNull(5_000L) {
+                    allFollowsState.first { follows ->
+                        val serverHasFollow = follows.any {
+                            it.followerUid == currentUserId && it.followingUid == targetUid
+                        }
+                        serverHasFollow == desiredFollowing
+                    }
+                }
+                optimisticFollowOverrides.update { it - targetUid }
+                if (!desiredFollowing) {
+                    launch {
+                        delay(24 * 60 * 60 * 1000L)
+                        recentlyUnfollowedIds.update { it - targetUid }
+                    }
                 }
             }.onFailure { error ->
-                if (currentlyFollowing) {
-                    recentlyUnfollowedIds.update { it - targetUid }
-                    if (wasOptimisticallyFollowing) optimisticFollowingIds.update { it + targetUid }
-                } else {
-                    optimisticFollowingIds.update { it - targetUid }
-                }
+                optimisticFollowOverrides.update { it - targetUid }
+                if (currentlyFollowing) recentlyUnfollowedIds.update { it - targetUid }
                 _actionStatusMessage.value = error.localizedMessage ?: if (currentlyFollowing) {
                     "Could not unfollow"
                 } else {
