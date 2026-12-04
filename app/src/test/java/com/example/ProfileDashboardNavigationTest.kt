@@ -254,6 +254,10 @@ private fun ProfileStub(
     onListState: (LazyListState) -> Unit
 ) {
     val listState = rememberLazyListState()
+    // Keep screen state at the destination level. A LazyColumn item can leave composition when
+    // scrolled off-screen, so state owned by a child inside that item is not a reliable
+    // representation of profile state across navigation.
+    var count by rememberSaveable { mutableStateOf(0) }
     SideEffect { onListState(listState) }
 
     LazyColumn(
@@ -267,22 +271,16 @@ private fun ProfileStub(
                 Button(onClick = onOpenDashboard, modifier = Modifier.testTag("open_dashboard")) {
                     Text("Professional dashboard")
                 }
-                CounterButton()
+                Button(
+                    onClick = { count++ },
+                    modifier = Modifier.testTag("bump_counter")
+                ) {
+                    Text("Count $count")
+                }
             }
         }
         items(200) { index ->
             Text("Post $index")
         }
-    }
-}
-
-@Composable
-private fun CounterButton() {
-    var count by rememberSaveable { mutableStateOf(0) }
-    Button(
-        onClick = { count++ },
-        modifier = Modifier.testTag("bump_counter")
-    ) {
-        Text("Count $count")
     }
 }
