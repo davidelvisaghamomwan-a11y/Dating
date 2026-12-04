@@ -60,6 +60,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -194,6 +195,12 @@ fun CreatePostComposerSheet(
     val scope = rememberCoroutineScope()
     var caption by remember { mutableStateOf("") }
     val photoUrls = remember { mutableStateListOf<String>().apply { addAll(initialPhotos) } }
+    val photoEditSettings = remember {
+        mutableStateListOf<PhotoEditSettings>().apply {
+            repeat(initialPhotos.size.coerceAtMost(6)) { add(PhotoEditSettings()) }
+        }
+    }
+    var selectedPhotoIndex by remember { mutableIntStateOf(0) }
     var preparedVideo by remember { mutableStateOf<PreparedVideoUpload?>(initialVideo) }
     var isPreparingMedia by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
@@ -230,6 +237,8 @@ fun CreatePostComposerSheet(
                         )
                         if (dataUrl != null && dataUrl !in photoUrls) {
                             photoUrls.add(dataUrl)
+                            photoEditSettings.add(PhotoEditSettings())
+                            selectedPhotoIndex = photoUrls.lastIndex
                         }
                     }
                 }
@@ -245,6 +254,8 @@ fun CreatePostComposerSheet(
             scope.launch {
                 isPreparingMedia = true
                 photoUrls.clear()
+                photoEditSettings.clear()
+                selectedPhotoIndex = 0
                 val res = VideoClipHelper.prepareVideoForUpload(context, uri)
                 isPreparingMedia = false
                 res.onSuccess { clip ->
@@ -301,12 +312,22 @@ fun CreatePostComposerSheet(
                             isPublishing = true
                             errorMsg = null
                             val finalCaption = trimmedCaption
-                            val firstPhoto = photoUrls.firstOrNull()
-                            val multiPhotos = if (photoUrls.size > 1) photoUrls.toList() else emptyList()
+                            val sourcePhotos = photoUrls.toList()
+                            val editSettings = photoEditSettings.toList()
                             val vid = preparedVideo
 
                             scope.launch {
                                 try {
+                                    // Bake the preview edits into each selected image before upload.
+                                    val exportedPhotos = sourcePhotos.mapIndexed { index, source ->
+                                        KindredPhotoFilterProcessor.exportJpegDataUrl(
+                                            source,
+                                            editSettings.getOrElse(index) { PhotoEditSettings() }
+                                        ) ?: throw IllegalStateException("Could not export photo ${index + 1}")
+                                    }
+                                    val firstPhoto = exportedPhotos.firstOrNull()
+                                    // The repository removes duplicates between firstPhoto and this list.
+                                    val multiPhotos = if (exportedPhotos.size > 1) exportedPhotos else emptyList()
                                     kotlinx.coroutines.withTimeout(com.example.data.CloudMediaStorageService.UPLOAD_TIMEOUT_MS + 5_000L) {
                                         val pubResult = onPublishWithResult
                                         if (pubResult != null) {
@@ -404,42 +425,33 @@ fun CreatePostComposerSheet(
                     }
                 }
 
-                // Media Previews
+                // Original photo data URLs stay unchanged while filters are previewed.
+                // The selected edits are exported to JPEG only when the user shares.
                 if (photoUrls.isNotEmpty()) {
-                    Text(
-                        text = "Attached Photos (${photoUrls.size}/6)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                    KindredPhotoEditor(
+                        photos = photoUrls.toList(),
+                        settings = photoEditSettings.toList(),
+                        selectedIndex = selectedPhotoIndex,
+                        onSelectPhoto = { selectedPhotoIndex = it },
+                        onSettingsChange = { index, settings ->
+                            if (index in photoEditSettings.indices) photoEditSettings[index] = settings
+                        },
+                        onApplyToAll = {
+                            val selectedSettings = photoEditSettings.getOrNull(selectedPhotoIndex) ?: PhotoEditSettings()
+                            photoEditSettings.indices.forEach { photoEditSettings[it] = selectedSettings }
+                        },
+                        onReset = {
+                            if (selectedPhotoIndex in photoEditSettings.indices) {
+                                photoEditSettings[selectedPhotoIndex] = PhotoEditSettings()
+                            }
+                        },
+                        onRemovePhoto = { index ->
+                            if (index in photoUrls.indices) photoUrls.removeAt(index)
+                            if (index in photoEditSettings.indices) photoEditSettings.removeAt(index)
+                            selectedPhotoIndex = selectedPhotoIndex.coerceAtMost((photoUrls.size - 1).coerceAtLeast(0))
+                        },
+                        modifier = Modifier.testTag("composer_photo_filter_editor")
                     )
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp)
-                    ) {
-                        itemsIndexed(photoUrls) { idx, url ->
-                            val bmp = remember(url) {
-                                if (url.startsWith("data:image")) MediaImageHelper.decodeBase64DataUrl(url) else null
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(110.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF221A26))
-                            ) {
-                                if (bmp != null) {
-                                    Image(bitmap = bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                }
-                                IconButton(
-                                    onClick = { photoUrls.removeAt(idx) },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(28.dp)
-                                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                                ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
                 }
 
                 if (preparedVideo != null) {
