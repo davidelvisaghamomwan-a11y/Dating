@@ -1150,6 +1150,7 @@ private fun MainKindredApp(
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onLoadMoreDiscovery = { viewModel.loadMoreDiscoveryProfiles() },
                                         isFollowingUid = { uid -> uid in followingIdsState },
                                         onToggleFollow = { target ->
                                             viewModel.toggleFollow(target.userId)
