@@ -627,6 +627,26 @@ class KindredRepository(
                 )
 
             val report = existingPublic.auditProfilePhotos()
+            // If no renderable active image can be identified, preserve all stored references.
+            // Normalizing this profile to empty arrays could permanently hide a recoverable photo.
+            if (!ProfilePhotoAudit.canSafelyNormalizePhotoReferences(report)) {
+                Log.w(
+                    CloudMediaStorageService.TAG,
+                    "Skipped legacy profile photo cleanup for $uid: no valid active photo could be resolved; stored references were preserved"
+                )
+                return Result.success(
+                    ProfilePhotoCleanupReport(
+                        uid = uid,
+                        cleaned = false,
+                        activePhotoUrl = null,
+                        activeStoragePath = report.activeStoragePath,
+                        removedRefsCount = 0,
+                        removedOrphanedPathsCount = 0,
+                        backupFilePath = null,
+                        audit = report
+                    )
+                )
+            }
             if (!report.needsFirestoreCleanup) {
                 return Result.success(
                     ProfilePhotoCleanupReport(
