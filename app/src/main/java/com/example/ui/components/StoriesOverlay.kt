@@ -1281,12 +1281,16 @@ fun StoryViewerDialog(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "Viewed story",
+                                    text = if (viewerUid in story.likedByUids) "Liked your story" else "Viewed story",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.6f)
+                                    color = if (viewerUid in story.likedByUids) Color(0xFFFF6B7A) else Color.White.copy(alpha = 0.6f)
                                 )
                             }
-                            Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                            if (viewerUid in story.likedByUids) {
+                                Icon(Icons.Filled.Favorite, contentDescription = "Liked", tint = Color(0xFFFF3040), modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
