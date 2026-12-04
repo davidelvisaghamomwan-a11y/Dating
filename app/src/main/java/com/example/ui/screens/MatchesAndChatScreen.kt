@@ -86,13 +86,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class InboxFilterTab(val label: String, val tag: String) {
-    ALL("All", "inbox_filter_all"),
-    UNREAD("Unread", "inbox_filter_unread"),
-    FOLLOWING("Following", "inbox_filter_following"),
-    ONLINE("Online", "inbox_filter_online")
-}
-
 @Composable
 fun MatchesAndChatScreen(
     currentUserId: String,
@@ -348,6 +341,7 @@ private fun InboxListPane(
                 Text(
                     text = myProfile?.username?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Kindred",
                     style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.testTag("inbox_account_username"),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
