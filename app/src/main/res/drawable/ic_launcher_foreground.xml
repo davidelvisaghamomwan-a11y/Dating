@@ -6,10 +6,10 @@
     android:viewportHeight="108">
     <path
         android:fillColor="#FF3B9D"
-        android:pathData="M36,23a8,8 0,1 0,0.01 0z" />
+        android:pathData="M44,31a8,8 0,1 1,-16 0a8,8 0,1 1,16 0" />
     <path
         android:fillColor="#B52CFF"
-        android:pathData="M72,23a8,8 0,1 0,0.01 0z" />
+        android:pathData="M80,31a8,8 0,1 1,-16 0a8,8 0,1 1,16 0" />
     <path
         android:fillColor="#FF4A83"
         android:pathData="M28,43c0,-3.3 2.7,-6 6,-6h5c3.3,0 6,2.7 6,6v34c0,3.3 -2.7,6 -6,6h-5c-3.3,0 -6,-2.7 -6,-6z" />
