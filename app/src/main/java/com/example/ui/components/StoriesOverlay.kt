@@ -237,6 +237,11 @@ fun StoriesTrayRow(
     }
 
     val myStories = remember(stories, currentUserId) { stories.filter { it.userId == currentUserId } }
+    val trayContext = LocalContext.current
+    val mutedStoryAuthorIds = remember(stories, currentUserId) {
+        trayContext.getSharedPreferences("kindred_story_preferences", android.content.Context.MODE_PRIVATE)
+            .getStringSet("muted_authors_$currentUserId", emptySet()).orEmpty().toSet()
+    }
     val myTargetStoryIndex = remember(stories, currentUserId) {
         val unviewedMine = stories.indexOfFirst { it.userId == currentUserId && currentUserId !in it.viewerUids }
         if (unviewedMine >= 0) unviewedMine else stories.indexOfFirst { it.userId == currentUserId }
@@ -244,10 +249,10 @@ fun StoriesTrayRow(
     val hasMyStory = myTargetStoryIndex >= 0
     val isMyStoryAllViewed = hasMyStory && myStories.all { currentUserId in it.viewerUids }
 
-    val otherStoryAuthors = remember(stories, currentUserId) {
+    val otherStoryAuthors = remember(stories, currentUserId, mutedStoryAuthorIds) {
         val authorMap = linkedMapOf<String, MutableList<Pair<Int, StoryItem>>>()
         stories.forEachIndexed { index, story ->
-            if (story.userId != currentUserId) {
+            if (story.userId != currentUserId && story.userId !in mutedStoryAuthorIds) {
                 authorMap.getOrPut(story.userId) { mutableListOf() }.add(index to story)
             }
         }
