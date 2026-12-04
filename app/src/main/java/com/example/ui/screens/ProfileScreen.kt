@@ -336,7 +336,7 @@ fun ProfileScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (myProfile?.isVerified == true) {
+                            if (myProfile?.isVerified == true || myProfile?.verifiedTier == "MODERATOR_VERIFIED") {
                                 Spacer(modifier = Modifier.width(5.dp))
                                 VerifiedBadgeIcon(
                                     size = 18.dp,
@@ -580,7 +580,7 @@ fun ProfileScreen(
                             ),
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (myProfile?.isVerified == true) {
+                        if (myProfile?.isVerified == true || myProfile?.verifiedTier == "MODERATOR_VERIFIED") {
                             VerifiedBadgeIcon(
                                 size = 15.dp,
                                 modifier = Modifier.testTag("profile_bio_verified_badge")
