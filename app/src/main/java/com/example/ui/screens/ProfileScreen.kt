@@ -155,6 +155,9 @@ fun ProfileScreen(
     defaultDisplayName: String?,
     myProfile: PublicProfile?,
     myPosts: List<FeedPost> = emptyList(),
+    archivedPosts: List<FeedPost> = emptyList(),
+    onRestoreArchivedPost: (String) -> Unit = {},
+    onPermanentlyDeleteArchivedPost: (String) -> Unit = {},
     savedPosts: List<FeedPost> = emptyList(),
     savedReels: List<VideoPost> = emptyList(),
     profilesByUid: Map<String, PublicProfile> = emptyMap(),
@@ -233,7 +236,7 @@ fun ProfileScreen(
     val pronouns = myProfile?.pronouns.orEmpty().trim()
     val profileLink = myProfile?.profileLink.orEmpty().trim()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Posts, 1 = Reels, 2 = Saved
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Posts, 1 = Reels, 2 = Saved, 3 = Archive
     var showAccountQuickMenu by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
@@ -281,6 +284,7 @@ fun ProfileScreen(
     val activeEntries = when (selectedTab) {
         1 -> reelEntries
         2 -> savedEntries
+        3 -> emptyList()
         else -> allGridEntries
     }
 
@@ -757,6 +761,15 @@ fun ProfileScreen(
                                 .weight(1f)
                                 .testTag("profile_tab_saved")
                         )
+                        ProfileGridTabItem(
+                            selected = selectedTab == 3,
+                            icon = Icons.Filled.FilterNone,
+                            contentDescription = "Archive",
+                            onClick = { selectedTab = 3 },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_tab_archive")
+                        )
                     }
                     HorizontalDivider(
                         thickness = 0.5.dp,
@@ -765,8 +778,35 @@ fun ProfileScreen(
                 }
             }
 
-            // 8. 3-Column Full-Bleed Media Grid or Clean Empty State
-            if (activeEntries.isEmpty()) {
+            // Archive is private to the owner and retains each post for 30 days.
+            if (selectedTab == 3) {
+                item(key = "profile_post_archive") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Archive", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Archived posts are permanently deleted after 30 days.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (archivedPosts.isEmpty()) {
+                            Text("Your archive is empty.", modifier = Modifier.padding(vertical = 24.dp))
+                        } else {
+                            archivedPosts.forEach { archived ->
+                                val id = archived.id.ifBlank { archived.postId }
+                                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(archived.caption.ifBlank { "Post" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("${archived.archiveDaysRemaining()} days remaining", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { onRestoreArchivedPost(id) }, enabled = id.isNotBlank()) { Text("Restore") }
+                                            TextButton(onClick = { onPermanentlyDeleteArchivedPost(id) }, enabled = id.isNotBlank()) { Text("Delete permanently") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (activeEntries.isEmpty()) {
                 item(key = "ig_profile_empty_$selectedTab") {
                     Column(
                         modifier = Modifier
