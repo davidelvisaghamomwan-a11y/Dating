@@ -67,7 +67,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
-import java.util.Date
 
 /**
  * Modular repository handling Friendships, Profile Views, Likes, Favorites,
@@ -2560,7 +2559,7 @@ class SocialAndMediaRepository(
             }
             val now = System.currentTimeMillis()
             val archivedAt = Timestamp.now()
-            val purgeAt = Timestamp(Date(now + 30L * 24L * 60L * 60L * 1000L), 0)
+            val purgeAt = Timestamp((now + 30L * 24L * 60L * 60L * 1000L) / 1000L, 0)
             ref.update(mapOf(
                 "status" to "ARCHIVED",
                 "archivedAt" to archivedAt,
