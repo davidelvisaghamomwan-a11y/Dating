@@ -2589,11 +2589,11 @@ class SocialAndMediaRepository(
         if (userId.isBlank()) return flowOf(emptyList())
         return db.collection("feedPosts").whereEqualTo("userId", userId)
             .whereEqualTo("status", "ARCHIVED")
-            .orderBy("archivedAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { snap ->
                 FirestoreReadMonitor.recordSnapshot("feedPosts_archive", snap)
                 snap.documents.mapNotNull { it.toFeedPostSafe() }
+                    .sortedByDescending { it.archivedAt ?: Timestamp(0, 0) }
             }
             .catch { handleStreamError(it, OperationType.LIST, "feedPosts_archive", userId) }
     }
