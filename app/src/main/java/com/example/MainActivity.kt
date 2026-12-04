@@ -1751,14 +1751,17 @@ private fun MainKindredApp(
                                     val targetHighlights by remember(targetUid) {
                                         viewModel.observeUserHighlights(targetUid)
                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
-                                    val targetFollowerIds = remember(allFollowsState, targetUid) {
-                                        allFollowsState
+                                    val targetFollows by remember(targetUid) {
+                                        viewModel.observeFollowsForProfile(targetUid)
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                    val targetFollowerIds = remember(targetFollows, targetUid) {
+                                        targetFollows
                                             .filter { it.followingUid == targetUid }
                                             .map { it.followerUid }
                                             .toSet()
                                     }
-                                    val targetFollowingIds = remember(allFollowsState, targetUid) {
-                                        allFollowsState
+                                    val targetFollowingIds = remember(targetFollows, targetUid) {
+                                        targetFollows
                                             .filter { it.followerUid == targetUid }
                                             .map { it.followingUid }
                                             .toSet()
