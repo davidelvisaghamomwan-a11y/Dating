@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +62,8 @@ fun FriendsHubScreen(
     currentUserId: String,
     followerIds: Set<String>,
     followingIds: Set<String>,
+    pendingFollowRequestIds: Set<String> = emptySet(),
+    blockedUserIds: Set<String> = emptySet(),
     suggestedProfiles: List<PublicProfile>,
     profilesByUid: Map<String, PublicProfile>,
     initialTab: Int = 0,
@@ -86,8 +89,25 @@ fun FriendsHubScreen(
             .mapNotNull { profilesByUid[it] }
             .sortedBy { it.displayName.lowercase() }
     }
-    val filteredSuggested = remember(suggestedProfiles, followingIds, currentUserId) {
-        suggestedProfiles.filter { it.userId != currentUserId && it.userId !in followingIds }
+    val context = LocalContext.current
+    val suggestionPrefs = remember(context, currentUserId) {
+        context.getSharedPreferences("kindred_suggestion_preferences", android.content.Context.MODE_PRIVATE)
+    }
+    var dismissedSuggestionIds by androidx.compose.runtime.remember(currentUserId) {
+        androidx.compose.runtime.mutableStateOf(
+            suggestionPrefs.getStringSet("dismissed_$currentUserId", emptySet()).orEmpty().toSet()
+        )
+    }
+    val filteredSuggested = remember(
+        suggestedProfiles, followingIds, pendingFollowRequestIds,
+        blockedUserIds, currentUserId, dismissedSuggestionIds
+    ) {
+        suggestedProfiles.filter { profile ->
+            val uid = profile.userId.trim()
+            uid.isNotBlank() && uid != currentUserId &&
+                uid !in followingIds && uid !in pendingFollowRequestIds &&
+                uid !in blockedUserIds && uid !in dismissedSuggestionIds
+        }.distinctBy { it.userId }
     }
 
     Scaffold(
@@ -212,6 +232,12 @@ fun FriendsHubScreen(
                                         onOpenProfile = { onOpenProfile(person) },
                                         onMessageProfile = { onMessageProfile(person) },
                                         onPrimaryAction = { onToggleFollow(person.userId) },
+                                        onSecondaryRemove = {
+                                            dismissedSuggestionIds = dismissedSuggestionIds + person.userId
+                                            suggestionPrefs.edit()
+                                                .putStringSet("dismissed_$currentUserId", dismissedSuggestionIds)
+                                                .apply()
+                                        },
                                         primaryTestTag = "suggested_follow_btn_${person.userId}"
                                     )
                                 }
