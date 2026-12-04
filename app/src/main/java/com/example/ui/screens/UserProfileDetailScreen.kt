@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -198,7 +199,14 @@ fun UserProfileDetailScreen(
         else PresenceUtils.resolvePresenceDisplay(presence)
     }
 
+    val profileListState = rememberLazyListState()
     var selectedTabIndex by remember(profile.userId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(profile.userId) {
+        profileListState.scrollToItem(0)
+        selectedTabIndex = 0
+        galleryInitialIndex = null
+    }
     var galleryInitialIndex by remember(profile.userId) { mutableStateOf<Int?>(null) }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
 
@@ -346,6 +354,7 @@ fun UserProfileDetailScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = profileListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
