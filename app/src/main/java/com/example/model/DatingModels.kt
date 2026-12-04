@@ -82,6 +82,15 @@ data class PublicProfile(
             .take(KindredConstants.MAX_PROFILE_PHOTOS)
 
     /**
+     * Renderable photos for the profile album. Unlike activeProfilePhotos(), this intentionally
+     * includes every valid public gallery URL while excluding temporary/private/broken references.
+     */
+    fun galleryProfilePhotos(): List<String> =
+        allProfilePhotos()
+            .filter { com.example.util.ProfilePhotoAudit.isRenderablePublicProfilePhoto(it) }
+            .take(KindredConstants.MAX_PROFILE_PHOTOS)
+
+    /**
      * Returns the single currently active, valid profile picture URL (never old legacy dating gallery photos).
      */
     fun activeProfilePhotoUrl(): String? =
