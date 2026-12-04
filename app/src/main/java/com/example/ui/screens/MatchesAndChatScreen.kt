@@ -541,7 +541,7 @@ private fun InboxListPane(
                     val username = partner?.username
                         ?.takeIf { it.isNotBlank() }
                         ?.let { "@$it" }
-                        ?: partner?.displayName?.ifBlank { null }
+                        ?: partner?.displayName?.takeIf { it.isNotBlank() }
                         ?: "Kindred member"
                     val preview = when {
                         item.match.lastMessageText.isNullOrBlank() -> "Say hello 👋"
