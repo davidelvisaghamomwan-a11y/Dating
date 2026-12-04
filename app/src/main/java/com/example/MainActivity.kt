@@ -411,6 +411,9 @@ private fun MainKindredApp(
     val feedErrorMessage by viewModel.feedErrorMessage.collectAsStateWithLifecycle()
     val hasMoreFeedPosts by viewModel.hasMoreFeedPosts.collectAsStateWithLifecycle()
     val isLoadingMoreFeedPosts by viewModel.isLoadingMoreFeedPosts.collectAsStateWithLifecycle()
+    val myProfileFeedPosts by remember(user.uid) {
+        viewModel.observeUserProfileFeedPosts(user.uid)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val myShowcaseVideos by remember(user.uid) {
         viewModel.observeMyProfileVideos(user.uid)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -1411,9 +1414,6 @@ private fun MainKindredApp(
                                 }
 
                                 composable(ROUTE_PROFILE) {
-                                    val myFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
-                                        feedPostsState.filter { it.userId == viewModel.currentUserId }
-                                    }
                                     val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
                                     }
@@ -1431,7 +1431,7 @@ private fun MainKindredApp(
                                         userEmail = viewModel.userEmail,
                                         defaultDisplayName = viewModel.defaultDisplayName,
                                         myProfile = data.myProfile,
-                                        myPosts = myFeedPosts,
+                                        myPosts = myProfileFeedPosts,
                                         savedPosts = savedFeedPosts,
                                         savedReels = savedReels,
                                         profilesByUid = profilesByUid,
@@ -1788,9 +1788,9 @@ private fun MainKindredApp(
                                     val isBlocked = remember(data.blockedUsers, targetUid) {
                                         data.blockedUsers.any { it.blockedUid == targetUid }
                                     }
-                                    val targetUserPosts = remember(feedPostsState, targetUid) {
-                                        feedPostsState.filter { it.userId == targetUid }
-                                    }
+                                    val targetUserPosts by remember(targetUid) {
+                                         viewModel.observeUserProfileFeedPosts(targetUid)
+                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
                                     val targetUserReels = remember(videoFeedState, targetUid) {
                                         videoFeedState.filter { it.userId == targetUid }
                                     }

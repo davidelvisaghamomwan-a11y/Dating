@@ -2069,6 +2069,27 @@ class SocialAndMediaRepository(
         }
     }
 
+    /**
+     * Profile grids are independent of the globally paginated timeline. This listener reads
+     * only the selected author's posts and sorts locally to avoid a composite Firestore index.
+     */
+    fun observeUserProfileFeedPosts(userId: String): Flow<List<FeedPost>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        return flow {
+            emitAll(
+                db.collection("feedPosts")
+                    .whereEqualTo("userId", userId)
+                    .snapshots()
+                    .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("feedPosts_profile", snap)
+                        snap.documents.mapNotNull { it.toFeedPostSafe() }
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+                    .catch { handleStreamError(it, OperationType.LIST, "feedPosts_profile", userId) }
+            )
+        }
+    }
+
     suspend fun fetchLatestFeedPosts(viewerUid: String): Result<List<FeedPost>> {
         if (viewerUid.isBlank()) return Result.success(emptyList())
         val limit = feedPostsLimitFlow.value

@@ -1118,6 +1118,30 @@ class KindredViewModel(
         initialValue = emptyList()
     )
 
+    /**
+     * Keep full profile history separate from the paginated home feed. The listener is
+     * screen-aware and active only while either own or another user's profile is visible.
+     */
+    fun observeUserProfileFeedPosts(userId: String): Flow<List<FeedPost>> =
+        _activeScreenRoute.flatMapLatest { route ->
+            if (userId.isNotBlank() && route in setOf("profile", "user_profile/{uid}")) {
+                socialRepo.observeUserProfileFeedPosts(userId)
+            } else {
+                flowOf(emptyList())
+            }
+        }.catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Profile posts listener failed for $userId", error)
+            emit(emptyList())
+        }.let { profilePosts ->
+            combine(profilePosts, _pendingDeletedFeedPostIds, blockingStateFlow) { posts, deletedIds, blocking ->
+                posts.filter { post ->
+                    val resolvedId = post.id.ifBlank { post.postId }
+                    post.userId !in blocking.allBlockedIds && resolvedId !in deletedIds
+                }
+            }
+        }
+
     val followingFeedPostsState: StateFlow<List<FeedPost>> = combine(
         feedPostsState,
         followingIdsState
