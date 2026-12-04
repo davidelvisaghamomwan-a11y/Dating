@@ -50,6 +50,9 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -61,6 +64,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -161,6 +166,10 @@ fun VideoFeedScreen(
     var muteToastVisible by remember { mutableStateOf(false) }
     var muteToastCounter by remember { mutableStateOf(0) }
     var activeCommentsVideoPost by remember { mutableStateOf<VideoPost?>(null) }
+    var dismissedReelIds by remember(currentUserId) { mutableStateOf(emptySet<String>()) }
+    val visibleVideoPosts = remember(videoPosts, dismissedReelIds) {
+        videoPosts.filterNot { it.id in dismissedReelIds }
+    }
 
     LaunchedEffect(muteToastCounter) {
         if (muteToastCounter > 0) {
@@ -258,22 +267,22 @@ fun VideoFeedScreen(
             }
 
             else -> {
-                val targetIndex = remember(initialPostId, videoPosts) {
+                val targetIndex = remember(initialPostId, visibleVideoPosts) {
                     if (initialPostId.isNullOrBlank()) 0
-                    else videoPosts.indexOfFirst { it.id == initialPostId }.coerceAtLeast(0)
+                    else visibleVideoPosts.indexOfFirst { it.id == initialPostId }.coerceAtLeast(0)
                 }
                 val pagerState = rememberPagerState(
                     initialPage = targetIndex,
-                    pageCount = { videoPosts.size }
+                    pageCount = { visibleVideoPosts.size }
                 )
-                LaunchedEffect(pagerState.currentPage, videoPosts.size) {
-                    if (videoPosts.isNotEmpty() && pagerState.currentPage >= videoPosts.size - 4) {
+                LaunchedEffect(pagerState.currentPage, visibleVideoPosts.size) {
+                    if (visibleVideoPosts.isNotEmpty() && pagerState.currentPage >= visibleVideoPosts.size - 4) {
                         onLoadMore()
                     }
                 }
-                LaunchedEffect(initialPostId, videoPosts.size) {
+                LaunchedEffect(initialPostId, visibleVideoPosts.size) {
                     if (!initialPostId.isNullOrBlank()) {
-                        val idx = videoPosts.indexOfFirst { it.id == initialPostId }
+                        val idx = visibleVideoPosts.indexOfFirst { it.id == initialPostId }
                         if (idx >= 0 && idx != pagerState.currentPage) {
                             pagerState.scrollToPage(idx)
                         }
@@ -281,15 +290,15 @@ fun VideoFeedScreen(
                 }
 
                 // Pre-buffer the next 2 upcoming Reels and 1 previous Reel for instant swipe playback
-                LaunchedEffect(pagerState.currentPage, videoPosts) {
+                LaunchedEffect(pagerState.currentPage, visibleVideoPosts) {
                     val candidateIndices = listOf(
                         pagerState.currentPage + 1,
                         pagerState.currentPage + 2,
                         pagerState.currentPage - 1
-                    ).filter { it in videoPosts.indices }
+                    ).filter { it in visibleVideoPosts.indices }
 
                     candidateIndices.forEach { idx ->
-                        val upcoming = videoPosts[idx]
+                        val upcoming = visibleVideoPosts[idx]
                         val remoteUrl = upcoming.mediaDataUrl?.trim().orEmpty()
                         if (CloudMediaStorageService.isRemoteHttpUrl(remoteUrl)) {
                             launch {
@@ -306,13 +315,13 @@ fun VideoFeedScreen(
                 VerticalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
-                    key = { index -> videoPosts[index].id },
+                    key = { index -> visibleVideoPosts[index].id },
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("reels_vertical_pager")
                 ) { page ->
-                    val post = videoPosts[page]
-                    val isCurrentActive = pagerState.currentPage == page
+                    val post = visibleVideoPosts[page]
+                    val isCurrentActive = !pagerState.isScrollInProgress && pagerState.currentPage == page
                     val shouldPreload = ReelPlaybackPolicy.shouldCreatePlayer(page, pagerState.currentPage)
                     ReelPageItem(
                         post = post,
@@ -337,7 +346,8 @@ fun VideoFeedScreen(
                         onModeratorDelete = onModeratorDeletePost?.let { cb ->
                             { reason, details -> cb(post, reason, details) }
                         },
-                        onStatusMessage = onStatusMessage
+                        onStatusMessage = onStatusMessage,
+                        onDismissReel = { dismissedReelIds = dismissedReelIds + post.id }
                     )
                 }
             }
@@ -629,7 +639,8 @@ private fun ReelPageItem(
     onOpenComments: () -> Unit,
     isModerator: Boolean = false,
     onModeratorDelete: ((reason: String, details: String) -> Unit)? = null,
-    onStatusMessage: (String) -> Unit = {}
+    onStatusMessage: (String) -> Unit = {},
+    onDismissReel: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -643,6 +654,7 @@ private fun ReelPageItem(
     var userPaused by remember(post.id) { mutableStateOf(false) }
     var holdPaused by remember(post.id) { mutableStateOf(false) }
     var captionExpanded by remember(post.id) { mutableStateOf(false) }
+    var showOptionsMenu by remember(post.id) { mutableStateOf(false) }
     var showDeleteConfirm by remember(post.id) { mutableStateOf(false) }
     var showModeratorDeleteDialog by remember(post.id) { mutableStateOf(false) }
     var isFirstFrameRendered by remember(post.id) { mutableStateOf(false) }
@@ -758,7 +770,7 @@ private fun ReelPageItem(
                             }
                         },
                         onTap = {
-                            userPaused = !userPaused
+                            onToggleMute()
                         }
                     )
                 }
@@ -882,7 +894,7 @@ private fun ReelPageItem(
             )
 
             // Bottom Left: Author profile, username, follow button, expandable caption, audio pill
-            Column(
+            if (!holdPaused) Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth(0.76f)
@@ -1040,6 +1052,41 @@ private fun ReelPageItem(
                     }
                 }
 
+                // Spinning audio artwork badge, kept lightweight and keyed to the Reel.
+                val albumRotation = remember { Animatable(0f) }
+                LaunchedEffect(isActive) {
+                    if (isActive) {
+                        while (true) albumRotation.animateTo(
+                            targetValue = albumRotation.value + 360f,
+                            animationSpec = tween(8_000)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 92.dp)
+                        .size(42.dp)
+                        .graphicsLayer { rotationZ = albumRotation.value }
+                        .clip(CircleShape)
+                        .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                        .background(Color.DarkGray),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val albumThumb = post.thumbnailDataUrl ?: displayAuthorPhoto
+                    if (!albumThumb.isNullOrBlank()) {
+                        AsyncImage(
+                            model = albumThumb,
+                            contentDescription = "Audio artwork",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                        )
+                    } else {
+                        Icon(Icons.Filled.MusicNote, contentDescription = "Audio", tint = Color.White)
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1065,7 +1112,7 @@ private fun ReelPageItem(
             }
 
             // Bottom Right Action Column: Like, Comment, Share, Save, Mute/Unmute, Pause/Play, Delete
-            Column(
+            if (!holdPaused) Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
@@ -1155,6 +1202,50 @@ private fun ReelPageItem(
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+
+                // More options: session dismissal, copy/share, report entry point and save.
+                Box {
+                    IconButton(
+                        onClick = { showOptionsMenu = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(Color.Black.copy(alpha = 0.36f), CircleShape)
+                            .testTag("reel_more_btn_${post.id}")
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More options", tint = Color.White)
+                    }
+                    DropdownMenu(
+                        expanded = showOptionsMenu,
+                        onDismissRequest = { showOptionsMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Not interested") },
+                            onClick = { showOptionsMenu = false; onDismissReel() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy Reel ID") },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                showOptionsMenu = false
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kindred Reel", post.id))
+                                onStatusMessage("Reel ID copied")
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Report") },
+                            leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null) },
+                            onClick = {
+                                showOptionsMenu = false
+                                onStatusMessage("Reporting is not connected to this Reels menu yet.")
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isSaved) "Remove saved Reel" else "Save Reel") },
+                            onClick = { showOptionsMenu = false; onToggleSave() }
+                        )
+                    }
                 }
 
                 // Save / Bookmark
