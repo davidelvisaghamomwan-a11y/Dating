@@ -83,6 +83,20 @@ class ProfilePhotoCleanupAndCountTest {
     }
 
     @Test
+    fun cleanupIsBlockedWhenAuditCannotResolveAnyValidActivePhoto() {
+        val malformedOnly = PublicProfile(
+            userId = "u_missing",
+            photoDataUrl = "gs://legacy-bucket/avatar.jpg",
+            profilePhotos = listOf("content://temporary-picker/avatar.jpg")
+        )
+        val report = ProfilePhotoAudit.audit(malformedOnly)
+
+        assertTrue(report.needsFirestoreCleanup)
+        assertEquals(null, report.activePhotoUrl)
+        assertFalse(ProfilePhotoAudit.canSafelyNormalizePhotoReferences(report))
+    }
+
+    @Test
     fun audit_preservesCurrentValidPhotoWhenCleanSingleAvatar() {
         val activeUrl = "https://res.cloudinary.com/demo/image/upload/v1/profile_pictures/u2/avatar.jpg"
         val activePath = "profile_pictures/u2/avatar.jpg"
