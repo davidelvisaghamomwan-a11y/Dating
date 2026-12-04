@@ -840,31 +840,10 @@ class KindredViewModel(
             initialValue = emptySet()
         )
 
-    val pendingFollowRequestIdsState: StateFlow<Set<String>> =
-        socialRepo.observeFriendRequestsForUser(currentUserId)
-            .map { requests ->
-                requests.asSequence()
-                    .filter { it.fromUid == currentUserId && it.status.equals("PENDING", true) }
-                    .map { it.toUid }
-                    .filter { it.isNotBlank() }
-                    .toSet()
-            }
-            .catch { emit(emptySet()) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = emptySet()
-            )
-
-    val followerIdsState: StateFlow<Set<String>> = allFollowsState
-        .map { list ->
-            list.filter { it.followingUid == currentUserId }.map { it.followerUid }.toSet()
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = emptySet()
-        )
+    // Kindred currently uses immediate follows and has no private-account follow-request
+    // collection. Keep this explicit empty stream so suggestion filtering can consume pending
+    // follow requests when that feature is introduced without misusing dating friendRequests.
+    val pendingFollowRequestIdsState: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 
     fun isFollowingUid(uid: String): Boolean = uid in followingIdsState.value
 
