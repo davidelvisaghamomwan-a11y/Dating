@@ -954,8 +954,6 @@ fun ChatScreen(
                             .testTag("chat_message_search_input")
                     )
                 }
-            }
-        }
 
         // Instant WhatsApp-style incoming call dialog when partner is ringing this user
         val incomingCall = activeCallSession?.takeIf {
