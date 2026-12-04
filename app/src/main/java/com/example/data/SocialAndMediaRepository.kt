@@ -532,11 +532,18 @@ class SocialAndMediaRepository(
         if (viewerUid.isBlank()) return flowOf(emptyList())
         return flow {
             emitAll(
+                // The active-users surface only needs currently online accounts. The previous
+                // unfiltered collection listener downloaded every presence document for every
+                // screen opening, even for users who had been offline for months.
                 db.collection("presence")
+                    .whereEqualTo("online", true)
+                    .orderBy("lastSeenAt", Query.Direction.DESCENDING)
+                    .limit(ACTIVE_PRESENCE_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
-                        FirestoreReadMonitor.recordSnapshot("presence", snap)
+                        FirestoreReadMonitor.recordSnapshot("presence_online", snap)
                         snap.toObjectsSafe<UserPresence>()
+                            .filterNot { it.hideOnlineStatus }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "presence", viewerUid) }
             )
@@ -1531,10 +1538,16 @@ class SocialAndMediaRepository(
         if (userId.isBlank()) return flowOf(emptyList())
         val liveFlow = flow {
             emitAll(
+                // Keep the live archive listener bounded. Older archive entries can be
+                // loaded on demand in a dedicated paginated archive flow rather than making
+                // every profile visit reread a user's entire story history.
                 db.collection("stories")
                     .whereEqualTo("userId", userId)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(STORY_ARCHIVE_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("story_archive", snap)
                         snap.documents.mapNotNull { it.toStoryItemSafe() }
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
