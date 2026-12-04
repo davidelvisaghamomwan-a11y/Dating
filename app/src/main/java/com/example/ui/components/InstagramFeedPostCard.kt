@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -79,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
@@ -141,6 +143,9 @@ fun InstagramFeedPostCard(
     onOpenComments: () -> Unit,
     onDeletePost: () -> Unit,
     onOpenAuthor: () -> Unit,
+    hasUnviewedStory: Boolean = false,
+    onOpenStory: () -> Unit = {},
+    onOpenMention: (String) -> Unit = {},
     onReportPost: () -> Unit = {},
     isModerator: Boolean = false,
     onModeratorDeletePost: ((reason: String, details: String) -> Unit)? = null,
@@ -287,82 +292,107 @@ fun InstagramFeedPostCard(
             }
         }
 
-        // 1. Professional Post Header: Avatar, Username + Verified Badge, Location/Audio Subtitle, Follow & Options
+        // 1. Instagram-style identity header: story avatar, username, badge, metadata and actions.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpenAuthor)
+                    .size(36.dp)
+                    .clickable(onClick = onOpenStory)
+                    .testTag("post_story_avatar_${post.id}"),
+                contentAlignment = Alignment.Center
             ) {
                 ProfileAvatarImage(
                     photoDataUrl = displayAuthorPhoto,
                     displayName = displayAuthorName,
                     seed = post.userId,
                     modifier = Modifier
-                        .size(36.dp)
-                        .border(
-                            0.5.dp,
-                            FeedCardBorderSubtle,
-                            CircleShape
-                        ),
+                        .size(if (hasUnviewedStory) 31.dp else 34.dp)
+                        .clip(CircleShape),
                     shape = CircleShape,
                     initialsFontSizeSp = 14
                 )
+                if (hasUnviewedStory) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .border(
+                                width = 2.dp,
+                                brush = Brush.sweepGradient(
+                                    listOf(
+                                        Color(0xFFFFC857),
+                                        Color(0xFFFF5A5F),
+                                        Color(0xFFB12CDB),
+                                        Color(0xFF7B61FF),
+                                        Color(0xFFFFC857)
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .border(0.5.dp, FeedCardBorderSubtle, CircleShape)
+                    )
+                }
+            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val headerHandle = authorProfile?.username?.trim()?.takeIf { it.isNotBlank() }
-                        Text(
-                            text = if (headerHandle != null) "@$headerHandle" else displayAuthorName,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 18.sp
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = FeedCardPrimaryInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (authorProfile?.isVerified == true || authorProfile?.verifiedTier == "MODERATOR_VERIFIED") {
-                            VerifiedBadgeIcon(size = 14.dp)
-                        }
-                        TestBadgePill(
-                            isTestAccount = post.isTestAccount || authorProfile?.isTestAccount == true,
-                            isModerator = isModerator
-                        )
-                        Text(
-                            text = "• $timeLabel",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                            color = FeedCardTimestampInk,
-                            maxLines = 1
-                        )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val headerHandle = authorProfile?.username?.trim()?.takeIf { it.isNotBlank() }
+                    Text(
+                        text = headerHandle ?: displayAuthorName,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = FeedCardPrimaryInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable(onClick = onOpenAuthor)
+                            .testTag("post_author_username_${post.id}")
+                    )
+                    if (authorProfile?.isVerified == true || authorProfile?.verifiedTier == "MODERATOR_VERIFIED") {
+                        VerifiedBadgeIcon(size = 14.dp)
                     }
+                    TestBadgePill(
+                        isTestAccount = post.isTestAccount || authorProfile?.isTestAccount == true,
+                        isModerator = isModerator
+                    )
+                }
 
-                    // User city and country are intentionally hidden on feed-post headers.
-                    if (post.mediaType == "VIDEO") {
-                        Text(
-                            text = "$displayAuthorName • Original audio",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                lineHeight = 15.sp
-                            ),
-                            color = FeedCardSecondaryInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                val secondaryMetadata = when {
+                    post.mediaType == "VIDEO" -> "$displayAuthorName • Original audio"
+                    post.location.isNotBlank() -> post.location
+                    else -> ""
+                }
+                if (secondaryMetadata.isNotBlank()) {
+                    Text(
+                        text = secondaryMetadata,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        ),
+                        color = FeedCardSecondaryInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -858,46 +888,59 @@ fun InstagramFeedPostCard(
                     ?: displayAuthorName
                 val captionAnnotated = remember(post.caption, captionAuthorLabel) {
                     buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = FeedCardPrimaryInk)) {
                             append(captionAuthorLabel)
-                            append(" ")
                         }
-                        val tokens = post.caption.split(" ")
-                        tokens.forEachIndexed { idx, token ->
-                            if (token.startsWith("#") && token.length > 1) {
-                                withStyle(SpanStyle(color = InstagramBlue, fontWeight = FontWeight.Medium)) {
-                                    append(token)
-                                }
-                            } else {
-                                append(token)
+                        append(" ")
+                        val tokenRegex = Regex("(?<![A-Za-z0-9_])([@#][A-Za-z0-9_.]+)")
+                        var cursor = 0
+                        tokenRegex.findAll(post.caption).forEach { match ->
+                            if (match.range.first > cursor) {
+                                append(post.caption.substring(cursor, match.range.first))
                             }
-                            if (idx < tokens.lastIndex) append(" ")
+                            val token = match.value
+                            val tag = if (token.startsWith("@")) "mention" else "hashtag"
+                            pushStringAnnotation(tag, token.drop(1))
+                            withStyle(
+                                SpanStyle(
+                                    color = InstagramBlue,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            ) { append(token) }
+                            pop()
+                            cursor = match.range.last + 1
                         }
+                        if (cursor < post.caption.length) append(post.caption.substring(cursor))
                     }
                 }
-                Text(
+                ClickableText(
                     text = captionAnnotated,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 14.sp,
-                        lineHeight = 19.sp
+                        lineHeight = 19.sp,
+                        color = FeedCardPrimaryInk
                     ),
-                    color = FeedCardPrimaryInk,
                     maxLines = if (isCaptionExpanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                     onTextLayout = { layout ->
-                        if (!isCaptionExpanded) {
-                            hasCaptionOverflow = layout.hasVisualOverflow
-                        }
+                        if (!isCaptionExpanded) hasCaptionOverflow = layout.hasVisualOverflow
                     },
-                    modifier = Modifier.clickable {
-                        if (hasCaptionOverflow || isCaptionExpanded || post.caption.length > 90) {
+                    onClick = { offset ->
+                        val annotation = captionAnnotated.getStringAnnotations(
+                            start = offset,
+                            end = offset
+                        ).firstOrNull()
+                        if (annotation != null) {
+                            if (annotation.tag == "mention") onOpenMention(annotation.item)
+                        } else if (hasCaptionOverflow || isCaptionExpanded || post.caption.length > 90) {
                             isCaptionExpanded = !isCaptionExpanded
                         }
-                    }
+                    },
+                    modifier = Modifier.testTag("feed_caption_${post.id}")
                 )
                 if (hasCaptionOverflow || post.caption.length > 90 || isCaptionExpanded) {
                     Text(
-                        text = if (isCaptionExpanded) "less" else "more",
+                        text = if (isCaptionExpanded) "less" else "... more",
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
