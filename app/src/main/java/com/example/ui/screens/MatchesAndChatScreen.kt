@@ -323,9 +323,7 @@ private fun InboxListPane(
                 item.match.lastMessageText?.contains(query, ignoreCase = true) == true
         }
     }
-    val activeProfiles = remember(followingProfiles, onlineUserIds) {
-        followingProfiles.filter { it.userId in onlineUserIds }
-    }
+    val quickMessageProfiles = remember(followingProfiles) { followingProfiles }
 
     Column(
         modifier = modifier
@@ -395,26 +393,26 @@ private fun InboxListPane(
                 .testTag("inbox_filter_input")
         )
 
-        if (activeProfiles.isNotEmpty()) {
+        if (quickMessageProfiles.isNotEmpty()) {
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "Active now",
+                text = "Following",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(10.dp))
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.testTag("inbox_active_now")
+                modifier = Modifier.testTag("inbox_following_dm_strip")
             ) {
-                items(activeProfiles, key = { "active_dm_${it.userId}" }) { person ->
+                items(quickMessageProfiles, key = { "following_dm_${it.userId}" }) { person ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
                             .width(66.dp)
                             .clickable { onMessageProfile(person) }
-                            .testTag("inbox_active_user_${person.userId}")
+                            .testTag("inbox_following_dm_${person.userId}")
                     ) {
                         Box {
                             ProfileAvatarImage(
@@ -424,14 +422,16 @@ private fun InboxListPane(
                                 modifier = Modifier.size(58.dp),
                                 initialsFontSizeSp = 20
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .align(Alignment.BottomEnd)
-                                    .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
-                                    .clip(CircleShape)
-                                    .background(EmeraldMint)
-                            )
+                            if (person.userId in onlineUserIds) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(EmeraldMint)
+                                )
+                            }
                         }
                         Text(
                             text = person.username.takeIf { it.isNotBlank() }?.let { "@$it" }
