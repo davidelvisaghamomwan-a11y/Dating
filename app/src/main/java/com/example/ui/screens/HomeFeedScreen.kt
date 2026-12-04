@@ -543,15 +543,31 @@ fun HomeFeedScreen(
                             .padding(vertical = 2.dp)
                             .testTag("kindred_home_logo")
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_kindred_emblem),
-                            contentDescription = "Kindred logo",
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .border(0.5.dp, HomeCardBorderSubtle, CircleShape)
-                        )
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            Color(0xFF5B00F5),
+                                            Color(0xFFF000B8),
+                                            Color(0xFFFF7A00)
+                                        )
+                                    )
+                                )
+                                .border(0.5.dp, HomeCardBorderSubtle, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                contentDescription = "Kindred logo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(2.dp)
+                            )
+                        }
                         Text(
                             text = "Kindred",
                             style = MaterialTheme.typography.headlineMedium.copy(
