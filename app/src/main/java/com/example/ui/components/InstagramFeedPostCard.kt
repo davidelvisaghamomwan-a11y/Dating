@@ -1131,15 +1131,7 @@ fun InstagramFeedPostCard(
         }
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = {
-                Text(
-                    text = when {
-                        post.mediaType == "VIDEO" -> "Delete Video?"
-                        hasPhotos -> "Delete Photo Post?"
-                        else -> "Delete Post?"
-                    }
-                )
-            },
+            title = { Text("Move to Archive?") },
             text = {
                 Text("This $itemLabel will move to your Archive. You can restore it within 30 days. After 30 days, it will be permanently deleted.")
             },
