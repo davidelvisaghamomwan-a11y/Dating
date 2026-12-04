@@ -537,7 +537,6 @@ class SocialAndMediaRepository(
                 // screen opening, even for users who had been offline for months.
                 db.collection("presence")
                     .whereEqualTo("online", true)
-                    .whereEqualTo("hideOnlineStatus", false)
                     .limit(ACTIVE_PRESENCE_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
