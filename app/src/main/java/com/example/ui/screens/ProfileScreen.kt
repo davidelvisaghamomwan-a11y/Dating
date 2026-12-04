@@ -973,7 +973,7 @@ fun ProfileScreen(
         val activePostId by remember(profileFeedPosts, postStreamState) {
             derivedStateOf {
                 profileFeedPosts.getOrNull(postStreamState.firstVisibleItemIndex)
-                    ?.id?.ifBlank { profileFeedPosts.getOrNull(postStreamState.firstVisibleItemIndex)?.postId }
+                    ?.let { visiblePost -> visiblePost.id.ifBlank { visiblePost.postId } }
             }
         }
         Dialog(
