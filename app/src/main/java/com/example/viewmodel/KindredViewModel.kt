@@ -868,7 +868,11 @@ class KindredViewModel(
 
     // --- Profile Views & Favorites ---
 
-    val profileViewsState: StateFlow<List<ProfileViewRecord>> = socialRepo.observeIncomingProfileViews(currentUserId)
+    val profileViewsState: StateFlow<List<ProfileViewRecord>> = _activeScreenRoute
+        .flatMapLatest { route ->
+            if (route == "profile") socialRepo.observeIncomingProfileViews(currentUserId)
+            else flowOf(emptyList())
+        }
         .catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
@@ -897,7 +901,11 @@ class KindredViewModel(
     }
 
     val profileLikesState: StateFlow<List<ProfileLikeRecord>> = combine(
-        socialRepo.observeProfileLikes(currentUserId).catch { error ->
+        _activeScreenRoute.flatMapLatest { route ->
+            if (route == "user_profile/{uid}" || route == "profile") {
+                socialRepo.observeProfileLikes(currentUserId)
+            } else flowOf(emptyList())
+        }.catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
         },
@@ -929,7 +937,11 @@ class KindredViewModel(
         initialValue = emptyList()
     )
 
-    val favoritesState: StateFlow<List<FavoriteRecord>> = socialRepo.observeFavorites(currentUserId)
+    val favoritesState: StateFlow<List<FavoriteRecord>> = _activeScreenRoute
+        .flatMapLatest { route ->
+            if (route == "user_profile/{uid}" || route == "profile") socialRepo.observeFavorites(currentUserId)
+            else flowOf(emptyList())
+        }
         .catch { error ->
             if (error is CancellationException) throw error
             emit(emptyList())
