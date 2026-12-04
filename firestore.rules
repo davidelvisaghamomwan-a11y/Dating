@@ -439,6 +439,22 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
+      // Private 30-day archive. Archived feed posts are moved out of /feedPosts.
+      match /archivedPosts/{postId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) && isValidId(postId) &&
+                         incoming().userId == userId &&
+                         incoming().postId == postId &&
+                         incoming().status == 'ARCHIVED' &&
+                         incoming().archivedAt is timestamp &&
+                         incoming().purgeAt is timestamp &&
+                         incoming().purgeAt > request.time &&
+                         incoming().purgeAt <= request.time + duration.value(31, 'd');
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(postId);
+      }
+
       // 2b. Device FCM Push Notification Tokens
       match /fcmTokens/{tokenId} {
         allow get, list: if isOwner(userId);
@@ -1439,7 +1455,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (isOwner(existing().userId) || isAdmin());
 
       match /mediaChunks/{chunkId} {
-        allow get, list: if isSignedIn() && isValidId(postId);
+        allow get, list: if isSignedIn() && isValidId(postId) && exists(/databases/$(database)/documents/feedPosts/$(postId));
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
                          isValidId(chunkId) &&
@@ -1552,7 +1568,10 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && (
           isOwner(existing().userId) ||
           isAdmin() ||
-          get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid
+          (exists(/databases/$(database)/documents/feedPosts/$(postId)) &&
+           get(/databases/$(database)/documents/feedPosts/$(postId)).data.userId == request.auth.uid) ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)) &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)/archivedPosts/$(postId)).data.userId == request.auth.uid)
         );
       }
     }
