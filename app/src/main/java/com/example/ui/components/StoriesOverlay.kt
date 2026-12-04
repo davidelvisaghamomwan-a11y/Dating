@@ -468,7 +468,11 @@ fun StoryViewerDialog(
     var mutedStoryAuthorIds by remember { mutableStateOf(emptySet<String>()) }
     val story = stories[safeActiveIndex]
     val isOwner = currentUserId.isNotBlank() && story.userId == currentUserId
-    val isStoryLiked = currentUserId in story.likedByUids
+    var optimisticStoryLike by remember(story.id) { mutableStateOf<Boolean?>(null) }
+    val isStoryLiked = optimisticStoryLike ?: (currentUserId in story.likedByUids)
+    LaunchedEffect(story.likedByUids) {
+        if (optimisticStoryLike == (currentUserId in story.likedByUids)) optimisticStoryLike = null
+    }
     val storyLikeScale = remember { Animatable(1f) }
     LaunchedEffect(isStoryLiked) {
         if (isStoryLiked) {
@@ -1112,7 +1116,7 @@ fun StoryViewerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            IconButton(onClick = { onToggleStoryLike(story.id, isStoryLiked) }, modifier = Modifier.size(44.dp).testTag("story_like_button")) {
+                            IconButton(onClick = { optimisticStoryLike = !isStoryLiked; onToggleStoryLike(story.id, isStoryLiked) }, modifier = Modifier.size(44.dp).testTag("story_like_button")) {
                                 Icon(
                                     if (isStoryLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                     contentDescription = if (isStoryLiked) "Unlike story" else "Like story",
