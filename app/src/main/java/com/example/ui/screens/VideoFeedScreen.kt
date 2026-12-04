@@ -109,7 +109,6 @@ import com.example.ui.components.PostCommentsSheet
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.CoralRose
-import com.example.util.CountryFlagHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
 import com.example.util.VideoClipHelper
@@ -721,9 +720,6 @@ private fun ReelPageItem(
         }
     }
     val displayAuthorPhoto = authorProfile?.allProfilePhotos()?.firstOrNull() ?: post.authorPhoto
-    val flag = CountryFlagHelper.flagEmojiForCountry(
-        authorProfile?.country?.takeIf { it.isNotBlank() } ?: post.authorCountry.orEmpty()
-    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -920,7 +916,6 @@ private fun ReelPageItem(
                                 Text(
                                     text = buildString {
                                         append(displayUsername)
-                                        if (flag.isNotBlank()) append(" $flag")
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
