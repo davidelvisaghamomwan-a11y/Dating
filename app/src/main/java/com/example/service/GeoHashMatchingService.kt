@@ -167,13 +167,14 @@ class GeoHashMatchingService(
                     async {
                         val path = "geoCells/$cellId/profiles"
                         activePath = path
-                        db.collection("geoCells")
+                        val snapshot = db.collection("geoCells")
                             .document(cellId)
                             .collection("profiles")
                             .whereEqualTo("discoverable", true)
                             .get()
                             .await()
-                            .toObjectsSafe<PublicProfile>()
+                        com.example.data.FirestoreReadMonitor.recordQuerySnapshot(path, snapshot)
+                        snapshot.toObjectsSafe<PublicProfile>()
                     }
                 }.awaitAll()
             }
