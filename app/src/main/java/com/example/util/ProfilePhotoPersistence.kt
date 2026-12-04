@@ -101,17 +101,32 @@ object ProfilePhotoPersistence {
      * The exact Firestore fields a successful profile-picture upload persists. Only a permanent
      * delivery URL and its owned storage path are ever written here — never a local URI or data URL.
      */
-    fun firestorePhotoFields(downloadUrl: String, storagePath: String): Map<String, Any> {
+    fun firestorePhotoFields(
+        downloadUrl: String,
+        storagePath: String,
+        galleryUrls: List<String>? = null,
+        galleryStoragePaths: List<String>? = null
+    ): Map<String, Any> {
         val permanent = permanentOrNull(downloadUrl)
             ?: throw IllegalArgumentException("Profile photo must be a permanent http(s) URL.")
         val path = storagePath.trim().trimStart('/')
         if (path.isNotBlank() && !KindredMediaConfig.isValidStoragePath(path)) {
             throw IllegalArgumentException("Profile photo storage path is not a media path.")
         }
+        val urls = (listOf(permanent) + galleryUrls.orEmpty().mapNotNull(::permanentOrNull))
+            .distinct()
+            .take(com.example.model.KindredConstants.MAX_PROFILE_PHOTOS)
+        val paths = urls.mapIndexed { index, url ->
+            when {
+                url == permanent -> path
+                else -> galleryStoragePaths?.getOrNull(index)?.trim()?.trimStart('/')
+                    ?.takeIf { it.isNotBlank() && KindredMediaConfig.isValidStoragePath(it) }.orEmpty()
+            }
+        }
         return buildMap {
             put(FIELD_PHOTO_URL, permanent)
-            put(FIELD_PROFILE_PHOTOS, listOf(permanent))
-            put(FIELD_STORAGE_PATHS, if (path.isBlank()) emptyList<String>() else listOf(path))
+            put(FIELD_PROFILE_PHOTOS, urls)
+            put(FIELD_STORAGE_PATHS, paths)
             if (path.isNotBlank()) put(FIELD_STORAGE_PATH, path)
         }
     }
