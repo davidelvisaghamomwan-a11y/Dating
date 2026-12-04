@@ -1,0 +1,39 @@
+name: Generate Worker lockfile
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'worker/package.json'
+      - '.github/workflows/generate-worker-lock.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate Worker package lock
+        working-directory: worker
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Commit Worker lockfile
+        run: |
+          if [ -f worker/package-lock.json ] && ! git diff --quiet -- worker/package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add worker/package-lock.json
+            git commit -m "Add lockfile for Cloudflare Worker builds"
+            git push
+          else
+            echo "Worker lockfile is already current."
+          fi
