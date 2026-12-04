@@ -105,6 +105,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.example.auth.GoogleAuthHelper
 import com.example.model.FeedComment
 import com.example.model.FeedPost
@@ -334,6 +336,22 @@ fun ProfileScreen(
                 }
             }
             MediaImageHelper.prefetchDataUrls(urlsToWarm)
+            urlsToWarm.asSequence()
+                .filter { it.startsWith("https://") || it.startsWith("http://") }
+                .distinct()
+                .take(12)
+                .forEach { rawUrl ->
+                    val imageModel = com.example.data.KindredMediaConfig.optimizedImageModel(
+                        rawUrl,
+                        maxWidth = 480
+                    ) ?: rawUrl
+                    context.imageLoader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(imageModel)
+                            .size(480, 480)
+                            .build()
+                    )
+                }
         }
     }
 
