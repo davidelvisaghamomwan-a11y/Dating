@@ -427,6 +427,7 @@ private fun MainKindredApp(
     val followingIdsState by viewModel.followingIdsState.collectAsStateWithLifecycle()
     val pendingFollowRequestIdsState by viewModel.pendingFollowRequestIdsState.collectAsStateWithLifecycle()
     val blockedUserIdsState by viewModel.blockedUserIdsState.collectAsStateWithLifecycle()
+    val hasMoreDiscoveryProfiles by viewModel.hasMoreDiscoveryProfiles.collectAsStateWithLifecycle()
     val followerIdsState by viewModel.followerIdsState.collectAsStateWithLifecycle()
     val suggestedProfilesState by viewModel.suggestedProfilesState.collectAsStateWithLifecycle()
     val socialActivityState by viewModel.socialActivityState.collectAsStateWithLifecycle()
@@ -1056,6 +1057,8 @@ private fun MainKindredApp(
                                         suggestedProfiles = data.searchableProfiles,
                                         pendingFollowRequestIds = pendingFollowRequestIdsState,
                                         blockedUserIds = blockedUserIdsState,
+                                        hasMoreDiscoveryProfiles = hasMoreDiscoveryProfiles,
+                                        onLoadMoreDiscoveryProfiles = { viewModel.loadMoreDiscoveryProfiles() },
                                         feedPosts = feedPostsState,
                                         videoPosts = videoFeedState,
                                         currentUserId = viewModel.currentUserId,
@@ -2009,6 +2012,8 @@ private fun MainKindredApp(
                                         followingIds = followingIdsState,
                                         pendingFollowRequestIds = pendingFollowRequestIdsState,
                                         blockedUserIds = blockedUserIdsState,
+                                        hasMoreDiscoveryProfiles = hasMoreDiscoveryProfiles,
+                                        onLoadMoreDiscoveryProfiles = { viewModel.loadMoreDiscoveryProfiles() },
                                         suggestedProfiles = suggestedList,
                                         profilesByUid = profilesByUid,
                                         initialTab = initialTab,
