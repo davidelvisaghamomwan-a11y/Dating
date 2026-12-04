@@ -1,8 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_kindred_emblem"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF3B9D"
+        android:pathData="M36,23a8,8 0,1 0,0.01 0z" />
+    <path
+        android:fillColor="#B52CFF"
+        android:pathData="M72,23a8,8 0,1 0,0.01 0z" />
+    <path
+        android:fillColor="#FF4A83"
+        android:pathData="M28,43c0,-3.3 2.7,-6 6,-6h5c3.3,0 6,2.7 6,6v34c0,3.3 -2.7,6 -6,6h-5c-3.3,0 -6,-2.7 -6,-6z" />
+    <path
+        android:fillColor="#C12BFF"
+        android:pathData="M42,57l23,-19c2.6,-2.1 6.4,-1.7 8.5,0.9 2.1,2.6 1.7,6.4 -0.9,8.5L52,64z" />
+    <path
+        android:fillColor="#782BFA"
+        android:pathData="M46,60l29,17c2.9,1.7 3.8,5.4 2.1,8.2 -1.7,2.9 -5.4,3.8 -8.2,2.1L39,69z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M22,69c10,12 34,14 52,4 8,-4 13,-10 16,-17 -12,10 -30,16 -47,16 -8,0 -15,-1 -21,-3z" />
+</vector>
