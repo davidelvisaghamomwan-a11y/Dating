@@ -532,11 +532,19 @@ class SocialAndMediaRepository(
         if (viewerUid.isBlank()) return flowOf(emptyList())
         return flow {
             emitAll(
+                // The active-users surface only needs currently online accounts. The previous
+                // unfiltered collection listener downloaded every presence document for every
+                // screen opening, even for users who had been offline for months.
                 db.collection("presence")
+                    .whereEqualTo("online", true)
+                    .limit(ACTIVE_PRESENCE_PAGE_SIZE)
                     .snapshots()
                     .map { snap ->
-                        FirestoreReadMonitor.recordSnapshot("presence", snap)
+                        FirestoreReadMonitor.recordSnapshot("presence_online", snap)
+                        // Filter on-device so legacy presence documents without this field
+                        // retain the model's default false instead of disappearing from results.
                         snap.toObjectsSafe<UserPresence>()
+                            .filterNot { it.hideOnlineStatus }
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "presence", viewerUid) }
             )
@@ -669,11 +677,17 @@ class SocialAndMediaRepository(
             val incomingFlow = db.collection("friendRequests")
                 .whereEqualTo("toUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<FriendRequestRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("friend_requests_incoming", snap)
+                    snap.toObjectsSafe<FriendRequestRecord>()
+                }
             val outgoingFlow = db.collection("friendRequests")
                 .whereEqualTo("fromUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<FriendRequestRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("friend_requests_outgoing", snap)
+                    snap.toObjectsSafe<FriendRequestRecord>()
+                }
             emitAll(
                 kotlinx.coroutines.flow.combine(incomingFlow, outgoingFlow) { inc, out ->
                     (inc + out).distinctBy { it.id }
@@ -883,6 +897,7 @@ class SocialAndMediaRepository(
                     .whereEqualTo("targetUid", userId)
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("profile_views", snap)
                         snap.toObjectsSafe<ProfileViewRecord>()
                             .sortedByDescending { it.viewedAt ?: Timestamp(0, 0) }
                     }
@@ -926,6 +941,7 @@ class SocialAndMediaRepository(
                     .whereEqualTo("toUserId", userId)
                     .snapshots()
                     .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("incoming_swipes", snap)
                         snap.toObjectsSafe<SwipeRecord>()
                     }
                     .catch { handleStreamError(it, OperationType.LIST, "swipes", userId) }
@@ -939,11 +955,17 @@ class SocialAndMediaRepository(
             val outgoing = db.collection("profileLikes")
                 .whereEqualTo("fromUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<ProfileLikeRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("profile_likes_outgoing", snap)
+                    snap.toObjectsSafe<ProfileLikeRecord>()
+                }
             val incoming = db.collection("profileLikes")
                 .whereEqualTo("toUid", userId)
                 .snapshots()
-                .map { it.toObjectsSafe<ProfileLikeRecord>() }
+                .map { snap ->
+                    FirestoreReadMonitor.recordSnapshot("profile_likes_incoming", snap)
+                    snap.toObjectsSafe<ProfileLikeRecord>()
+                }
             emitAll(
                 kotlinx.coroutines.flow.combine(outgoing, incoming) { out, inc ->
                     (out + inc).distinctBy { it.id }
@@ -3634,6 +3656,7 @@ class SocialAndMediaRepository(
     companion object {
         private const val FEED_PAGE_SIZE = 15L
         private const val MAX_FEED_PAGE_SIZE = 150L
+        private const val ACTIVE_PRESENCE_PAGE_SIZE = 100L
         private const val STORY_PAGE_SIZE = 30L
         private const val VIDEO_PAGE_SIZE = 15L
     }
