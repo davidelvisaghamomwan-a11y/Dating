@@ -141,6 +141,11 @@ private sealed interface ProfileGridEntry {
         override val key: String = "video_${video.id}"
     }
 
+    data class ReelEntry(val reel: VideoPost) : ProfileGridEntry {
+        override val sortTimestamp: Long = reel.createdAt?.toDate()?.time ?: 0L
+        override val key: String = "reel_${reel.id}"
+    }
+
     data class SavedReelEntry(val reel: VideoPost) : ProfileGridEntry {
         override val sortTimestamp: Long = reel.createdAt?.toDate()?.time ?: 0L
         override val key: String = "saved_reel_${reel.id}"
@@ -159,6 +164,7 @@ fun ProfileScreen(
     savedReels: List<VideoPost> = emptyList(),
     profilesByUid: Map<String, PublicProfile> = emptyMap(),
     myVideos: List<ProfileVideoItem> = emptyList(),
+    myReels: List<VideoPost> = emptyList(),
     highlights: List<StoryHighlight> = emptyList(),
     archivedStories: List<StoryItem> = emptyList(),
     myActiveStories: List<StoryItem> = emptyList(),
@@ -267,9 +273,11 @@ fun ProfileScreen(
             myVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) })
             .sortedByDescending { it.sortTimestamp }
     }
-    val reelEntries = remember(myPosts, myVideos) {
+    val reelEntries = remember(myPosts, myVideos, myReels) {
         (myPosts.filter { it.mediaType == "VIDEO" }.map { ProfileGridEntry.PostEntry(it) } +
-            myVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) })
+            myVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) } +
+            myReels.map { ProfileGridEntry.ReelEntry(it) })
+            .distinctBy { it.key }
             .sortedByDescending { it.sortTimestamp }
     }
     val savedEntries = remember(savedPosts, savedReels) {
@@ -857,6 +865,7 @@ fun ProfileScreen(
                                         when (entry) {
                                             is ProfileGridEntry.PostEntry -> selectedFeedPost = entry.post
                                             is ProfileGridEntry.ShowcaseVideoEntry -> selectedShowcaseVideo = entry.video
+                                             is ProfileGridEntry.ReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
                                             is ProfileGridEntry.SavedReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
                                         }
                                     },
@@ -1234,6 +1243,13 @@ private fun ProfileGridTile(
             isCarousel = false
             thumbSource = entry.video.thumbnailDataUrl
             captionFallback = entry.video.caption
+        }
+
+        is ProfileGridEntry.ReelEntry -> {
+            isVideo = true
+            isCarousel = false
+            thumbSource = entry.reel.thumbnailDataUrl
+            captionFallback = entry.reel.caption
         }
 
         is ProfileGridEntry.SavedReelEntry -> {
