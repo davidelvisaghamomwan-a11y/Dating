@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
@@ -71,6 +72,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -402,6 +405,7 @@ fun ChatScreen(
     var replyingToMessage by remember(matchId) { mutableStateOf<ChatMessage?>(null) }
     var actionTargetMessage by remember(matchId) { mutableStateOf<ChatMessage?>(null) }
     var showMessageSearchBar by remember(matchId) { mutableStateOf(false) }
+    var showChatMenu by remember(matchId) { mutableStateOf(false) }
     var messageSearchQuery by remember(matchId) { mutableStateOf("") }
     var showUnmatchDialog by remember { mutableStateOf(false) }
     var showBlockConfirm by remember { mutableStateOf(false) }
@@ -733,304 +737,193 @@ fun ChatScreen(
             .navigationBarsPadding()
             .testTag("chat_screen")
     ) {
-        // Real-time Chat Header + Quick Safety/Timer Strip
+        // Instagram-style conversation header: identity, presence, calls, and one compact actions menu.
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 2.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showBackButton) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("chat_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.chat_back_cd)
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { if (partner != null) showPartnerSheet = true }
+                        .padding(horizontal = 5.dp, vertical = 4.dp)
+                        .testTag("chat_partner_header"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showBackButton) {
-                        IconButton(
-                            onClick = onBack,
+                    Box(modifier = Modifier.size(44.dp)) {
+                        ProfileAvatarImage(
+                            photoDataUrl = partner?.photoDataUrl,
+                            displayName = partner?.displayName ?: "Member",
+                            seed = partner?.avatarSeed ?: thread.partnerId,
+                            modifier = Modifier.size(42.dp),
+                            initialsFontSizeSp = 16
+                        )
+                        Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("chat_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.chat_back_cd)
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { if (partner != null) showPartnerSheet = true }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                            .testTag("chat_partner_header"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(44.dp)) {
-                            ProfileAvatarImage(
-                                photoDataUrl = partner?.photoDataUrl,
-                                displayName = partner?.displayName ?: "Match",
-                                seed = partner?.avatarSeed ?: thread.partnerId,
-                                modifier = Modifier.size(42.dp),
-                                initialsFontSizeSp = 16
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .align(Alignment.BottomEnd)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (presenceState.isOnline) EmeraldMint else MaterialTheme.colorScheme.outlineVariant,
-                                        CircleShape
-                                    )
-                                    .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape)
-                                    .testTag("chat_presence_dot")
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = buildString {
-                                        if (partner != null) {
-                                            append("${partner.displayName}, ${partner.age}")
-                                            if (partnerFlag.isNotBlank()) append(" $partnerFlag")
-                                        } else {
-                                            append("Kindred Match")
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                .size(12.dp)
+                                .align(Alignment.BottomEnd)
+                                .clip(CircleShape)
+                                .background(
+                                    if (presenceState.isOnline) EmeraldMint
+                                    else MaterialTheme.colorScheme.outlineVariant
                                 )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .background(
-                                            color = when {
-                                                partnerIsTyping -> CoralRose
-                                                presenceState.isOnline -> EmeraldMint
-                                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                            },
-                                            shape = CircleShape
-                                        )
-                                )
-                                Text(
-                                    text = if (partnerIsTyping) stringResource(R.string.chat_typing_label) else presenceState.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (partnerIsTyping || presenceState.isOnline) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = when {
-                                        partnerIsTyping -> CoralRose
-                                        presenceState.isOnline -> EmeraldMint
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("chat_presence_status")
-                                )
-                                if (!partnerIsTyping && thread.distanceKm != null) {
-                                    Text(
-                                        text = "• ${LocationAndGeoHelper.formatDistanceLabel(thread.distanceKm)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { if (partner != null) showPartnerSheet = true },
-                        enabled = partner != null,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("chat_view_profile_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Person,
-                            contentDescription = stringResource(R.string.chat_view_profile_cd),
-                            tint = CoralRose
+                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                .testTag("chat_presence_dot")
                         )
                     }
-
-                    IconButton(
-                        onClick = {
-                            if (participants.size == 2 && thread.partnerId.isNotBlank()) {
-                                onStartCall(matchId, thread.partnerId, participants, "VOICE")
-                            }
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("chat_voice_call_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Call,
-                            contentDescription = stringResource(R.string.chat_voice_call_cd),
-                            tint = EmeraldMint
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = partner?.username
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { "@$it" }
+                                ?: partnerName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (participants.size == 2 && thread.partnerId.isNotBlank()) {
-                                onStartCall(matchId, thread.partnerId, participants, "VIDEO")
-                            }
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("chat_video_call_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Videocam,
-                            contentDescription = stringResource(R.string.chat_video_call_cd),
-                            tint = CoralRose
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { showUnmatchDialog = true },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("unmatch_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = stringResource(R.string.chat_unmatch_cd),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Compact utility strip for profile/photos, disappearing timer, message search, and quick block
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 14.dp, end = 14.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (partner != null) {
-                        AssistChip(
-                            onClick = { showPartnerSheet = true },
-                            modifier = Modifier.testTag("chat_header_profile_chip"),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = stringResource(R.string.chat_view_profile_cd),
-                                    tint = CoralRose,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                        Text(
+                            text = if (partnerIsTyping) stringResource(R.string.chat_typing_label)
+                                else presenceState.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (partnerIsTyping || presenceState.isOnline)
+                                FontWeight.SemiBold else FontWeight.Normal,
+                            color = when {
+                                partnerIsTyping -> CoralRose
+                                presenceState.isOnline -> EmeraldMint
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            label = { Text("Profile & Photos", style = MaterialTheme.typography.labelSmall) }
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("chat_presence_status")
                         )
                     }
-                    AssistChip(
-                        onClick = { showTimerSheet = true },
-                        modifier = Modifier.testTag("chat_timer_button"),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (viewOnceNextMedia) Icons.Filled.Lock else Icons.Filled.Timer,
-                                contentDescription = stringResource(R.string.chat_timer_cd),
-                                tint = if (disappearingTtl > 0L || viewOnceNextMedia) ChampagneGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = when {
-                                    viewOnceNextMedia && disappearingTtl > 0L -> "Timer ${formatTtlShort(disappearingTtl)} + View Once"
-                                    viewOnceNextMedia -> "View-Once Photo On"
-                                    disappearingTtl > 0L -> "Disappearing: ${formatTtlShort(disappearingTtl)}"
-                                    else -> "Timer: Off"
-                                },
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = if (disappearingTtl > 0L || viewOnceNextMedia) {
-                                ChampagneGold.copy(alpha = 0.14f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
-                        )
-                    )
+                }
 
-                    AssistChip(
-                        onClick = {
-                            showMessageSearchBar = !showMessageSearchBar
-                            if (!showMessageSearchBar) messageSearchQuery = ""
-                        },
-                        modifier = Modifier.testTag("chat_search_messages_button"),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search messages",
-                                tint = if (showMessageSearchBar) CoralRose else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text("Search", style = MaterialTheme.typography.labelSmall) }
-                    )
-
-                    AssistChip(
-                        onClick = { showReportDialog = true },
-                        modifier = Modifier.testTag("chat_report_button"),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Flag,
-                                contentDescription = stringResource(R.string.report_user_cd),
-                                tint = ChampagneGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = "Report",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGold
-                            )
+                IconButton(
+                    onClick = {
+                        if (participants.size == 2 && thread.partnerId.isNotBlank()) {
+                            onStartCall(matchId, thread.partnerId, participants, "VOICE")
                         }
-                    )
-
-                    AssistChip(
-                        onClick = { showBlockConfirm = true },
-                        modifier = Modifier.testTag("chat_block_button"),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Block,
-                                contentDescription = stringResource(R.string.chat_block_cd),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = "Block",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
+                    },
+                    modifier = Modifier.testTag("chat_voice_call_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = stringResource(R.string.chat_voice_call_cd),
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
+                IconButton(
+                    onClick = {
+                        if (participants.size == 2 && thread.partnerId.isNotBlank()) {
+                            onStartCall(matchId, thread.partnerId, participants, "VIDEO")
+                        }
+                    },
+                    modifier = Modifier.testTag("chat_video_call_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = stringResource(R.string.chat_video_call_cd),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showChatMenu = true },
+                        modifier = Modifier.testTag("chat_more_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "More conversation options"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showChatMenu,
+                        onDismissRequest = { showChatMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("View profile") },
+                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                            onClick = {
+                                showChatMenu = false
+                                if (partner != null) showPartnerSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Disappearing messages") },
+                            leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                            onClick = {
+                                showChatMenu = false
+                                showTimerSheet = true
+                            },
+                            modifier = Modifier.testTag("chat_timer_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Search in conversation") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            onClick = {
+                                showChatMenu = false
+                                showMessageSearchBar = !showMessageSearchBar
+                                if (!showMessageSearchBar) messageSearchQuery = ""
+                            },
+                            modifier = Modifier.testTag("chat_search_messages_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Report") },
+                            leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null) },
+                            onClick = {
+                                showChatMenu = false
+                                showReportDialog = true
+                            },
+                            modifier = Modifier.testTag("chat_report_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                showChatMenu = false
+                                showBlockConfirm = true
+                            },
+                            modifier = Modifier.testTag("chat_block_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Unmatch", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                showChatMenu = false
+                                showUnmatchDialog = true
+                            },
+                            modifier = Modifier.testTag("unmatch_button")
+                        )
+                    }
+                }
+            }
+        }
 
                 if (showMessageSearchBar) {
                     OutlinedTextField(
@@ -1061,8 +954,6 @@ fun ChatScreen(
                             .testTag("chat_message_search_input")
                     )
                 }
-            }
-        }
 
         // Instant WhatsApp-style incoming call dialog when partner is ringing this user
         val incomingCall = activeCallSession?.takeIf {
