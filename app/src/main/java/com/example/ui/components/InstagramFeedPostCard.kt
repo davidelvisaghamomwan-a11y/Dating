@@ -146,6 +146,7 @@ fun InstagramFeedPostCard(
     hasUnviewedStory: Boolean = false,
     onOpenStory: () -> Unit = {},
     onOpenMention: (String) -> Unit = {},
+    onOpenHashtag: (String) -> Unit = {},
     onReportPost: () -> Unit = {},
     isModerator: Boolean = false,
     onModeratorDeletePost: ((reason: String, details: String) -> Unit)? = null,
@@ -888,9 +889,11 @@ fun InstagramFeedPostCard(
                     ?: displayAuthorName
                 val captionAnnotated = remember(post.caption, captionAuthorLabel) {
                     buildAnnotatedString {
+                        pushStringAnnotation("author", post.userId)
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = FeedCardPrimaryInk)) {
                             append(captionAuthorLabel)
                         }
+                        pop()
                         append(" ")
                         val tokenRegex = Regex("(?<![A-Za-z0-9_])([@#][A-Za-z0-9_.]+)")
                         var cursor = 0
@@ -931,7 +934,11 @@ fun InstagramFeedPostCard(
                             end = offset
                         ).firstOrNull()
                         if (annotation != null) {
-                            if (annotation.tag == "mention") onOpenMention(annotation.item)
+                            when (annotation.tag) {
+                                "author" -> onOpenAuthor()
+                                "mention" -> onOpenMention(annotation.item)
+                                "hashtag" -> onOpenHashtag(annotation.item)
+                            }
                         } else if (hasCaptionOverflow || isCaptionExpanded || post.caption.length > 90) {
                             isCaptionExpanded = !isCaptionExpanded
                         }
