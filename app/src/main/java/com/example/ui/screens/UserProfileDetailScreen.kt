@@ -124,36 +124,6 @@ private val StoryRingColors = listOf(
     Color(0xFFFBAA47)
 )
 
-private sealed interface UserProfileGridItem {
-    val id: String
-    val thumbnailUrl: String?
-    val isVideo: Boolean
-
-    data class PhotoItem(val photoUrl: String, val index: Int) : UserProfileGridItem {
-        override val id: String = "photo_$index"
-        override val thumbnailUrl: String = photoUrl
-        override val isVideo: Boolean = false
-    }
-
-    data class VideoItem(val video: ProfileVideoItem) : UserProfileGridItem {
-        override val id: String = "pvid_${video.id}"
-        override val thumbnailUrl: String? = video.thumbnailDataUrl
-        override val isVideo: Boolean = true
-    }
-
-    data class ReelItem(val reel: VideoPost) : UserProfileGridItem {
-        override val id: String = "reel_${reel.id}"
-        override val thumbnailUrl: String? = reel.thumbnailDataUrl
-        override val isVideo: Boolean = true
-    }
-
-    data class PostItem(val post: FeedPost) : UserProfileGridItem {
-        override val id: String = "post_${post.id}"
-        override val thumbnailUrl: String? = post.thumbnailDataUrl ?: post.mediaDataUrl ?: post.mediaUrls.firstOrNull()
-        override val isVideo: Boolean = post.mediaType == "VIDEO"
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserProfileDetailScreen(
@@ -228,7 +198,7 @@ fun UserProfileDetailScreen(
         else PresenceUtils.resolvePresenceDisplay(presence)
     }
 
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var selectedTabIndex by remember(profile.userId) { mutableIntStateOf(0) }
     var galleryInitialIndex by remember(profile.userId) { mutableStateOf<Int?>(null) }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
 
@@ -253,18 +223,18 @@ fun UserProfileDetailScreen(
     // Grid items for Tab 0 (Posts & showcase videos only — never legacy profile-photo arrays)
     val gridItems = remember(userPosts, visibleVideos) {
         if (userPosts.isNotEmpty()) {
-            userPosts.map { UserProfileGridItem.PostItem(it) }
+            userPosts.map { ProfileGridEntry.PostEntry(it) }
         } else {
-            visibleVideos.map { UserProfileGridItem.VideoItem(it) }
+            visibleVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) }
         }
     }
 
     // Grid items for Tab 1 (Reels)
     val reelItems = remember(userReels, visibleVideos) {
         if (userReels.isNotEmpty()) {
-            userReels.map { UserProfileGridItem.ReelItem(it) }
+            userReels.map { ProfileGridEntry.ReelEntry(it) }
         } else {
-            visibleVideos.map { UserProfileGridItem.VideoItem(it) }
+            visibleVideos.map { ProfileGridEntry.ShowcaseVideoEntry(it) }
         }
     }
 
@@ -755,7 +725,7 @@ fun UserProfileDetailScreen(
             val currentItems = when (selectedTabIndex) {
                 0 -> gridItems
                 1 -> reelItems
-                else -> gridItems.filter { !it.isVideo }
+                else -> gridItems.filter { it !is ProfileGridEntry.PostEntry || it.post.mediaType != "VIDEO" }
             }
 
             if (!canSeePhotos && selectedTabIndex == 0) {
@@ -803,89 +773,59 @@ fun UserProfileDetailScreen(
                 }
             } else {
                 val chunkedRows = currentItems.chunked(3)
-                items(chunkedRows.size) { rIdx ->
+                items(
+                    count = chunkedRows.size,
+                    key = { rowIndex ->
+                        "user_profile_grid_${profile.userId}_${selectedTabIndex}_${chunkedRows[rowIndex].firstOrNull()?.key ?: rowIndex}"
+                    }
+                ) { rIdx ->
                     val rowItems = chunkedRows[rIdx]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 1.5.dp),
+                            .padding(bottom = 1.5.dp),
                         horizontalArrangement = Arrangement.spacedBy(1.5.dp)
                     ) {
                         for (colIdx in 0 until 3) {
-                            if (colIdx < rowItems.size) {
-                                val item = rowItems[colIdx]
-                                Box(
+                            val item = rowItems.getOrNull(colIdx)
+                            if (item == null) {
+                                Spacer(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .aspectRatio(1f)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .clickable {
-                                            val totalMedia = galleryPhotos.size + visibleVideos.size
-                                            if (totalMedia > 0) {
-                                                val clickedIdx = when (item) {
-                                                    is UserProfileGridItem.PhotoItem -> item.index
-                                                    is UserProfileGridItem.VideoItem -> {
-                                                        val vIdx = visibleVideos.indexOfFirst { it.id == item.video.id }.coerceAtLeast(0)
-                                                        galleryPhotos.size + vIdx
-                                                    }
-                                                    is UserProfileGridItem.PostItem -> {
-                                                        val firstUrl = item.post.allPhotoUrls().firstOrNull()
-                                                        val pIdx = if (firstUrl != null) galleryPhotos.indexOf(firstUrl) else -1
-                                                        if (pIdx >= 0) pIdx else (rIdx * 3 + colIdx)
-                                                    }
-                                                    is UserProfileGridItem.ReelItem -> rIdx * 3 + colIdx
-                                                }
-                                                galleryInitialIndex = clickedIdx.coerceIn(0, totalMedia - 1)
-                                            }
-                                        }
-                                        .testTag("user_detail_grid_item_${item.id}")
-                                ) {
-                                    val thumb = remember(item.thumbnailUrl) {
-                                        MediaImageHelper.decodeBase64DataUrl(item.thumbnailUrl)
-                                    }
-                                    if (thumb != null) {
-                                        Image(
-                                            bitmap = thumb,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else if (!item.thumbnailUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = item.thumbnailUrl,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        ProfileAvatarImage(
-                                            photoDataUrl = profile.photoDataUrl,
-                                            displayName = profile.displayName,
-                                            seed = item.id,
-                                            modifier = Modifier.fillMaxSize(),
-                                            shape = RoundedCornerShape(0.dp),
-                                            initialsFontSizeSp = 18
-                                        )
-                                    }
-
-                                    if (item.isVideo) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Movie,
-                                            contentDescription = "Video",
-                                            tint = Color.White,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
-                                                .size(16.dp)
-                                        )
-                                    }
-                                }
+                                        .aspectRatio(if (selectedTabIndex == 1) 9f / 16f else 1f)
+                                )
                             } else {
-                                Spacer(modifier = Modifier.weight(1f))
+                                ProfileGridTile(
+                                    entry = item,
+                                    aspectRatio = if (selectedTabIndex == 1) 9f / 16f else 1f,
+                                    onClick = {
+                                        val totalMedia = galleryPhotos.size + visibleVideos.size
+                                        if (totalMedia > 0) {
+                                            val clickedIdx = when (item) {
+                                                is ProfileGridEntry.PostEntry -> {
+                                                    val firstUrl = item.post.allPhotoUrls().firstOrNull()
+                                                    val postIndex = if (firstUrl != null) galleryPhotos.indexOf(firstUrl) else -1
+                                                    if (postIndex >= 0) postIndex else (rIdx * 3 + colIdx)
+                                                }
+                                                is ProfileGridEntry.ShowcaseVideoEntry -> {
+                                                    val videoIndex = visibleVideos.indexOfFirst { it.id == item.video.id }.coerceAtLeast(0)
+                                                    galleryPhotos.size + videoIndex
+                                                }
+                                                is ProfileGridEntry.ReelEntry,
+                                                is ProfileGridEntry.SavedReelEntry -> rIdx * 3 + colIdx
+                                            }
+                                            galleryInitialIndex = clickedIdx.coerceIn(0, totalMedia - 1)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("user_detail_grid_item_${item.key}")
+                                )
                             }
                         }
                     }
                 }
+            }
             }
         }
     }
