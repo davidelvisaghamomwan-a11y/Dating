@@ -105,6 +105,7 @@ class GeoHashMatchingService(
                         .whereEqualTo("discoverable", true)
                         .snapshots()
                         .map { snap ->
+                            com.example.data.FirestoreReadMonitor.recordSnapshot("geoCells", snap)
                             snap.toObjectsSafe<PublicProfile>()
                         }
                         .catch { error ->
