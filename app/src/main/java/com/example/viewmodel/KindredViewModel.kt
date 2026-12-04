@@ -198,6 +198,13 @@ class KindredViewModel(
         _activeScreenRoute.value = route.substringBefore("?")
     }
 
+    val hasMoreDiscoveryProfiles: StateFlow<Boolean> = repository.hasMoreDiscoverableProfiles
+
+    fun loadMoreDiscoveryProfiles() {
+        if (currentUserId.isBlank() || !hasMoreDiscoveryProfiles.value) return
+        viewModelScope.launch { repository.loadMoreDiscoverableProfiles(currentUserId) }
+    }
+
     private val privateUserSnapshotLoaded = MutableStateFlow(false)
     private val privateUserFlow = repository.observePrivateUser(currentUserId)
         .onEach { privateUserSnapshotLoaded.value = true }
