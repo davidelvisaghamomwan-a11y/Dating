@@ -713,7 +713,6 @@ export async function runScheduledActivityTick(params: {
             userId: actor.uid,
             authorName: actor.displayName,
             authorPhoto: actor.avatarUrl,
-            authorCity: actor.cityLabel,
             caption,
             mediaType: "PHOTO",
             mediaDataUrl: upload.mediaUrl,
