@@ -166,6 +166,7 @@ fun ExploreSearchScreen(
     resolveFeedPostVideoFile: suspend (FeedPost) -> Result<File>,
     resolveVideoPostFile: suspend (VideoPost) -> Result<File> = { Result.failure(IllegalStateException("Unavailable")) },
     onRefreshExplore: () -> Unit = {},
+    onLoadMoreDiscovery: () -> Unit = {},
     isFollowerUid: (String) -> Boolean = { false },
     onToggleVideoPostSave: (postId: String, currentlySaved: Boolean) -> Unit = { _, _ -> },
     onToggleCommentLike: (postId: String, commentId: String, currentlyLiked: Boolean) -> Unit = { _, _, _ -> },
@@ -396,8 +397,12 @@ fun ExploreSearchScreen(
         }
             .distinctUntilChanged()
             .collect { (lastVisible, total) ->
-                if (hasMoreExploreTiles && total > 0 && lastVisible >= total - 4) {
-                    visibleTileCount += EXPLORE_PAGE_SIZE
+                if (total > 0 && lastVisible >= total - 4) {
+                    if (hasMoreExploreTiles) {
+                        visibleTileCount += EXPLORE_PAGE_SIZE
+                    } else {
+                        onLoadMoreDiscovery()
+                    }
                 }
             }
     }
