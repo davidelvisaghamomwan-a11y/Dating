@@ -187,10 +187,12 @@ fun UserProfileDetailScreen(
     val context = LocalContext.current
     val isOwner = profile.userId == currentUserId
     val isPrivateAccount = profile.isPrivateAccount()
-    val isPrivateLocked = !isOwner && isPrivateAccount && !isFollowing && !isFriend
-    val canSeePhotos = ProfileCompletionUtils.canViewerSeeSection(profile.photosVisibility, isOwner, isFollowing, isFriend = isFriend)
-    val canSeeVideos = ProfileCompletionUtils.canViewerSeeSection(profile.videosVisibility, isOwner, isFollowing, isFriend = isFriend)
-    val canSeeInfo = ProfileCompletionUtils.canViewerSeeSection(profile.infoVisibility, isOwner, isFollowing, isFriend = isFriend)
+    // Private accounts require an approved follow. Friendship alone never unlocks private media.
+    val isPrivateLocked = !isOwner && isPrivateAccount && !isFollowing
+    val friendAccess = isFriend && !isPrivateAccount
+    val canSeePhotos = ProfileCompletionUtils.canViewerSeeSection(profile.photosVisibility, isOwner, isFollowing, isFriend = friendAccess)
+    val canSeeVideos = ProfileCompletionUtils.canViewerSeeSection(profile.videosVisibility, isOwner, isFollowing, isFriend = friendAccess)
+    val canSeeInfo = ProfileCompletionUtils.canViewerSeeSection(profile.infoVisibility, isOwner, isFollowing, isFriend = friendAccess)
 
     val cleanHandle = remember(profile.username, profile.displayName) {
         val explicit = profile.username.trim()
