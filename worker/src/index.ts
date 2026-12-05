@@ -18,6 +18,7 @@ import {
   runScheduledActivityTick,
   setTestCommunityStatus,
 } from "./testCommunityService.ts";
+import { handleFeedRequest, refreshFeedSnapshots } from "./feedWorker.ts";
 import { HttpError } from "./types.ts";
 import type {
   Env,
@@ -648,6 +649,17 @@ export async function handleRequest(
       return await handleDelete(request, env, deps);
     }
 
+    if (method === "GET" && (path === "/feed" || path === "/reels" || path === "/discovery")) {
+      return await handleFeedRequest(request, env);
+    }
+
+    if (path.startsWith("/admin/feed/refresh")) {
+      const backend = resolveAdminBackend(env, deps);
+      await verifyAdminRequest(request, env, backend, deps);
+      await refreshFeedSnapshots(env, backend);
+      return jsonResponse({ ok: true, message: "Feed snapshots refreshed in KV" });
+    }
+
     if (path.startsWith("/admin/test-community/")) {
       const backend = resolveAdminBackend(env, deps);
       await verifyAdminRequest(request, env, backend, deps);
@@ -786,6 +798,7 @@ export async function handleScheduled(
     fetcher: deps.fetcher,
     nowMs: deps.nowMs?.() ?? Date.now(),
   });
+  await refreshFeedSnapshots(env, backend).catch(() => undefined);
 }
 
 export default {

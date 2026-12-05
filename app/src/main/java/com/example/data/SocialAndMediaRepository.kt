@@ -2171,6 +2171,19 @@ class SocialAndMediaRepository(
         }
     }
 
+    fun submitExternalRefreshedFeedPosts(posts: List<FeedPost>) {
+        if (posts.isNotEmpty()) {
+            refreshedFeedPostsFlow.tryEmit(System.nanoTime() to posts)
+        }
+    }
+
+    fun submitExternalRefreshedVideoFeed(posts: List<VideoPost>) {
+        if (posts.isNotEmpty()) {
+            refreshedVideoFeedFlow.tryEmit(System.nanoTime() to posts)
+        }
+    }
+
+
     suspend fun loadMoreFeedPosts(viewerUid: String): Result<Unit> {
         if (viewerUid.isBlank() || !_hasMoreFeedPosts.value || _isLoadingMoreFeedPosts.value) {
             return Result.success(Unit)

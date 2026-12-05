@@ -838,6 +838,12 @@ class KindredRepository(
         }
     }
 
+    fun submitExternalDiscoverableProfiles(profiles: List<PublicProfile>) {
+        if (profiles.isNotEmpty()) {
+            extraDiscoverableProfiles.value = (extraDiscoverableProfiles.value + profiles).distinctBy { it.userId }
+        }
+    }
+
     suspend fun loadMoreDiscoverableProfiles(userId: String): Result<Unit> {
         if (userId.isBlank() || auth.currentUser == null || !_hasMoreDiscoverableProfiles.value ||
             !isLoadingMoreDiscoverableProfiles.compareAndSet(false, true)

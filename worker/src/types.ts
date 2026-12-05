@@ -38,9 +38,16 @@ export interface R2BucketLike {
   delete(keys: string | string[]): Promise<void>;
 }
 
+export interface KVNamespaceLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 export interface Env {
   KINDRED_PUBLIC: R2BucketLike;
   KINDRED_PRIVATE?: R2BucketLike;
+  FEED_KV?: KVNamespaceLike;
   FIREBASE_PROJECT_ID: string;
   FIRESTORE_DATABASE_ID?: string;
   ADMIN_EMAILS?: string;

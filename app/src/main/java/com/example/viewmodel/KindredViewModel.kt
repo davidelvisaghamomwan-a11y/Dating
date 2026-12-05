@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.PendingRegistrationData
 import com.example.data.CloudMediaStorageService
+import com.example.data.CloudflareWorkerFeedDataSource
+import com.example.data.FeedAndDiscoveryConfig
+import com.example.data.FeedAndDiscoveryDataSource
+import com.example.data.FirestoreFeedAndDiscoveryDataSource
 import com.example.data.KindredRepository
 import com.example.data.ProfileBootstrapGuard
 import com.example.data.SocialAndMediaRepository
@@ -175,8 +179,23 @@ class KindredViewModel(
     val defaultDisplayName: String?,
     private val socialRepo: SocialAndMediaRepository = repository.socialRepository,
     private val profilePhotoCache: ProfilePhotoPersistence.Cache? = null,
-    private val testCommunityRepo: TestCommunityRepository = TestCommunityRepository()
+    private val testCommunityRepo: TestCommunityRepository = TestCommunityRepository(),
+    private val feedAndDiscoverySource: FeedAndDiscoveryDataSource = CloudflareWorkerFeedDataSource(
+        fallbackSource = FirestoreFeedAndDiscoveryDataSource(
+            socialRepo = socialRepo,
+            kindRepo = repository
+        ),
+        socialRepo = socialRepo,
+        kindRepo = repository
+    )
 ) : ViewModel() {
+
+    private val _dashboardRetryNonce = MutableStateFlow(0)
+
+    fun retryDashboardSync() {
+        _dashboardRetryNonce.value++
+        refreshFeed()
+    }
 
     private fun <T> Flow<T>.asFirestoreUiState(label: String): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
@@ -334,13 +353,14 @@ class KindredViewModel(
                 .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
         }
 
-    val dashboardState: StateFlow<UiState<DashboardSnapshot>> = combine(
-        effectiveProfileLocationFlow,
-        allProfilesFlow,
-        spatialGeoCellsFlow,
-        sortedMatchesFlow,
-        blockingStateFlow
-    ) { locationTriple, allProfiles, spatialSnapshot, matches, blocking ->
+    val dashboardState: StateFlow<UiState<DashboardSnapshot>> = _dashboardRetryNonce.flatMapLatest {
+        combine(
+            effectiveProfileLocationFlow,
+            allProfilesFlow,
+            spatialGeoCellsFlow,
+            sortedMatchesFlow,
+            blockingStateFlow
+        ) { locationTriple, allProfiles, spatialSnapshot, matches, blocking ->
         val privateUser = locationTriple.first
         val myProfile = locationTriple.second
         val liveLocation = locationTriple.third
@@ -468,7 +488,8 @@ class KindredViewModel(
             profileLoaded = profileSnapshotLoaded.value,
             privateUserLoaded = privateUserSnapshotLoaded.value
         )
-    }.asFirestoreUiState("kindred data")
+    }
+}.asFirestoreUiState("kindred data")
 
     private val _selectedMatchId = MutableStateFlow<String?>(null)
     val selectedMatchId: StateFlow<String?> = _selectedMatchId.asStateFlow()
@@ -1037,9 +1058,9 @@ class KindredViewModel(
             try {
                 kotlinx.coroutines.supervisorScope {
                     val uid = currentUserId
-                    val postsJob = async { socialRepo.fetchLatestFeedPosts(uid) }
+                    val postsJob = async { feedAndDiscoverySource.fetchFeedPosts(uid) }
                     val storiesJob = async { socialRepo.fetchLatestActiveStories(uid) }
-                    val videosJob = async { socialRepo.fetchLatestVideoFeed(uid) }
+                    val videosJob = async { feedAndDiscoverySource.fetchVideoFeed(uid) }
                     val postsRes = postsJob.await()
                     runCatching { storiesJob.await() }
                     runCatching { videosJob.await() }
@@ -1070,9 +1091,9 @@ class KindredViewModel(
             try {
                 withTimeoutOrNull(8_000L) {
                     val uid = currentUserId
-                    val postsJob = async { socialRepo.fetchLatestFeedPosts(uid) }
+                    val postsJob = async { feedAndDiscoverySource.fetchFeedPosts(uid) }
                     val storiesJob = async { socialRepo.fetchLatestActiveStories(uid) }
-                    val videosJob = async { socialRepo.fetchLatestVideoFeed(uid) }
+                    val videosJob = async { feedAndDiscoverySource.fetchVideoFeed(uid) }
                     postsJob.await()
                     storiesJob.await()
                     videosJob.await()
