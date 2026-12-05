@@ -3728,8 +3728,8 @@ class SocialAndMediaRepository(
     companion object {
         private const val FEED_PAGE_SIZE = 15L
         private const val MAX_FEED_PAGE_SIZE = 150L
-        private const val ACTIVE_PRESENCE_PAGE_SIZE = 100L
-        private const val STORY_PAGE_SIZE = 30L
+        private const val ACTIVE_PRESENCE_PAGE_SIZE = 30L
+        private const val STORY_PAGE_SIZE = 20L
         private const val VIDEO_PAGE_SIZE = 15L
     }
 }

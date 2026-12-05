@@ -857,7 +857,7 @@ class KindredRepository(
     }
 
     companion object {
-        private const val DISCOVERY_PAGE_SIZE = 60L
+        private const val DISCOVERY_PAGE_SIZE = 30L
     }
 
     fun observeMyOutgoingSwipes(userId: String): Flow<List<SwipeRecord>> = flow {
