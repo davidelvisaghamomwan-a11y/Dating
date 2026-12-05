@@ -128,7 +128,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -143,7 +142,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
-import com.example.R
 import com.example.model.DiscoveryCandidate
 import com.example.model.FeedComment
 import com.example.model.FeedPost
@@ -592,7 +590,7 @@ fun HomeFeedScreen(
                 .background(HomeCardLightSurface),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Instagram-Style Top Bar: Kindred Logo + Wordmark on left, Activity & Messages on right
+            // 1. Instagram-Style Top Bar: Kindred Wordmark on left, Activity & Messages on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -604,21 +602,12 @@ fun HomeFeedScreen(
                 Box {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .clickable { showFeedFilterMenu = true }
                             .padding(vertical = 2.dp)
                             .testTag("kindred_home_logo")
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_kindred_emblem),
-                            contentDescription = "Kindred logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .border(0.5.dp, HomeCardBorderSubtle, CircleShape)
-                        )
                         Text(
                             text = "Kindred",
                             style = MaterialTheme.typography.headlineMedium.copy(
