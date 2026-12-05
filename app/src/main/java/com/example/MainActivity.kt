@@ -947,17 +947,25 @@ private fun MainKindredApp(
                                             modifier = Modifier.size(44.dp)
                                         )
                                         Text(
-                                            text = "Daily Cloud Limit Reached",
+                                            text = "Kindred is temporarily unavailable",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             textAlign = TextAlign.Center
                                         )
                                         Text(
-                                            text = "Firebase Spark tier daily read limits (50,000 reads/day) have been exceeded for today. Cloudflare Worker Feed offload is ready to serve feeds and discovery once activated. Daily limits reset at midnight Pacific Time.",
+                                            text = "We're having trouble loading your space right now. Please try again in a little while.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Center
                                         )
+                                        if (isAdminUser) {
+                                            Text(
+                                                text = "Admin diagnostic: ${state.message}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                         Button(
                                             onClick = { viewModel.retryDashboardSync() },
                                             colors = ButtonDefaults.buttonColors(containerColor = CoralRose)
@@ -981,15 +989,23 @@ private fun MainKindredApp(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Text(
-                                        text = "Unable to load Firestore data",
+                                        text = "Kindred is temporarily unavailable",
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.error
                                     )
                                     Text(
-                                        text = state.message,
+                                        text = "We couldn't load this content. Please check your connection and try again.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center
                                     )
+                                    if (isAdminUser) {
+                                        Text(
+                                            text = "Admin diagnostic: ${state.message}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                     Button(
                                         onClick = { viewModel.retryDashboardSync() },
                                         colors = ButtonDefaults.buttonColors(containerColor = CoralRose)
