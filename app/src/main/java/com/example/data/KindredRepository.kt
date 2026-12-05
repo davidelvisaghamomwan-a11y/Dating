@@ -773,6 +773,10 @@ class KindredRepository(
     }
 
     fun observePrivateUser(userId: String): Flow<PrivateUser?> = flow {
+        if (userId.isBlank() || auth.currentUser == null) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$userId"
         emitAll(
             db.collection("users").document(userId)
@@ -783,6 +787,10 @@ class KindredRepository(
     }
 
     fun observeMyPublicProfile(userId: String): Flow<PublicProfile?> = flow {
+        if (userId.isBlank() || auth.currentUser == null) {
+            emit(null)
+            return@flow
+        }
         val path = "publicProfiles/$userId"
         emitAll(
             db.collection("publicProfiles").document(userId)
@@ -793,7 +801,7 @@ class KindredRepository(
     }
 
     fun observeDiscoverableProfiles(userId: String): Flow<List<PublicProfile>> {
-        if (userId.isBlank()) return flowOf(emptyList())
+        if (userId.isBlank() || auth.currentUser == null) return flowOf(emptyList())
         val firstPage = flow {
             val path = "publicProfiles"
             emitAll(
@@ -818,7 +826,7 @@ class KindredRepository(
     }
 
     suspend fun loadMoreDiscoverableProfiles(userId: String): Result<Unit> {
-        if (userId.isBlank() || !_hasMoreDiscoverableProfiles.value ||
+        if (userId.isBlank() || auth.currentUser == null || !_hasMoreDiscoverableProfiles.value ||
             !isLoadingMoreDiscoverableProfiles.compareAndSet(false, true)
         ) return Result.success(Unit)
         val cursor = discoverableProfilesCursor ?: run {
@@ -853,6 +861,10 @@ class KindredRepository(
     }
 
     fun observeMyOutgoingSwipes(userId: String): Flow<List<SwipeRecord>> = flow {
+        if (userId.isBlank() || auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "swipes"
         emitAll(
             db.collection("swipes")
@@ -864,6 +876,10 @@ class KindredRepository(
     }
 
     fun observeMyMatches(userId: String): Flow<List<MatchRecord>> = flow {
+        if (userId.isBlank() || auth.currentUser == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "matches"
         emitAll(
             db.collection("matches")
