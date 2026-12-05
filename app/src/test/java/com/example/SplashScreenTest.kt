@@ -34,6 +34,7 @@ class SplashScreenTest {
         val app = RuntimeEnvironment.getApplication()
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.app_splash_screen))
         assertNotNull(ContextCompat.getDrawable(app, R.drawable.launch_screen_background))
+        assertNotNull(ContextCompat.getDrawable(app, R.drawable.ic_splash_transparent))
     }
 
     @Test
