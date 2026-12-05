@@ -104,6 +104,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -768,6 +769,69 @@ class KindredViewModel(
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = emptyList()
     )
+
+    private val profileFeedPostsFlows = ConcurrentHashMap<String, StateFlow<List<FeedPost>>>()
+    private val profileVideoPostsFlows = ConcurrentHashMap<String, StateFlow<List<VideoPost>>>()
+
+    fun observeUserProfileFeedPosts(userId: String): Flow<List<FeedPost>> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || currentUserId.isBlank()) return flowOf(emptyList())
+        return profileFeedPostsFlows.getOrPut(cleanUid) {
+            combine(
+                socialRepo.observeUserProfileFeedPosts(cleanUid)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        emit(emptyList())
+                    },
+                _pendingDeletedFeedPostIds,
+                _optimisticFeedPostLikes
+            ) { posts, deletedPostIds, likeOverrides ->
+                posts
+                    .filter { post ->
+                        val resolvedId = post.id.ifBlank { post.postId }
+                        resolvedId !in deletedPostIds
+                    }
+                    .map { post ->
+                        val resolvedId = post.id.ifBlank { post.postId }
+                        val entry = likeOverrides[resolvedId]
+                        if (entry == null) post
+                        else post.copy(likedByUids = applyOptimisticLikeList(post.likedByUids, entry))
+                    }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+        }
+    }
+
+    fun observeUserProfileVideoPosts(userId: String): Flow<List<VideoPost>> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || currentUserId.isBlank()) return flowOf(emptyList())
+        return profileVideoPostsFlows.getOrPut(cleanUid) {
+            combine(
+                socialRepo.observeUserProfileVideoPosts(cleanUid)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        emit(emptyList())
+                    },
+                _pendingDeletedVideoPostIds,
+                _optimisticVideoPostLikes
+            ) { posts, deletedVideoIds, likeOverrides ->
+                posts
+                    .filter { it.id !in deletedVideoIds }
+                    .map { post ->
+                        val entry = likeOverrides[post.id]
+                        if (entry == null) post
+                        else post.copy(likedByUids = applyOptimisticLikeList(post.likedByUids, entry))
+                    }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+        }
+    }
 
     // --- Social Graph: Follows, Followers, Following & Suggested Profiles ---
 

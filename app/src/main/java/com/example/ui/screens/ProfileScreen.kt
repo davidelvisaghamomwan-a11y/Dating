@@ -936,7 +936,7 @@ fun ProfileScreen(
                                         when (entry) {
                                             is ProfileGridEntry.PostEntry -> selectedFeedPost = entry.post
                                             is ProfileGridEntry.ShowcaseVideoEntry -> selectedShowcaseVideo = entry.video
-                                             is ProfileGridEntry.ReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
+                                            is ProfileGridEntry.ReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
                                             is ProfileGridEntry.SavedReelEntry -> onOpenReelInVideoFeed(entry.reel.id)
                                         }
                                     },

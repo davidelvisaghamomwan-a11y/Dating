@@ -322,7 +322,7 @@ fun UserProfileDetailScreen(
         }
     }
 
-    // Grid items for Tab 2 (Photo posts only) sorted newest-first.
+    // Grid items for Tab 2 (Photo posts) sorted newest-first.
     val taggedPhotoItems = remember(userPosts, canSeePhotos) {
         if (!canSeePhotos) {
             emptyList()

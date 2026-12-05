@@ -2124,8 +2124,9 @@ class SocialAndMediaRepository(
      * only the selected author's posts and sorts locally to avoid a composite Firestore index.
      */
     fun observeUserProfileFeedPosts(userId: String): Flow<List<FeedPost>> {
+        val viewerUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return flowOf(emptyList())
         if (userId.isBlank()) return flowOf(emptyList())
-        return flow {
+        val liveFlow = flow {
             emitAll(
                 db.collection("feedPosts")
                     .whereEqualTo("userId", userId)
@@ -2135,8 +2136,36 @@ class SocialAndMediaRepository(
                         snap.documents.mapNotNull { it.toFeedPostSafe() }
                             .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                     }
-                    .catch { handleStreamError(it, OperationType.LIST, "feedPosts_profile", userId) }
+                    .catch { handleStreamError(it, OperationType.LIST, "feedPosts_profile", viewerUid) }
             )
+        }
+        return combine(liveFlow, deletedFeedPostIdsFlow) { posts, deletedIds ->
+            if (deletedIds.isEmpty()) posts
+            else posts.filter { post ->
+                val resolvedId = post.id.ifBlank { post.postId }
+                resolvedId !in deletedIds
+            }
+        }
+    }
+
+    fun observeUserProfileVideoPosts(userId: String): Flow<List<VideoPost>> {
+        val viewerUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return flowOf(emptyList())
+        if (userId.isBlank()) return flowOf(emptyList())
+        val liveFlow = flow {
+            emitAll(
+                db.collection("videoPosts")
+                    .whereEqualTo("userId", userId)
+                    .snapshots()
+                    .map { snap ->
+                        FirestoreReadMonitor.recordSnapshot("videoPosts_profile", snap)
+                        snap.documents.mapNotNull { it.toVideoPostSafe() }
+                            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
+                    .catch { handleStreamError(it, OperationType.LIST, "videoPosts_profile", viewerUid) }
+            )
+        }
+        return combine(liveFlow, deletedVideoPostIdsFlow) { reels, deletedIds ->
+            if (deletedIds.isEmpty()) reels else reels.filter { it.id !in deletedIds }
         }
     }
 

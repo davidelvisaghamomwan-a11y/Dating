@@ -1516,8 +1516,20 @@ private fun MainKindredApp(
                                 }
 
                                 composable(ROUTE_PROFILE) {
-                                    val myFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
-                                        feedPostsState.filter { it.userId == viewModel.currentUserId }
+                                    val myProfilePosts by remember(viewModel.currentUserId) {
+                                        viewModel.observeUserProfileFeedPosts(viewModel.currentUserId)
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                    val myProfileReels by remember(viewModel.currentUserId) {
+                                        viewModel.observeUserProfileVideoPosts(viewModel.currentUserId)
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                                    val myFeedPosts = remember(feedPostsState, myProfilePosts, viewModel.currentUserId) {
+                                        (myProfilePosts + feedPostsState.filter { it.userId == viewModel.currentUserId })
+                                            .distinctBy { it.id.ifBlank { it.postId } }
+                                    }
+                                    val myReels = remember(videoFeedState, myProfileReels, viewModel.currentUserId) {
+                                        (myProfileReels + videoFeedState.filter { it.userId == viewModel.currentUserId })
+                                            .distinctBy { it.id }
                                     }
                                     val savedFeedPosts = remember(feedPostsState, viewModel.currentUserId) {
                                         feedPostsState.filter { viewModel.currentUserId in it.savedByUids }
@@ -1538,6 +1550,7 @@ private fun MainKindredApp(
                                         savedReels = savedReels,
                                         profilesByUid = profilesByUid,
                                         myVideos = myShowcaseVideos,
+                                        myReels = myReels,
                                         highlights = myHighlights,
                                         archivedStories = myStoryArchive,
                                         myActiveStories = myActiveStories,
@@ -1907,11 +1920,35 @@ private fun MainKindredApp(
                                     val isBlocked = remember(data.blockedUsers, targetUid) {
                                         data.blockedUsers.any { it.blockedUid == targetUid }
                                     }
-                                    val targetUserPosts = remember(feedPostsState, targetUid) {
-                                        feedPostsState.filter { it.userId == targetUid }
+                                    val canObserveTargetPhotos = com.example.util.ProfileCompletionUtils.canViewerSeeSection(
+                                        visibility = targetProfile.photosVisibility,
+                                        isOwner = isOwnerTarget,
+                                        isFollowing = isFollowingTarget,
+                                        isFriend = isFriendTarget
+                                    )
+                                    val targetProfilePosts by remember(targetUid, isBlocked, canObserveTargetPhotos, canObserveTargetVideos) {
+                                        if (targetUid.isNotBlank() && !isBlocked && (canObserveTargetPhotos || canObserveTargetVideos)) {
+                                            viewModel.observeUserProfileFeedPosts(targetUid)
+                                        } else {
+                                            kotlinx.coroutines.flow.flowOf(emptyList())
+                                        }
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                                    val targetProfileReels by remember(targetUid, isBlocked, canObserveTargetVideos) {
+                                        if (targetUid.isNotBlank() && !isBlocked && canObserveTargetVideos) {
+                                            viewModel.observeUserProfileVideoPosts(targetUid)
+                                        } else {
+                                            kotlinx.coroutines.flow.flowOf(emptyList())
+                                        }
+                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                                    val targetUserPosts = remember(feedPostsState, targetProfilePosts, targetUid) {
+                                        (targetProfilePosts + feedPostsState.filter { it.userId == targetUid })
+                                            .distinctBy { it.id.ifBlank { it.postId } }
                                     }
-                                    val targetUserReels = remember(videoFeedState, targetUid) {
-                                        videoFeedState.filter { it.userId == targetUid }
+                                    val targetUserReels = remember(videoFeedState, targetProfileReels, targetUid) {
+                                        (targetProfileReels + videoFeedState.filter { it.userId == targetUid })
+                                            .distinctBy { it.id }
                                     }
 
                                     UserProfileDetailScreen(
