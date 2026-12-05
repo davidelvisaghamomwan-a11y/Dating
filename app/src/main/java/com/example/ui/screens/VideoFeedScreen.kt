@@ -1313,10 +1313,14 @@ private fun ReelPageItem(
                 val albumRotation = remember { Animatable(0f) }
                 LaunchedEffect(isActive) {
                     if (isActive) {
-                        while (true) albumRotation.animateTo(
+                        // A single slow turn gives the artwork motion without keeping an
+                        // endless animation coroutine alive while the screen is idle.
+                        albumRotation.animateTo(
                             targetValue = albumRotation.value + 360f,
                             animationSpec = tween(8_000)
                         )
+                    } else {
+                        albumRotation.stop()
                     }
                 }
                 Box(
