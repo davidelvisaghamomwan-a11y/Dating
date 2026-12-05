@@ -61,8 +61,12 @@ class PrivateProfileFeatureTest {
         assertFalse(ProfileCompletionUtils.canViewerSeeProfileReel(privateProfile, viewerId = "me", isFollowing = false))
         assertFalse(ProfileCompletionUtils.canViewerSeeStory(privateProfile, viewerId = "me", isFollowing = false))
 
+        // A friendship without an approved follow must not unlock a private account.
+        assertFalse(ProfileCompletionUtils.canViewerSeeProfilePost(privateProfile, "PHOTO", viewerId = "me", isFollowing = false, isFriend = true))
+        assertFalse(ProfileCompletionUtils.canViewerSeeProfileReel(privateProfile, viewerId = "me", isFollowing = false, isFriend = true))
+        assertFalse(ProfileCompletionUtils.canViewerSeeStory(privateProfile, viewerId = "me", isFollowing = false, isFriend = true))
+
         // Follower can see private profile post
-        assertTrue(ProfileCompletionUtils.canViewerSeeProfilePost(privateProfile, "PHOTO", viewerId = "me", isFollowing = true))
         assertTrue(ProfileCompletionUtils.canViewerSeeProfileReel(privateProfile, viewerId = "me", isFollowing = true))
         assertTrue(ProfileCompletionUtils.canViewerSeeStory(privateProfile, viewerId = "me", isFollowing = true))
     }
@@ -86,6 +90,7 @@ class PrivateProfileFeatureTest {
                     profile = privateProfile,
                     currentUserId = "me_1",
                     isFollowing = false,
+                    isFriend = true,
                     onBack = {},
                     onMessageClick = {},
                     onToggleFollow = { followClicked = true },
