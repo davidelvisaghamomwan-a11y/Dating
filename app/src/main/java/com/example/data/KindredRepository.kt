@@ -1084,44 +1084,26 @@ class KindredRepository(
         var docPath = "publicProfiles"
         return try {
             val uid = requireUserId()
-            val privateRef = db.collection("users").document(uid)
             val publicRef = db.collection("publicProfiles").document(uid)
-            val batch = db.batch()
-            if (privateRef.get().await().exists()) {
-                batch.update(
-                    privateRef,
-                    mapOf(
-                        "hideOnlineStatus" to hideOnlineStatus,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
+            docPath = publicRef.path
+
+            // The public profile is the authoritative source for account privacy.
+            // Do not include the owner-only /users document or optional GeoCell mirrors
+            // in the same write: either legacy document can fail its stricter full-record
+            // validation and reject the privacy change for the actual public profile.
             val pubSnap = publicRef.get().await()
-            if (pubSnap.exists()) {
-                docPath = publicRef.path
-                val existingPublic = pubSnap.toObjectSafe<PublicProfile>()
-                val privUpdates = mapOf(
+            require(pubSnap.exists()) { "Your public profile could not be found. Please reload your profile and try again." }
+
+            publicRef.update(
+                mapOf(
                     "hideOnlineStatus" to hideOnlineStatus,
                     "photosVisibility" to safePhotosVis,
                     "videosVisibility" to safeVideosVis,
                     "infoVisibility" to safeInfoVis,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                batch.update(publicRef, privUpdates)
-                if (existingPublic != null) {
-                    val c3 = existingPublic.geohash3
-                    val c4 = existingPublic.geohash4
-                    if (c3.length == 3) {
-                        val ref3 = db.collection("geoCells").document(c3).collection("profiles").document(uid)
-                        if (ref3.get().await().exists()) batch.update(ref3, privUpdates)
-                    }
-                    if (c4.length == 4) {
-                        val ref4 = db.collection("geoCells").document(c4).collection("profiles").document(uid)
-                        if (ref4.get().await().exists()) batch.update(ref4, privUpdates)
-                    }
-                }
-            }
-            batch.commit().await()
+            ).await()
+
             updatePresence(online = !hideOnlineStatus, hideOnlineStatus = hideOnlineStatus)
             Result.success(Unit)
         } catch (e: CancellationException) {
