@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AccountBox
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.model.FeedComment
 import com.example.model.FeedPost
 import com.example.model.ProfileVideoItem
@@ -144,6 +148,7 @@ fun UserProfileDetailScreen(
     followingIds: Set<String> = emptySet(),
     mutualFollowerProfiles: List<PublicProfile> = emptyList(),
     isFollowing: Boolean = false,
+    isFriend: Boolean = false,
     presence: UserPresence? = null,
     distanceKm: Double? = null,
     isLiked: Boolean = false,
@@ -181,9 +186,11 @@ fun UserProfileDetailScreen(
 ) {
     val context = LocalContext.current
     val isOwner = profile.userId == currentUserId
-    val canSeePhotos = ProfileCompletionUtils.canViewerSeeSection(profile.photosVisibility, isOwner, isFollowing)
-    val canSeeVideos = ProfileCompletionUtils.canViewerSeeSection(profile.videosVisibility, isOwner, isFollowing)
-    val canSeeInfo = ProfileCompletionUtils.canViewerSeeSection(profile.infoVisibility, isOwner, isFollowing)
+    val isPrivateAccount = profile.isPrivateAccount()
+    val isPrivateLocked = !isOwner && isPrivateAccount && !isFollowing && !isFriend
+    val canSeePhotos = ProfileCompletionUtils.canViewerSeeSection(profile.photosVisibility, isOwner, isFollowing, isFriend = isFriend)
+    val canSeeVideos = ProfileCompletionUtils.canViewerSeeSection(profile.videosVisibility, isOwner, isFollowing, isFriend = isFriend)
+    val canSeeInfo = ProfileCompletionUtils.canViewerSeeSection(profile.infoVisibility, isOwner, isFollowing, isFriend = isFriend)
 
     val cleanHandle = remember(profile.username, profile.displayName) {
         val explicit = profile.username.trim()
@@ -246,6 +253,24 @@ fun UserProfileDetailScreen(
     }
     var activeHighlightViewer by remember { mutableStateOf<StoryHighlight?>(null) }
 
+    LaunchedEffect(canSeePhotos, canSeeVideos, isPrivateLocked) {
+        if (!canSeePhotos) {
+            galleryInitialIndex = null
+            if (selectedFeedPost?.mediaType != "VIDEO") {
+                selectedFeedPost = null
+            }
+        }
+        if (!canSeeVideos) {
+            selectedShowcaseVideo = null
+            if (selectedFeedPost?.mediaType == "VIDEO") {
+                selectedFeedPost = null
+            }
+        }
+        if (isPrivateLocked) {
+            activeHighlightViewer = null
+        }
+    }
+
     // Bottom Sheets & Dialogs for 3-dot menu matching Screenshot 2
     var showOverflowSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
@@ -262,7 +287,9 @@ fun UserProfileDetailScreen(
         if (!isOwner) onRecordProfileView()
     }
 
-    val displayHighlights = remember(highlights) { highlights }
+    val displayHighlights = remember(highlights, isPrivateLocked) {
+        if (isPrivateLocked) emptyList() else highlights
+    }
 
     // Grid items for Tab 0 matching ProfileScreen: newest-first combined Posts & showcase videos.
     val gridItems = remember(userPosts, visibleVideos, canSeePhotos, canSeeVideos) {
@@ -393,8 +420,18 @@ fun UserProfileDetailScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (isPrivateAccount) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = stringResource(R.string.profile_private_badge),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .testTag("user_detail_private_lock_icon")
+                            )
+                        }
                         Text(
                             text = cleanHandle,
                             style = MaterialTheme.typography.titleLarge,
@@ -477,8 +514,8 @@ fun UserProfileDetailScreen(
                                 )
                                 .padding(4.dp)
                                 .clip(CircleShape)
-                                .clickable {
-                                    if (photos.isNotEmpty() || visibleVideos.isNotEmpty()) {
+                                .clickable(enabled = !isPrivateLocked) {
+                                    if (!isPrivateLocked && (photos.isNotEmpty() || visibleVideos.isNotEmpty())) {
                                         galleryInitialIndex = 0
                                     }
                                 }
@@ -766,55 +803,67 @@ fun UserProfileDetailScreen(
                 }
             }
 
-            // Sticky Tabs: Posts (Grid) | Reels | Photos (matching ProfileScreen)
-            stickyHeader(key = "user_detail_profile_tabs") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background)
-                        .testTag("user_detail_sticky_tabs")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfileGridTabItem(
-                            selected = selectedTabIndex == 0,
-                            icon = if (selectedTabIndex == 0) Icons.Filled.GridOn else Icons.Outlined.GridOn,
-                            contentDescription = "Posts",
-                            onClick = { selectedTabIndex = 0 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("user_detail_tab_posts")
-                        )
-                        ProfileGridTabItem(
-                            selected = selectedTabIndex == 1,
-                            icon = if (selectedTabIndex == 1) Icons.Filled.Movie else Icons.Outlined.Movie,
-                            contentDescription = "Reels",
-                            onClick = { selectedTabIndex = 1 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("user_detail_tab_reels")
-                        )
-                        ProfileGridTabItem(
-                            selected = selectedTabIndex == 2,
-                            icon = if (selectedTabIndex == 2) Icons.Filled.AccountBox else Icons.Outlined.AccountBox,
-                            contentDescription = "Tagged",
-                            onClick = { selectedTabIndex = 2 },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("user_detail_tab_tagged")
-                        )
-                    }
+            if (isPrivateLocked) {
+                item {
                     HorizontalDivider(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
+                    PrivateAccountGateCard(
+                        cleanHandle = cleanHandle,
+                        onFollowClick = onToggleFollow
+                    )
                 }
-            }
+            } else {
+                // Sticky Tabs: Posts (Grid) | Reels | Photos (matching ProfileScreen)
+                stickyHeader(key = "user_detail_profile_tabs") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.background)
+                            .testTag("user_detail_sticky_tabs")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProfileGridTabItem(
+                                selected = selectedTabIndex == 0,
+                                icon = if (selectedTabIndex == 0) Icons.Filled.GridOn else Icons.Outlined.GridOn,
+                                contentDescription = "Posts",
+                                onClick = { selectedTabIndex = 0 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("user_detail_tab_posts")
+                            )
+                            ProfileGridTabItem(
+                                selected = selectedTabIndex == 1,
+                                icon = if (selectedTabIndex == 1) Icons.Filled.Movie else Icons.Outlined.Movie,
+                                contentDescription = "Reels",
+                                onClick = { selectedTabIndex = 1 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("user_detail_tab_reels")
+                            )
+                            ProfileGridTabItem(
+                                selected = selectedTabIndex == 2,
+                                icon = if (selectedTabIndex == 2) Icons.Filled.AccountBox else Icons.Outlined.AccountBox,
+                                contentDescription = "Tagged",
+                                onClick = { selectedTabIndex = 2 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("user_detail_tab_tagged")
+                            )
+                        }
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                }
 
-            // 3-Column Grid content (matching ProfileScreen arrangement & vertical post stream)
-            if (!canSeePhotos && (selectedTabIndex == 0 || selectedTabIndex == 2)) {
+                // 3-Column Grid content (matching ProfileScreen arrangement & vertical post stream)
+                if (!canSeePhotos && (selectedTabIndex == 0 || selectedTabIndex == 2)) {
                 item {
                     Box(modifier = Modifier.padding(24.dp)) {
                         PrivateSectionNotice(level = profile.photosVisibility, label = "Photos")
@@ -901,6 +950,7 @@ fun UserProfileDetailScreen(
                         }
                     }
                 }
+            }
             }
         }
         }
@@ -1338,6 +1388,69 @@ private fun AboutAccountDetailRow(
             Text(label, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
         }
         Text(value, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun PrivateAccountGateCard(
+    cleanHandle: String,
+    onFollowClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 36.dp)
+            .testTag("private_profile_gate"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .border(
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = stringResource(R.string.private_profile_gate_title),
+                tint = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+        Text(
+            text = stringResource(R.string.private_profile_gate_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = stringResource(R.string.private_profile_gate_subtitle, cleanHandle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Button(
+            onClick = onFollowClick,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = KindredActionBlue,
+                contentColor = Color.White
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("private_profile_follow_button")
+        ) {
+            Text(
+                text = "Follow",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 

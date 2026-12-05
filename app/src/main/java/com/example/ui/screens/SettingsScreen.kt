@@ -157,6 +157,10 @@ fun SettingsScreen(
     var infoVisibility by remember(myProfile) {
         mutableStateOf(myProfile?.infoVisibility ?: VisibilityLevel.EVERYONE)
     }
+    val isPrivateProfile =
+        photosVisibility != VisibilityLevel.EVERYONE &&
+            videosVisibility != VisibilityLevel.EVERYONE &&
+            infoVisibility != VisibilityLevel.EVERYONE
 
     var notificationsEnabled by remember {
         mutableStateOf(KindredNotificationHelper.hasNotificationPermission(context))
@@ -364,10 +368,63 @@ fun SettingsScreen(
                 if (showPrivacySection) {
                     SettingsSectionHeader("Who can see your content")
                     if (matches("privacy", "private", "online", "visibility", "discoverable")) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickable(enabled = !isBusy) {
+                                    val nextPrivate = !isPrivateProfile
+                                    val targetVis = if (nextPrivate) VisibilityLevel.FOLLOWERS_ONLY else VisibilityLevel.EVERYONE
+                                    photosVisibility = targetVis
+                                    videosVisibility = targetVis
+                                    infoVisibility = targetVis
+                                    onUpdatePrivacy?.invoke(hideOnlineStatus, targetVis, targetVis, targetVis)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .testTag("settings_row_private_profile"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_private_profile_title),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_private_profile_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = isPrivateProfile,
+                                enabled = !isBusy,
+                                onCheckedChange = { makePrivate ->
+                                    val targetVis = if (makePrivate) VisibilityLevel.FOLLOWERS_ONLY else VisibilityLevel.EVERYONE
+                                    photosVisibility = targetVis
+                                    videosVisibility = targetVis
+                                    infoVisibility = targetVis
+                                    onUpdatePrivacy?.invoke(hideOnlineStatus, targetVis, targetVis, targetVis)
+                                },
+                                modifier = Modifier.testTag("settings_private_profile_switch")
+                            )
+                        }
                         InstagramSettingsRow(
-                            icon = Icons.Outlined.Lock,
+                            icon = Icons.Filled.Security,
                             title = "Account privacy & visibility",
-                            trailingValue = if (discoverable) "Discoverable" else "Paused",
+                            trailingValue = when {
+                                isPrivateProfile -> "Private"
+                                !discoverable -> "Paused"
+                                else -> "Public"
+                            },
+                            trailingValueColor = if (isPrivateProfile) InstagramBlueLink else MaterialTheme.colorScheme.onSurfaceVariant,
                             onClick = { showPrivacySheet = true },
                             testTag = "settings_row_privacy"
                         )
@@ -537,16 +594,45 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_private_profile_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_private_profile_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isPrivateProfile,
+                        onCheckedChange = { makePrivate ->
+                            val targetVis = if (makePrivate) VisibilityLevel.FOLLOWERS_ONLY else VisibilityLevel.EVERYONE
+                            photosVisibility = targetVis
+                            videosVisibility = targetVis
+                            infoVisibility = targetVis
+                        },
+                        modifier = Modifier.testTag("settings_sheet_private_profile_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("Discoverable profile", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Allow new people to discover your profile and posts",
+                            text = "Allow new people to find your profile in Explore & suggestions",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
                         checked = discoverable,
-                        onCheckedChange = { discoverable = it }
+                        onCheckedChange = { discoverable = it },
+                        modifier = Modifier.testTag("settings_discoverable_switch")
                     )
                 }
 

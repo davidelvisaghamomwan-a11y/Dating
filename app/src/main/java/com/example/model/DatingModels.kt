@@ -104,6 +104,17 @@ data class PublicProfile(
     fun formattedNameAgeWithFlag(): String =
         CountryFlagHelper.nameAgeWithFlag(displayName, age, country)
 
+    fun isPrivateAccount(): Boolean =
+        photosVisibility != VisibilityLevel.EVERYONE &&
+            videosVisibility != VisibilityLevel.EVERYONE &&
+            infoVisibility != VisibilityLevel.EVERYONE
+
+    fun hasRestrictedVisibility(): Boolean =
+        !discoverable ||
+            photosVisibility != VisibilityLevel.EVERYONE ||
+            videosVisibility != VisibilityLevel.EVERYONE ||
+            infoVisibility != VisibilityLevel.EVERYONE
+
     fun formattedLocation(): String {
         val cleanCity = cityLabel.trim()
         val cleanCountry = country.trim()

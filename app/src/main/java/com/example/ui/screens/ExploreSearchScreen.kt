@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -279,7 +280,7 @@ fun ExploreSearchScreen(
     }
 
     // Discover public content: filter by author visibility, prioritize unfollowed public creators, and support shuffle
-    val allExplorePosts = remember(feedPosts, videoPosts, profilesByUid, currentUserId, shuffleSeed, isFollowingUid) {
+    val allExplorePosts = remember(feedPosts, videoPosts, profilesByUid, currentUserId, shuffleSeed, isFollowingUid, friendIds) {
         val seenThumbnails = mutableSetOf<String>()
         val combined = mutableListOf<ExplorePostItem>()
 
@@ -288,12 +289,14 @@ fun ExploreSearchScreen(
             val resolvedAuthor = profilesByUid[post.userId]
             val isOwner = post.userId == currentUserId
             val isFollowing = isFollowingUid(post.userId)
+            val isFriend = post.userId in friendIds
             val isVisible = resolvedAuthor == null || (
                 !resolvedAuthor.suspended &&
                     ProfileCompletionUtils.canViewerSeeSection(
                         visibility = if (post.mediaType == "VIDEO") resolvedAuthor.videosVisibility else resolvedAuthor.photosVisibility,
                         isOwner = isOwner,
-                        isFollowing = isFollowing
+                        isFollowing = isFollowing,
+                        isFriend = isFriend
                     )
                 )
             if (hasVisualMedia && isVisible) {
@@ -312,12 +315,14 @@ fun ExploreSearchScreen(
             val resolvedAuthor = profilesByUid[reel.userId]
             val isOwner = reel.userId == currentUserId
             val isFollowing = isFollowingUid(reel.userId)
+            val isFriend = reel.userId in friendIds
             val isVisible = resolvedAuthor == null || (
                 !resolvedAuthor.suspended &&
                     ProfileCompletionUtils.canViewerSeeSection(
                         visibility = resolvedAuthor.videosVisibility,
                         isOwner = isOwner,
-                        isFollowing = isFollowing
+                        isFollowing = isFollowing,
+                        isFriend = isFriend
                     )
                 )
             if (isVisible) {
@@ -1320,6 +1325,14 @@ private fun ExploreRecommendedAccountCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (profile.isPrivateAccount()) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "Private account",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                     if (profile.isVerified) {
                         VerifiedBadgeIcon(size = 14.dp)
                     }
@@ -1435,6 +1448,14 @@ private fun ExploreSearchUserRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (profile.isPrivateAccount()) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Private account",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 if (profile.isVerified) {
                     VerifiedBadgeIcon(size = 15.dp)
                 }

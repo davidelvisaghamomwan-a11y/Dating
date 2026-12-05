@@ -82,4 +82,72 @@ object ProfileCompletionUtils {
             else -> true
         }
     }
+
+    fun canViewerSeeProfilePost(
+        authorProfile: PublicProfile?,
+        postMediaType: String,
+        viewerId: String,
+        isFollowing: Boolean,
+        isFriend: Boolean = false,
+        isMatch: Boolean = false
+    ): Boolean {
+        if (authorProfile == null) return true
+        val isOwner = viewerId.isNotBlank() && authorProfile.userId == viewerId
+        if (authorProfile.suspended && !isOwner) return false
+        val visibility = if (postMediaType.equals("VIDEO", ignoreCase = true)) {
+            authorProfile.videosVisibility
+        } else {
+            authorProfile.photosVisibility
+        }
+        return canViewerSeeSection(
+            visibility = visibility,
+            isOwner = isOwner,
+            isFollowing = isFollowing,
+            isFriend = isFriend,
+            isMatch = isMatch
+        )
+    }
+
+    fun canViewerSeeProfileReel(
+        authorProfile: PublicProfile?,
+        viewerId: String,
+        isFollowing: Boolean,
+        isFriend: Boolean = false,
+        isMatch: Boolean = false
+    ): Boolean {
+        if (authorProfile == null) return true
+        val isOwner = viewerId.isNotBlank() && authorProfile.userId == viewerId
+        if (authorProfile.suspended && !isOwner) return false
+        return canViewerSeeSection(
+            visibility = authorProfile.videosVisibility,
+            isOwner = isOwner,
+            isFollowing = isFollowing,
+            isFriend = isFriend,
+            isMatch = isMatch
+        )
+    }
+
+    fun canViewerSeeStory(
+        authorProfile: PublicProfile?,
+        viewerId: String,
+        isFollowing: Boolean,
+        isFriend: Boolean = false,
+        isMatch: Boolean = false
+    ): Boolean {
+        if (authorProfile == null) return true
+        val isOwner = viewerId.isNotBlank() && authorProfile.userId == viewerId
+        if (authorProfile.suspended && !isOwner) return false
+        val restrictive = if (authorProfile.isPrivateAccount()) {
+            com.example.model.VisibilityLevel.FOLLOWERS_ONLY
+        } else {
+            authorProfile.photosVisibility
+        }
+        return canViewerSeeSection(
+            visibility = restrictive,
+            isOwner = isOwner,
+            isFollowing = isFollowing,
+            isFriend = isFriend,
+            isMatch = isMatch
+        )
+    }
 }

@@ -1586,6 +1586,9 @@ private fun MainKindredApp(
                                             viewModel.unregisterFcmTokenOnSignOut()
                                             viewModel.updatePresenceNow(false)
                                         },
+                                        onTogglePrivateAccount = { makePrivate ->
+                                            viewModel.setAccountPrivacy(makePrivate)
+                                        },
                                         onStatusMessage = { msg ->
                                             viewModel.postStatusMessage(msg)
                                         }
@@ -1676,6 +1679,9 @@ private fun MainKindredApp(
                                             navController.navigate(ROUTE_VERIFICATION) {
                                                 launchSingleTop = true
                                             }
+                                        },
+                                        onTogglePrivateAccount = { makePrivate ->
+                                            viewModel.setAccountPrivacy(makePrivate)
                                         },
                                         onStatusMessage = { msg ->
                                             viewModel.postStatusMessage(msg)
@@ -1778,11 +1784,28 @@ private fun MainKindredApp(
                                         displayName = "Kindred Member",
                                         profileCompleted = true
                                     )
-                                    val targetVideos by remember(targetUid) {
-                                        viewModel.observeUserVideos(targetUid)
+                                    val isOwnerTarget = targetUid == viewModel.currentUserId
+                                    val isFollowingTarget = targetUid in followingIdsState
+                                    val isFriendTarget = remember(data.matches, targetUid) {
+                                        data.matches.any { it.partnerId == targetUid }
+                                    }
+                                    val canObserveTargetVideos = com.example.util.ProfileCompletionUtils.canViewerSeeSection(
+                                        visibility = targetProfile.videosVisibility,
+                                        isOwner = isOwnerTarget,
+                                        isFollowing = isFollowingTarget,
+                                        isFriend = isFriendTarget
+                                    )
+                                    val canObserveTargetHighlights = isOwnerTarget ||
+                                        !targetProfile.isPrivateAccount() ||
+                                        isFollowingTarget ||
+                                        isFriendTarget
+                                    val targetVideos by remember(targetUid, canObserveTargetVideos) {
+                                        if (canObserveTargetVideos) viewModel.observeUserVideos(targetUid)
+                                        else kotlinx.coroutines.flow.flowOf(emptyList())
                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
-                                    val targetHighlights by remember(targetUid) {
-                                        viewModel.observeUserHighlights(targetUid)
+                                    val targetHighlights by remember(targetUid, canObserveTargetHighlights) {
+                                        if (canObserveTargetHighlights) viewModel.observeUserHighlights(targetUid)
+                                        else kotlinx.coroutines.flow.flowOf(emptyList())
                                     }.collectAsStateWithLifecycle(initialValue = emptyList())
                                     val targetFollowerIds = remember(allFollowsState, targetUid) {
                                         allFollowsState
@@ -1801,7 +1824,6 @@ private fun MainKindredApp(
                                             .filter { it in followingIdsState }
                                             .mapNotNull { profilesByUid[it] }
                                     }
-                                    val isFollowingTarget = targetUid in followingIdsState
                                     val isLiked = remember(profileLikesState, targetUid) {
                                         profileLikesState.any {
                                             it.fromUid == viewModel.currentUserId && it.toUid == targetUid
@@ -1830,6 +1852,7 @@ private fun MainKindredApp(
                                         followingIds = targetFollowingIds,
                                         mutualFollowerProfiles = mutualFollowerProfiles,
                                         isFollowing = isFollowingTarget,
+                                        isFriend = isFriendTarget,
                                         presence = presenceByUid[targetUid],
                                         distanceKm = distanceByUid[targetUid],
                                         isLiked = isLiked,

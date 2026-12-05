@@ -103,4 +103,9 @@
     <string name="story_publish_your_story">Your Story</string>
     <string name="story_publish_close_friends">Close Friends</string>
     <string name="story_preparing_export">Optimizing 1080×1920 story…</string>
+    <string name="settings_private_profile_title">Private profile</string>
+    <string name="settings_private_profile_subtitle">Only people who follow you can see your photos, videos, stories, and bio</string>
+    <string name="private_profile_gate_title">This account is private</string>
+    <string name="private_profile_gate_subtitle">Follow this account to see their photos, videos, and bio.</string>
+    <string name="profile_private_badge">Private account</string>
 </resources>

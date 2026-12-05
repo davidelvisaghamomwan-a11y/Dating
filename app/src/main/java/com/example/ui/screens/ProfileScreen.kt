@@ -55,6 +55,8 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -212,6 +214,7 @@ fun ProfileScreen(
     onCreateHighlightWithResult: ((title: String, coverUrl: String, items: List<StoryItem>, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     uploadProgress: Float? = null,
     onDeleteHighlight: (String) -> Unit = {},
+    onTogglePrivateAccount: ((Boolean) -> Unit)? = null,
     onBeforeSignOut: suspend () -> Unit = {},
     onStatusMessage: (String) -> Unit = {}
 ) {
@@ -351,6 +354,16 @@ fun ProfileScreen(
                                 .padding(vertical = 8.dp, horizontal = 2.dp)
                                 .testTag("profile_handle_menu_trigger")
                         ) {
+                            if (myProfile?.isPrivateAccount() == true) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Private profile",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .testTag("profile_private_lock_icon")
+                                )
+                            }
                             Text(
                                 text = handle,
                                 style = MaterialTheme.typography.titleLarge.copy(
@@ -380,6 +393,31 @@ fun ProfileScreen(
                             expanded = showAccountQuickMenu,
                             onDismissRequest = { showAccountQuickMenu = false }
                         ) {
+                            val isPrivateNow = myProfile?.isPrivateAccount() == true
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isPrivateNow) "Private profile (On)" else "Make profile private"
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isPrivateNow) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                        contentDescription = null,
+                                        tint = if (isPrivateNow) KindredActionBlue else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    showAccountQuickMenu = false
+                                    val toggleFn = onTogglePrivateAccount
+                                    if (toggleFn != null) {
+                                        toggleFn(!isPrivateNow)
+                                    } else {
+                                        onOpenSettings()
+                                    }
+                                },
+                                modifier = Modifier.testTag("profile_menu_account_privacy")
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(

@@ -166,6 +166,7 @@ import com.example.util.CountryFlagHelper
 import com.example.util.LocationAndGeoHelper
 import com.example.util.MediaImageHelper
 import com.example.util.PreparedVideoUpload
+import com.example.util.ProfileCompletionUtils
 import com.example.util.ResolvedDeviceLocation
 import com.example.util.VideoClipHelper
 import kotlinx.coroutines.delay
@@ -302,8 +303,16 @@ fun HomeFeedScreen(
     val handleToggleFeedVideoMute: () -> Unit = onToggleFeedVideoMute ?: {
         localFeedVideoMuted = !localFeedVideoMuted
     }
-    val orderedStories = remember(stories, currentUserId) {
-        orderStoriesGroupedByAuthor(stories = stories, currentUserId = currentUserId)
+    val orderedStories = remember(stories, currentUserId, profilesByUid, isFollowingUid, friendIds) {
+        val visibleStories = stories.filter { story ->
+            ProfileCompletionUtils.canViewerSeeStory(
+                authorProfile = profilesByUid[story.userId],
+                viewerId = currentUserId,
+                isFollowing = isFollowingUid(story.userId),
+                isFriend = story.userId in friendIds
+            )
+        }
+        orderStoriesGroupedByAuthor(stories = visibleStories, currentUserId = currentUserId)
     }
     var showPostComposerSheet by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<FeedPost?>(null) }
@@ -348,16 +357,39 @@ fun HomeFeedScreen(
         }
     }
 
-    val displayedTimelineItems = remember(feedPosts, videoPosts, filterMode, currentUserId, isFollowingUid, isFollowerUid, dismissedSuggestedPostIds) {
+    val displayedTimelineItems = remember(
+        feedPosts,
+        videoPosts,
+        filterMode,
+        currentUserId,
+        profilesByUid,
+        isFollowingUid,
+        isFollowerUid,
+        friendIds,
+        dismissedSuggestedPostIds
+    ) {
         val rawCombined = buildList<HomeTimelineItem> {
             feedPosts.forEach { post ->
                 val resolvedId = post.id.ifBlank { post.postId }
-                if (resolvedId.isNotBlank()) {
+                val isVisible = ProfileCompletionUtils.canViewerSeeProfilePost(
+                    authorProfile = profilesByUid[post.userId],
+                    postMediaType = post.mediaType,
+                    viewerId = currentUserId,
+                    isFollowing = isFollowingUid(post.userId),
+                    isFriend = post.userId in friendIds
+                )
+                if (resolvedId.isNotBlank() && isVisible) {
                     add(HomeTimelineItem.PostItem(post))
                 }
             }
             videoPosts.forEach { reel ->
-                if (reel.id.isNotBlank()) {
+                val isVisible = ProfileCompletionUtils.canViewerSeeProfileReel(
+                    authorProfile = profilesByUid[reel.userId],
+                    viewerId = currentUserId,
+                    isFollowing = isFollowingUid(reel.userId),
+                    isFriend = reel.userId in friendIds
+                )
+                if (reel.id.isNotBlank() && isVisible) {
                     add(HomeTimelineItem.ReelItem(reel))
                 }
             }
@@ -390,8 +422,17 @@ fun HomeFeedScreen(
     val hasMoreLocalItems = displayedTimelineItems.size > visibleTimelineItems.size
 
     // Prioritize other people's Reels for the "Suggested reels" horizontal shelf on Home
-    val shelfReels = remember(videoPosts, currentUserId) {
-        val validReels = videoPosts.filter { it.id.isNotBlank() }.distinctBy { it.id }
+    val shelfReels = remember(videoPosts, currentUserId, profilesByUid, isFollowingUid, friendIds) {
+        val validReels = videoPosts
+            .filter { reel ->
+                reel.id.isNotBlank() && ProfileCompletionUtils.canViewerSeeProfileReel(
+                    authorProfile = profilesByUid[reel.userId],
+                    viewerId = currentUserId,
+                    isFollowing = isFollowingUid(reel.userId),
+                    isFriend = reel.userId in friendIds
+                )
+            }
+            .distinctBy { it.id }
         val others = validReels.filter { it.userId != currentUserId }
         (if (others.isNotEmpty()) others else validReels).take(15)
     }

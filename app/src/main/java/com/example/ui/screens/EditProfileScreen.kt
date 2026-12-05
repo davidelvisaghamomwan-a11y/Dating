@@ -158,6 +158,7 @@ fun EditProfileScreen(
     )? = null,
     onUploadProfilePicture: ((photoDataUrl: String, onComplete: (Boolean, String?) -> Unit) -> Unit)? = null,
     onOpenVerification: () -> Unit = {},
+    onTogglePrivateAccount: ((Boolean) -> Unit)? = null,
     onStatusMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -813,6 +814,49 @@ fun EditProfileScreen(
                     showChevron = true,
                     testTag = "edit_verification_row"
                 )
+
+                // Account Privacy quick toggle
+                if (onTogglePrivateAccount != null) {
+                    var isPrivateDraft by remember(myProfile) {
+                        mutableStateOf(myProfile?.isPrivateAccount() == true)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isWorking) {
+                                val next = !isPrivateDraft
+                                isPrivateDraft = next
+                                onTogglePrivateAccount(next)
+                            }
+                            .padding(vertical = 12.dp)
+                            .testTag("edit_account_privacy_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Private profile",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (isPrivateDraft) "Only followers can see your posts & bio" else "Public — anyone can view your posts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = isPrivateDraft,
+                            enabled = !isWorking,
+                            onCheckedChange = { makePrivate ->
+                                isPrivateDraft = makePrivate
+                                onTogglePrivateAccount(makePrivate)
+                            },
+                            modifier = Modifier.testTag("edit_private_profile_switch")
+                        )
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                }
 
                 // Showcase Videos (if any)
                 if (videos.isNotEmpty()) {

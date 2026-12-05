@@ -47,6 +47,7 @@ import com.example.model.TypingStatus
 import com.example.model.UiState
 import com.example.model.UserPresence
 import com.example.model.VideoPost
+import com.example.model.VisibilityLevel
 import com.example.model.filterOutDismissedActivity
 import com.example.verification.PhoneVerificationHelper
 import com.example.notifications.ActivityNotificationPrefs
@@ -56,6 +57,7 @@ import com.example.util.GeoHashUtils
 import com.example.util.LocationAndGeoHelper
 import com.example.util.PreparedVideoUpload
 import com.example.util.PresenceUtils
+import com.example.util.ProfileCompletionUtils
 import com.example.util.ProfilePhotoPersistence
 import com.example.util.ResolvedDeviceLocation
 import com.example.util.TestCommunityAnalytics
@@ -930,17 +932,48 @@ class KindredViewModel(
     private val _pendingDeletedFeedPostIds = MutableStateFlow<Set<String>>(emptySet())
     private val _storyExpiryTickMs = MutableStateFlow(System.currentTimeMillis())
 
+    private data class VisibilityContext(
+        val profilesByUid: Map<String, PublicProfile>,
+        val followingIds: Set<String>,
+        val friendIds: Set<String>
+    )
+
+    private val visibilityContextFlow: Flow<VisibilityContext> = combine(
+        allProfilesFlow,
+        myProfileFlow,
+        followingIdsState,
+        matchesFlow
+    ) { profiles, myProfile, followingIds, matches ->
+        val profilesByUid = buildMap<String, PublicProfile> {
+            profiles.forEach { put(it.userId, it) }
+            myProfile?.let { put(it.userId, it) }
+        }
+        val friendIds = matches.flatMap { it.participantUids }.filter { it.isNotBlank() && it != currentUserId }.toSet()
+        VisibilityContext(
+            profilesByUid = profilesByUid,
+            followingIds = followingIds,
+            friendIds = friendIds
+        )
+    }
+
     val activeStoriesState: StateFlow<List<StoryItem>> = combine(
         socialRepo.observeActiveStories(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedStoryIds,
-        _storyExpiryTickMs
-    ) { stories, blocking, deletedStoryIds, nowMs ->
+        _storyExpiryTickMs,
+        visibilityContextFlow
+    ) { stories, blocking, deletedStoryIds, nowMs, vis ->
         val blocked = blocking.allBlockedIds
-        stories.filter {
-            it.userId !in blocked &&
-                it.id !in deletedStoryIds &&
-                !it.isExpiredAt(nowMs)
+        stories.filter { story ->
+            story.userId !in blocked &&
+                story.id !in deletedStoryIds &&
+                !story.isExpiredAt(nowMs) &&
+                ProfileCompletionUtils.canViewerSeeStory(
+                    authorProfile = vis.profilesByUid[story.userId],
+                    viewerId = currentUserId,
+                    isFollowing = story.userId in vis.followingIds,
+                    isFriend = story.userId in vis.friendIds
+                )
         }
     }.stateIn(
         scope = viewModelScope,
@@ -952,11 +985,21 @@ class KindredViewModel(
         socialRepo.observeVideoFeed(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedVideoPostIds,
-        _optimisticVideoPostLikes
-    ) { posts, blocking, deletedVideoIds, likeOverrides ->
+        _optimisticVideoPostLikes,
+        visibilityContextFlow
+    ) { posts, blocking, deletedVideoIds, likeOverrides, vis ->
         val blocked = blocking.allBlockedIds
         posts
-            .filter { it.userId !in blocked && it.id !in deletedVideoIds }
+            .filter { post ->
+                post.userId !in blocked &&
+                    post.id !in deletedVideoIds &&
+                    ProfileCompletionUtils.canViewerSeeProfileReel(
+                        authorProfile = vis.profilesByUid[post.userId],
+                        viewerId = currentUserId,
+                        isFollowing = post.userId in vis.followingIds,
+                        isFriend = post.userId in vis.friendIds
+                    )
+            }
             .map { post ->
                 val entry = likeOverrides[post.id]
                 if (entry == null) post else post.copy(likedByUids = applyOptimisticLikeList(post.likedByUids, entry))
@@ -1049,13 +1092,22 @@ class KindredViewModel(
         socialRepo.observeFeedPosts(currentUserId).catch { emit(emptyList()) },
         blockingStateFlow,
         _pendingDeletedFeedPostIds,
-        _optimisticFeedPostLikes
-    ) { posts, blocking, deletedPostIds, likeOverrides ->
+        _optimisticFeedPostLikes,
+        visibilityContextFlow
+    ) { posts, blocking, deletedPostIds, likeOverrides, vis ->
         val blocked = blocking.allBlockedIds
         posts
             .filter { post ->
                 val resolvedId = post.id.ifBlank { post.postId }
-                post.userId !in blocked && resolvedId !in deletedPostIds
+                post.userId !in blocked &&
+                    resolvedId !in deletedPostIds &&
+                    ProfileCompletionUtils.canViewerSeeProfilePost(
+                        authorProfile = vis.profilesByUid[post.userId],
+                        postMediaType = post.mediaType,
+                        viewerId = currentUserId,
+                        isFollowing = post.userId in vis.followingIds,
+                        isFriend = post.userId in vis.friendIds
+                    )
             }
             .map { post ->
                 val resolvedId = post.id.ifBlank { post.postId }
@@ -2730,6 +2782,31 @@ class KindredViewModel(
                 _actionStatusMessage.value = "Privacy & online settings updated"
             }.onFailure { err ->
                 _actionStatusMessage.value = err.localizedMessage ?: "Failed to update privacy"
+            }
+        }
+    }
+
+    fun setAccountPrivacy(isPrivate: Boolean) {
+        val snap = (dashboardState.value as? UiState.Success)?.data
+        val hideOnline = snap?.myProfile?.hideOnlineStatus ?: snap?.privateUser?.hideOnlineStatus ?: false
+        val targetVis = if (isPrivate) VisibilityLevel.FOLLOWERS_ONLY else VisibilityLevel.EVERYONE
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.updatePrivacyAndHideOnline(
+                hideOnlineStatus = hideOnline,
+                photosVisibility = targetVis,
+                videosVisibility = targetVis,
+                infoVisibility = targetVis
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                _actionStatusMessage.value = if (isPrivate) {
+                    "Your profile is now private. Only followers can see your posts, videos, stories, and bio."
+                } else {
+                    "Your profile is now public."
+                }
+            }.onFailure { err ->
+                _actionStatusMessage.value = err.localizedMessage ?: "Failed to update account privacy"
             }
         }
     }
