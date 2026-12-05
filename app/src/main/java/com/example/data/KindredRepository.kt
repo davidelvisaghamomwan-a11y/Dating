@@ -786,16 +786,29 @@ class KindredRepository(
         )
     }
 
+    private val profileMemoryCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, PublicProfile>>()
+    private val PROFILE_CACHE_TTL_MS = 120_000L
+
     fun observeMyPublicProfile(userId: String): Flow<PublicProfile?> = flow {
         if (userId.isBlank() || auth.currentUser == null) {
             emit(null)
             return@flow
         }
+        val cached = profileMemoryCache[userId]?.takeIf { System.currentTimeMillis() - it.first <= PROFILE_CACHE_TTL_MS }?.second
+        if (cached != null) {
+            emit(cached)
+        }
         val path = "publicProfiles/$userId"
         emitAll(
             db.collection("publicProfiles").document(userId)
                 .snapshots()
-                .map { snap -> snap.toObjectSafe<PublicProfile>() }
+                .map { snap ->
+                    val profile = snap.toObjectSafe<PublicProfile>()
+                    if (profile != null) {
+                        profileMemoryCache[userId] = System.currentTimeMillis() to profile
+                    }
+                    profile
+                }
                 .catch { handleStreamError(it, OperationType.GET, path, userId) }
         )
     }
